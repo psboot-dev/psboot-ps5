@@ -11,6 +11,9 @@
 #   ps5boot.entry=N      1 = default deployment, 2 = rollback, ...
 #   ps5boot.wait=SEC     how long to wait for the USB disk (default 30)
 #   ps5boot.shell        open a shell instead of booting
+#   -- ARGS...           appended to the options of the chosen entry, for
+#                        one-off kernel arguments without editing the BLS
+#                        entry on the ext4 root
 
 /bin/busybox mkdir -p /proc /sys /dev /mnt /usr/bin /usr/sbin /sbin
 /bin/busybox --install -s
@@ -35,9 +38,16 @@ ROOT=LABEL=ps5root
 ENTRY=1
 WAIT=30
 SHELL_ONLY=
+EXTRA=
+after_dashes=
 # PS5BOOT_CMDLINE replaces /proc/cmdline in tests/stage1-test.sh.
 for arg in ${PS5BOOT_CMDLINE:-$(cat /proc/cmdline)}; do
+    if [ -n "$after_dashes" ]; then
+        EXTRA="${EXTRA:+$EXTRA }$arg"
+        continue
+    fi
     case "$arg" in
+        --)              after_dashes=1 ;;
         ps5boot.root=*)  ROOT="${arg#ps5boot.root=}" ;;
         ps5boot.entry=*) ENTRY="${arg#ps5boot.entry=}" ;;
         ps5boot.wait=*)  WAIT="${arg#ps5boot.wait=}" ;;
@@ -90,8 +100,10 @@ title="$(field title)"
 kernel="$(resolve "$(field linux)")" || rescue "kernel of $conf not found"
 initrd="$(resolve "$(field initrd)")" || rescue "initrd of $conf not found"
 options="$(field options)"
+options="${options}${EXTRA:+ $EXTRA}"
 
 log "booting ${title:-$conf}"
+[ -n "$EXTRA" ] && log "extra kernel arguments: $EXTRA"
 kexec -l "$kernel" --initrd="$initrd" --command-line="$options" ||
     rescue "kexec -l failed for $conf"
 umount /mnt

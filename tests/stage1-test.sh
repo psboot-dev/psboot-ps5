@@ -89,6 +89,10 @@ run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2"
 expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
 expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
 
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 -- usbcore.autosuspend=-1 systemd.unit=multi-user.target"
+expect "args after -- appended" "console=tty0 usbcore.autosuspend=-1 systemd.unit=multi-user.target\$"
+expect "entry still default with --" "ostree=/ostree/boot.1/default/new/0"
+
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
 if [ -e "$W/kexec.log" ]; then
     echo "FAIL missing root: kexec ran"; fail=1
