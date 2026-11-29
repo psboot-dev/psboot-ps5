@@ -89,13 +89,11 @@ run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2"
 expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
 expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
 
-run "root=LABEL=$LABEL rw rootwait console=tty0 ps5boot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- systemd.unit=multi-user.target"
-expect "root= picks the stage-1 root" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+# The loader's built-in fallback has root=/dev/sda2 (the FAT partition).
+run "root=/dev/sda2 rw rootwait console=tty0 ps5boot.root=LABEL=$LABEL ps5boot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- systemd.unit=multi-user.target"
+expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 expect "other args appended once, root/rw/init/-- dropped" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 systemd.unit=multi-user.target\$"
-
-run "root=LABEL=missing$$ ps5boot.root=LABEL=$LABEL ps5boot.wait=3"
-expect "ps5boot.root over root=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
 if [ -e "$W/kexec.log" ]; then

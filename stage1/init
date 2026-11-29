@@ -7,16 +7,17 @@
 # update. This initramfs bridges the two, so the FAT files never change.
 #
 # Kernel parameters (in cmdline.txt on the FAT partition):
-#   root=SPEC            root filesystem (default LABEL=ps5root), as in
-#                        upstream's cmdline.txt
-#   ps5boot.root=SPEC    the same, takes precedence over root=
+#   ps5boot.root=SPEC    root filesystem (default LABEL=ps5root). root= is
+#                        ignored: the loader's built-in command line, used
+#                        when cmdline.txt is missing, has root=/dev/sda2,
+#                        which is the FAT partition here.
 #   ps5boot.entry=N      1 = default deployment, 2 = rollback, ...
 #   ps5boot.wait=SEC     how long to wait for the USB disk (default 30)
 #   ps5boot.shell        open a shell instead of booting
 # Every other parameter is appended to the options of the chosen entry,
 # unless the entry already has it, so cmdline.txt can take one-off kernel
 # arguments without editing the BLS entry on the ext4 root. Parameters
-# that only the entry may set (root, ostree=, rw, ...) are dropped.
+# that only the entry may set (root=, ostree=, rw, ...) are dropped.
 
 /bin/busybox mkdir -p /proc /sys /dev /mnt /usr/bin /usr/sbin /sbin
 /bin/busybox --install -s
@@ -38,7 +39,6 @@ rescue() {
 }
 
 ROOT=LABEL=ps5root
-PS5ROOT=
 ENTRY=1
 WAIT=30
 SHELL_ONLY=
@@ -46,18 +46,16 @@ PASS=
 # PS5BOOT_CMDLINE replaces /proc/cmdline in tests/stage1-test.sh.
 for arg in ${PS5BOOT_CMDLINE:-$(cat /proc/cmdline)}; do
     case "$arg" in
-        ps5boot.root=*)  PS5ROOT="${arg#ps5boot.root=}" ;;
+        ps5boot.root=*)  ROOT="${arg#ps5boot.root=}" ;;
         ps5boot.entry=*) ENTRY="${arg#ps5boot.entry=}" ;;
         ps5boot.wait=*)  WAIT="${arg#ps5boot.wait=}" ;;
         ps5boot.shell)   SHELL_ONLY=1 ;;
-        root=*)          ROOT="${arg#root=}" ;;
         # Set by the BLS entry or meant for this kernel only. "--" would
         # hand everything after it to systemd.
-        --|rw|ro|rootwait|rootflags=*|rootfstype=*|ostree=*|init=*|rdinit=*|initrd=*|BOOT_IMAGE=*) ;;
+        --|root=*|rw|ro|rootwait|rootflags=*|rootfstype=*|ostree=*|init=*|rdinit=*|initrd=*|BOOT_IMAGE=*) ;;
         *)               PASS="${PASS:+$PASS }$arg" ;;
     esac
 done
-[ -n "$PS5ROOT" ] && ROOT="$PS5ROOT"
 
 # USB storage shows up a few seconds after boot.
 dev=
