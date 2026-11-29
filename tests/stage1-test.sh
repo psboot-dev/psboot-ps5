@@ -65,7 +65,7 @@ run() { # <cmdline>
     "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
         -e PS5BOOT_CMDLINE="$1" \
         -v "$ROOT/stage1/init:/init:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
-        docker.io/library/alpine:3.22 \
+        docker.io/library/alpine:3.24 \
         /bin/busybox sh /init < /dev/null || true
 }
 

@@ -9,5 +9,5 @@ OUT_DIR="$(mkdir -p "$(dirname "$1")" && cd "$(dirname "$1")" && pwd)"
 
 "$PODMAN" run --rm --platform linux/amd64 \
     -v "$HERE:/src:ro" -v "$OUT_DIR:/out" \
-    docker.io/library/alpine:3.22 \
+    docker.io/library/alpine:3.24 \
     sh /src/mkinitramfs.sh "/out/$(basename "$1")"
