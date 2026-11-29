@@ -1,0 +1,99 @@
+#!/bin/bash
+# Tests stage1/init without a PS5 and without a real kexec.
+#
+# Builds an ext4 image with ostree-style BLS entries, then runs init in
+# a privileged x86_64 Alpine container. /bin/kexec there is a stub that
+# records its arguments. The container has no kexec-tools and no
+# CAP_SYS_BOOT, so nothing can reboot the host.
+#
+# Usage: sudo tests/stage1-test.sh
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(dirname "$HERE")"
+PODMAN="${PODMAN:-podman}"
+LABEL="ps5t$$"
+W="$(mktemp -d)"
+LOOP=
+cleanup() {
+    set +e
+    mountpoint -q "$W/mnt" && umount "$W/mnt"
+    [ -n "$LOOP" ] && losetup -d "$LOOP"
+    rm -rf "$W"
+}
+trap cleanup EXIT
+
+# ostree layout with /boot on the root filesystem. Two deployments: the
+# default one has the higher version. Paths carry the /boot prefix, as
+# ostree writes them when /boot is not a separate partition.
+truncate -s 64M "$W/root.img"
+mkfs.ext4 -q -L "$LABEL" "$W/root.img"
+LOOP="$(losetup --show -f "$W/root.img")"
+mkdir -p "$W/mnt"
+mount "$LOOP" "$W/mnt"
+B="$W/mnt/boot"
+mkdir -p "$B/loader.1/entries" "$B/ostree/default-new" "$B/ostree/default-old"
+ln -s loader.1 "$B/loader"
+for d in new old; do
+    echo "kernel-$d" > "$B/ostree/default-$d/vmlinuz-7.3.3"
+    echo "initrd-$d" > "$B/ostree/default-$d/initramfs-7.3.3.img"
+done
+cat > "$B/loader/entries/ostree-2.conf" <<EOF
+title Fedora Linux 44 (ostree:0)
+version 2
+options root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0
+linux /boot/ostree/default-new/vmlinuz-7.3.3
+initrd /boot/ostree/default-new/initramfs-7.3.3.img
+EOF
+cat > "$B/loader/entries/ostree-1.conf" <<EOF
+title Fedora Linux 44 (ostree:1)
+version 1
+options root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0
+linux /ostree/default-old/vmlinuz-7.3.3
+initrd /ostree/default-old/initramfs-7.3.3.img
+EOF
+umount "$W/mnt"
+
+cat > "$W/kexec" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> /out/kexec.log
+EOF
+chmod +x "$W/kexec"
+
+run() { # <cmdline>
+    rm -f "$W/kexec.log"
+    "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
+        -e PS5BOOT_CMDLINE="$1" \
+        -v "$ROOT/stage1/init:/init:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
+        docker.io/library/alpine:3.22 \
+        /bin/busybox sh /init < /dev/null || true
+}
+
+fail=0
+expect() { # <name> <pattern>
+    if grep -q -- "$2" "$W/kexec.log" 2>/dev/null; then
+        echo "ok   $1"
+    else
+        echo "FAIL $1: expected '$2' in kexec args, got: $(cat "$W/kexec.log" 2>/dev/null)"
+        fail=1
+    fi
+}
+
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3"
+expect "default entry kernel"  "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+expect "default entry initrd"  "--initrd=/mnt/boot/ostree/default-new/initramfs-7.3.3.img"
+expect "default entry options" "ostree=/ostree/boot.1/default/new/0"
+expect "kexec -e after -l"     "^-e"
+
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2"
+expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
+expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
+
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
+if [ -e "$W/kexec.log" ]; then
+    echo "FAIL missing root: kexec ran"; fail=1
+else
+    echo "ok   missing root drops to a shell"
+fi
+
+exit "$fail"

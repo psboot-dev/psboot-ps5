@@ -1,0 +1,99 @@
+#!/bin/busybox sh
+# PS5 stage-1: find the bootc root, pick a BLS entry, kexec into it.
+#
+# The PS5 loader can only start the fixed bzImage + initrd.img +
+# cmdline.txt on the FAT partition. bootc keeps its kernels and BLS
+# entries in /boot on the root filesystem and changes them on every
+# update. This initramfs bridges the two, so the FAT files never change.
+#
+# Kernel parameters (in cmdline.txt on the FAT partition):
+#   ps5boot.root=SPEC    root filesystem (default LABEL=ps5root)
+#   ps5boot.entry=N      1 = default deployment, 2 = rollback, ...
+#   ps5boot.wait=SEC     how long to wait for the USB disk (default 30)
+#   ps5boot.shell        open a shell instead of booting
+
+/bin/busybox mkdir -p /proc /sys /dev /mnt /usr/bin /usr/sbin /sbin
+/bin/busybox --install -s
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+# The initramfs has no /dev/console node, so the kernel started us
+# without stdio. Attach it now that devtmpfs is mounted.
+exec </dev/console >/dev/console 2>&1
+
+log() { echo "ps5boot: $*"; }
+
+rescue() {
+    log "$*"
+    log "dropping to a shell"
+    exec setsid cttyhack sh
+}
+
+ROOT=LABEL=ps5root
+ENTRY=1
+WAIT=30
+SHELL_ONLY=
+# PS5BOOT_CMDLINE replaces /proc/cmdline in tests/stage1-test.sh.
+for arg in ${PS5BOOT_CMDLINE:-$(cat /proc/cmdline)}; do
+    case "$arg" in
+        ps5boot.root=*)  ROOT="${arg#ps5boot.root=}" ;;
+        ps5boot.entry=*) ENTRY="${arg#ps5boot.entry=}" ;;
+        ps5boot.wait=*)  WAIT="${arg#ps5boot.wait=}" ;;
+        ps5boot.shell)   SHELL_ONLY=1 ;;
+    esac
+done
+
+# USB storage shows up a few seconds after boot.
+dev=
+i=0
+while [ "$i" -lt "$WAIT" ]; do
+    case "$ROOT" in
+        /dev/*) [ -b "$ROOT" ] && dev="$ROOT" ;;
+        *)      dev="$(findfs "$ROOT" 2>/dev/null)" ;;
+    esac
+    [ -n "$dev" ] && break
+    sleep 1
+    i=$((i + 1))
+done
+[ -n "$dev" ] || rescue "root $ROOT not found after ${WAIT}s"
+
+mount -o ro "$dev" /mnt || rescue "cannot mount $dev"
+[ -n "$SHELL_ONLY" ] && rescue "ps5boot.shell is set; root is mounted on /mnt"
+
+ENTRIES=/mnt/boot/loader/entries
+[ -d "$ENTRIES" ] || rescue "no $ENTRIES on $dev"
+
+# BLS: the entry with the highest version is the default.
+conf="$(
+    for f in "$ENTRIES"/*.conf; do
+        [ -f "$f" ] || continue
+        v="$(sed -n 's/^version[[:space:]]\{1,\}//p' "$f" | head -1)"
+        echo "${v:-0} $f"
+    done | sort -rn | sed -n "${ENTRY}p" | cut -d' ' -f2-
+)"
+[ -n "$conf" ] || rescue "no BLS entry number $ENTRY in $ENTRIES"
+
+field() { sed -n "s/^$1[[:space:]]\{1,\}//p" "$conf" | head -1; }
+
+# ostree writes paths relative to the /boot filesystem. When /boot is
+# a directory on the root filesystem, they may or may not start with /boot.
+resolve() {
+    for p in "/mnt/boot$1" "/mnt$1"; do
+        [ -f "$p" ] && { echo "$p"; return 0; }
+    done
+    return 1
+}
+
+title="$(field title)"
+kernel="$(resolve "$(field linux)")" || rescue "kernel of $conf not found"
+initrd="$(resolve "$(field initrd)")" || rescue "initrd of $conf not found"
+options="$(field options)"
+
+log "booting ${title:-$conf}"
+kexec -l "$kernel" --initrd="$initrd" --command-line="$options" ||
+    rescue "kexec -l failed for $conf"
+umount /mnt
+kexec -e
+rescue "kexec -e returned"
