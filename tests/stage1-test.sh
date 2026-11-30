@@ -183,8 +183,8 @@ run "ps5boot.wait=12"
 expect "no ps5boot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 e2label "$LOOP" "$LABEL"
 
-# The installer layer (stage1/installer), here a stub that records its
-# argument, runs only when the root is missing and the payload's
+# The installer (ps5-m2-install auto), here a stub that records its
+# arguments, runs only when the root is missing and the payload's
 # /ps5-install.conf is there.
 cat > "$W/installer" <<'EOF2'
 #!/bin/busybox sh
@@ -192,13 +192,13 @@ echo "$*" >> /out/installer.log
 EOF2
 chmod +x "$W/installer"
 echo image=ghcr.io/test/ps5-test:latest > "$W/install.conf"
-inst=(-v "$W/installer:/installer/run:ro" -v "$W/install.conf:/ps5-install.conf:ro")
+inst=(-v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/install.conf:/ps5-install.conf:ro")
 rm -f "$W/installer.log"
 run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" "${inst[@]}"
 expect "root there: boots, with the installer in" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 if [ -e "$W/installer.log" ]; then echo "FAIL installer ran with the root there"; fail=1; fi
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" "${inst[@]}"
-if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=missing$$" ]; then
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   root missing: installer runs with the root spec"
 else
     echo "FAIL installer: $(cat "$W/installer.log" 2>&1)"; fail=1
@@ -206,26 +206,45 @@ fi
 # dryrun=1: the installer runs first even with the root there, then it boots.
 printf 'image=ghcr.io/test/ps5-test:latest\ndryrun=1\n' > "$W/dry.conf"
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/installer:/installer/run:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
 expect "dryrun: boots after the installer" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=$LABEL" ]; then
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=$LABEL" ]; then
     echo "ok   dryrun: installer ran once"
 else
     echo "FAIL dryrun installer: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/installer/run:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
-if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=missing$$" ]; then
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   dryrun with no root: installer only once"
 else
     echo "FAIL dryrun with no root: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/installer/run:ro"
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro"
 if [ -e "$W/installer.log" ]; then
     echo "FAIL installer ran without /ps5-install.conf"; fail=1
 else
     echo "ok   no installer without /ps5-install.conf"
 fi
+
+# ps5boot load, before a reboot: the FAT's files, cmdline.txt on one line;
+# without a FAT, nothing here to load.
+mkdir -p "$W/efi"
+echo k > "$W/efi/bzImage"
+echo i > "$W/efi/initrd.img"
+printf 'a=1  b\r\nc\n' > "$W/efi/cmdline.txt"
+load() { # [podman args]
+    rm -f "$W/kexec.log"
+    "$PODMAN" run --rm --platform linux/amd64 -e PS5BOOT_KEXEC=/bin/kexec "$@" \
+        -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
+        docker.io/library/alpine:3.24 /bin/ps5boot load
+}
+load -v "$W/efi:/boot/efi:ro"
+expect "load: the FAT's kernel, stage-1 and arguments" \
+    "^-l /boot/efi/bzImage --initrd=/boot/efi/initrd.img --command-line=a=1 b c\$"
+if grep -q '^-e' "$W/kexec.log"; then echo "FAIL load: kexec -e ran"; fail=1; fi
+load
+if [ -e "$W/kexec.log" ]; then echo "FAIL load without a FAT: kexec ran"; fail=1; else echo "ok   load without a FAT: nothing loaded"; fi
 
 exit "$fail"

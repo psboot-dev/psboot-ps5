@@ -1,6 +1,4 @@
 #!/bin/busybox sh
-# PS5 stage-1: ps5boot finds the bootc root and kexecs into its BLS entry.
-
 /bin/busybox mkdir -p /proc /sys /dev /mnt /usr/bin /usr/sbin /sbin
 /bin/busybox --install -s
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin

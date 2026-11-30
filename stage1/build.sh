@@ -11,7 +11,7 @@ cmd=("/out/$(basename "$OUT")")
 if [ -n "${2:-}" ]; then
     INST="$(abs "$2")"
     [ "$(dirname "$INST")" = "$(dirname "$OUT")" ] || { echo "both images go into one directory" >&2; exit 1; }
-    args+=(-v "$(dirname "$HERE")/build/m2:/m2:ro")
+    args+=(-v "$(dirname "$HERE")/install:/m2:ro")
     if [ "$3" = none ]; then
         cmd+=("/out/$(basename "$INST")" none)
     else

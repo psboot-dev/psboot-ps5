@@ -1,8 +1,5 @@
 #!/bin/sh
-# In an Alpine container: stage-1, and optionally the installer (stage-1
-# + stage1/installer + ps5-m2-install + network modules from $3), and
-# ps5-m2-install itself next to it.
-# Usage: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
+# In Alpine: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
@@ -33,7 +30,6 @@ pack() { # <root> <out>
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
 }
 
-# ps5boot, static: musl and util-linux's libblkid.
 apk add --no-cache cargo clang clang-libclang musl-dev util-linux-dev util-linux-static \
     libeconf-static pkgconf >/dev/null
 # With --target, RUSTFLAGS leave out the build scripts: bindgen loads libclang.
@@ -59,11 +55,10 @@ pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
-# Installer. busybox-extras: httpd for the progress page.
 build /m2/Cargo.toml ps5-m2-install
 apk add --no-cache e2fsprogs e2fsprogs-extra kmod \
-    wpa_supplicant wireless-regdb busybox-extras linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-for b in e2fsck tune2fs resize2fs wpa_supplicant busybox-extras; do
+    wpa_supplicant wireless-regdb linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
+for b in e2fsck tune2fs resize2fs wpa_supplicant; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
@@ -77,11 +72,10 @@ ln -s /proc/mounts "$R/etc/mtab"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
 done
-install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
+install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
 
-# Modules and firmware, uncompressed for busybox insmod, in load order.
+# Uncompressed for busybox insmod, in load order.
 : > "$R/installer/modules.list"
-# insmod reads no modprobe.d.
 : > "$R/installer/modprobe.conf"
 if [ -d "${3:-}/modprobe.d" ]; then
     cat "$3"/modprobe.d/*.conf 2>/dev/null |
@@ -102,7 +96,6 @@ if [ "$3" != none ]; then
         name="$(basename "$ko" | sed 's/\.ko.*$//')"
         unpack "$M/$ko" > "$R/installer/modules/$name.ko"
         echo "$name" >> "$R/installer/modules.list"
-        # Only firmware matching the module's pattern in the list.
         pat="$(sed 's/#.*//' /src/installer/modules | awk -v m="$name" '$1 == m { print $2 }')"
         for fw in $(modinfo -F firmware "$R/installer/modules/$name.ko"); do
             # shellcheck disable=SC2254 # a pattern
