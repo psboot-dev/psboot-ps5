@@ -39,7 +39,7 @@ pack "$R" "$1"
 # zstd and e2fsprogs; Wi-Fi needs wpa_supplicant and the firmware of
 # the modules; busybox has the rest.
 apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod \
-    wpa_supplicant linux-firmware-mediatek >/dev/null
+    wpa_supplicant linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
 for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
@@ -60,7 +60,7 @@ if [ "$3" != none ]; then
     M="$3/lib/modules/$kver"
     O="$(mktemp -d)"
     depmod -b "$3" -o "$O" "$kver"
-    for mod in $(sed 's/#.*//' /src/installer/modules); do
+    for mod in $(sed 's/#.*//' /src/installer/modules | awk '{ print $1 }'); do
         # "kernel/.../mts.ko.zst: dep1 dep2": depmod lists the
         # dependencies so that the last one loads first.
         line="$(grep -E "(^|/)$mod\.ko[^/:]*:" "$O/lib/modules/$kver/modules.dep")" ||
@@ -75,8 +75,12 @@ if [ "$3" != none ]; then
             *) cat "$M/$ko" ;;
         esac > "$R/installer/modules/$name.ko"
         echo "$name" >> "$R/installer/modules.list"
-        # The firmware it asks for, where linux-firmware has it.
+        # The firmware it asks for, where linux-firmware has it; only
+        # what matches the module's pattern in the list, if it has one.
+        pat="$(sed 's/#.*//' /src/installer/modules | awk -v m="$name" '$1 == m { print $2 }')"
         for fw in $(modinfo -F firmware "$R/installer/modules/$name.ko"); do
+            # shellcheck disable=SC2254 # a pattern
+            case "$fw" in ${pat:-*}) ;; *) continue ;; esac
             for f in /lib/firmware/"$fw" /lib/firmware/"$fw".zst /lib/firmware/"$fw".xz \
                 /usr/lib/firmware/"$fw" /usr/lib/firmware/"$fw".zst /usr/lib/firmware/"$fw".xz; do
                 [ -e "$f" ] || continue
