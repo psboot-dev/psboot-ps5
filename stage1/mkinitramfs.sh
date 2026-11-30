@@ -21,6 +21,16 @@ copy_bin() { # <root> <binary>...
             while read -r lib; do mkdir -p "$r$(dirname "$lib")" && cp -L "$lib" "$r$lib"; done
     done
 }
+# A file, decompressed. From stdin: zstd skips symlinks given by name,
+# and linux-firmware links identical blobs (exit 1, quietly with -q).
+# shellcheck disable=SC2094 # reads $1, writes stdout
+unpack() { # <file>
+    case "$1" in
+        *.zst) zstd -q -d -c ;;
+        *.xz) xz -d -c ;;
+        *) cat ;;
+    esac < "$1"
+}
 pack() { # <root> <out>
     (cd "$1" && find . | sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -19 -o "$2" -f
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
@@ -69,11 +79,7 @@ if [ "$3" != none ]; then
         echo "${line%%:*}"
     done | awk '!seen[$0]++' | while read -r ko; do
         name="$(basename "$ko" | sed 's/\.ko.*$//')"
-        case "$ko" in
-            *.zst) zstd -q -d -c "$M/$ko" ;;
-            *.xz) xz -d -c "$M/$ko" ;;
-            *) cat "$M/$ko" ;;
-        esac > "$R/installer/modules/$name.ko"
+        unpack "$M/$ko" > "$R/installer/modules/$name.ko"
         echo "$name" >> "$R/installer/modules.list"
         # The firmware it asks for, where linux-firmware has it; only
         # what matches the module's pattern in the list, if it has one.
@@ -85,11 +91,7 @@ if [ "$3" != none ]; then
                 /usr/lib/firmware/"$fw" /usr/lib/firmware/"$fw".zst /usr/lib/firmware/"$fw".xz; do
                 [ -e "$f" ] || continue
                 mkdir -p "$R/lib/firmware/$(dirname "$fw")"
-                case "$f" in
-                    *.zst) zstd -q -d -c "$f" ;;
-                    *.xz) xz -d -c "$f" ;;
-                    *) cat "$f" ;;
-                esac > "$R/lib/firmware/$fw"
+                unpack "$f" > "$R/lib/firmware/$fw"
                 echo "firmware: $fw"
                 break
             done
