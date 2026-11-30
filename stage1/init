@@ -49,7 +49,7 @@ find_root() {
     esac
 }
 
-# From the data-boot payload's initrd. The SSD shows up at once.
+# From the ps5-bootc payload's initrd. The SSD shows up at once.
 INSTALL=
 if [ -x /installer/run ] && [ -f /ps5-install.conf ]; then
     INSTALL=1
