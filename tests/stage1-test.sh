@@ -192,6 +192,23 @@ if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=missing$$" ]; then
 else
     echo "FAIL installer: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
+# dryrun=1: the installer runs first even with the root there, then it boots.
+printf 'image=ghcr.io/test/ps5-test:latest\ndryrun=1\n' > "$W/dry.conf"
+rm -f "$W/installer.log"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/installer:/installer/run:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
+expect "dryrun: boots after the installer" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=$LABEL" ]; then
+    echo "ok   dryrun: installer ran once"
+else
+    echo "FAIL dryrun installer: $(cat "$W/installer.log" 2>&1)"; fail=1
+fi
+rm -f "$W/installer.log"
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/installer/run:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "LABEL=missing$$" ]; then
+    echo "ok   dryrun with no root: installer only once"
+else
+    echo "FAIL dryrun with no root: $(cat "$W/installer.log" 2>&1)"; fail=1
+fi
 rm -f "$W/installer.log"
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/installer/run:ro"
 if [ -e "$W/installer.log" ]; then

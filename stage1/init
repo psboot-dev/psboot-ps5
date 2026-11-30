@@ -24,6 +24,16 @@ rescue() {
     exec setsid cttyhack sh
 }
 
+# The payload's installer; with no network it reboots after 5 s.
+run_installer() {
+    /installer/run "$ROOT"
+    case $? in
+        0) return 0 ;;
+        2) log "rebooting in 5 s"; sleep 5; reboot -f; rescue "reboot failed" ;;
+        *) return 1 ;;
+    esac
+}
+
 ROOT=LABEL=ps5root
 ENTRY=1
 WAIT=30
@@ -54,6 +64,13 @@ INSTALL=
 if [ -x /installer/run ] && [ -f /ps5-install.conf ]; then
     INSTALL=1
     [ -n "$WAIT_SET" ] || WAIT=10
+    # dryrun=1: the installer only tries the network, then this boots on.
+    if grep -q '^dryrun=[^0]' /ps5-install.conf; then
+        run_installer || log "the dry run failed"
+        log "booting on in 5 s"
+        sleep 5
+        INSTALL=
+    fi
 fi
 
 dev=
@@ -66,7 +83,7 @@ while [ "$i" -lt "$WAIT" ]; do
 done
 if [ -z "$dev" ] && [ -n "$INSTALL" ]; then
     log "root $ROOT not found after ${WAIT}s; running the installer"
-    /installer/run "$ROOT" || rescue "the installer failed"
+    run_installer || rescue "the installer failed"
     find_root
 fi
 [ -n "$dev" ] || rescue "root $ROOT not found after ${WAIT}s"
