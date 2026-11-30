@@ -46,16 +46,23 @@ pack "$R" "$1"
 [ -n "${2:-}" ] || exit 0
 
 # The installer. ps5-m2-install needs bash, curl (with the CA list),
-# zstd and e2fsprogs; Wi-Fi needs wpa_supplicant and the firmware of
-# the modules; busybox has the rest.
+# zstd and e2fsprogs; Wi-Fi needs wpa_supplicant, the regulatory
+# database and the firmware of the modules; the progress page busybox's
+# httpd, which only busybox-extras has; busybox has the rest.
 apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod \
-    wpa_supplicant linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant; do
+    wpa_supplicant wireless-regdb busybox-extras linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
+for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant busybox-extras; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
 mkdir -p "$R/etc/ssl/certs" "$R/usr/bin" "$R/installer/modules" "$R/tmp"
 cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/"
+# The wireless regulatory database, which cfg80211 loads as firmware.
+mkdir -p "$R/lib/firmware"
+for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
+    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
+done
+[ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 ln -s /proc/mounts "$R/etc/mtab"
 install -m 0755 /m2/ps5-m2-install "$R/usr/bin/ps5-m2-install"
 install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
