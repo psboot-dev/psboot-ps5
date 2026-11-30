@@ -172,6 +172,12 @@ else
     echo "ok   missing root drops to a shell"
 fi
 
+# No ps5boot.root=: the M.2 SSD's root after 10 s.
+e2label "$LOOP" ps5root-m2
+run "ps5boot.wait=12"
+expect "no ps5boot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+e2label "$LOOP" "$LABEL"
+
 # The installer layer (stage1/installer), here a stub that records its
 # argument, runs only when the root is missing and the payload's
 # /ps5-install.conf is there.

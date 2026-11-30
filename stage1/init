@@ -1,6 +1,7 @@
 #!/bin/busybox sh
 # PS5 stage-1: find the bootc root, pick a BLS entry, kexec into it.
-#   ps5boot.root=SPEC  default LABEL=ps5root (root= is the loader's)
+#   ps5boot.root=SPEC  default LABEL=ps5root, after 10 s LABEL=ps5root-m2
+#                      (root= is the loader's)
 #   ps5boot.entry=N    1 = default, 2 = rollback, ...
 #   ps5boot.wait=SEC   default 30, 10 with the installer
 #   ps5boot.shell
@@ -34,7 +35,7 @@ run_installer() {
     esac
 }
 
-ROOT=LABEL=ps5root
+ROOT=
 ENTRY=1
 WAIT=30
 WAIT_SET=
@@ -52,6 +53,10 @@ for arg in ${PS5BOOT_CMDLINE:-$(cat /proc/cmdline)}; do
     esac
 done
 
+# No ps5boot.root=: the stick's root, else the M.2 SSD's.
+FALLBACK=
+[ -n "$ROOT" ] || ROOT=LABEL=ps5root FALLBACK=LABEL=ps5root-m2
+
 find_root() {
     case "$ROOT" in
         /dev/*) [ -b "$ROOT" ] && dev="$ROOT" ;;
@@ -64,6 +69,8 @@ INSTALL=
 if [ -x /installer/run ] && [ -f /ps5-install.conf ]; then
     INSTALL=1
     [ -n "$WAIT_SET" ] || WAIT=10
+    # Only stick-less boots have it: the root is on the M.2 SSD.
+    [ -z "$FALLBACK" ] || ROOT=$FALLBACK FALLBACK=
     # dryrun=1: the installer only tries the network, then this boots on.
     if grep -q '^dryrun=[^0]' /ps5-install.conf; then
         run_installer || log "the dry run failed"
@@ -78,6 +85,13 @@ i=0
 while [ "$i" -lt "$WAIT" ]; do
     find_root
     [ -n "$dev" ] && break
+    # A stick can take seconds to show up.
+    if [ -n "$FALLBACK" ] && [ "$i" -ge 10 ] && findfs "$FALLBACK" > /dev/null 2>&1; then
+        log "no ps5boot.root= and no $ROOT; booting $FALLBACK"
+        ROOT=$FALLBACK
+        find_root
+        break
+    fi
     sleep 1
     i=$((i + 1))
 done
