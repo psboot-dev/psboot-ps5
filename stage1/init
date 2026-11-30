@@ -131,14 +131,17 @@ for arg in $PASS; do
 done
 options="${options}${EXTRA:+ $EXTRA}"
 
+# The default deployment's stateroot /var, for what stage-1 hands on.
+stateroot="$(echo " $options " | sed -n 's|.* ostree=/ostree/boot\.[0-9]*/\([^/ ]*\)/.*|\1|p')"
+var="/mnt/ostree/deploy/$stateroot/var"
+[ -n "$stateroot" ] && [ -d "$var" ] || var=
+
 # The ps5-bootc loader, started from /data/ps5-linux/ without a stick,
 # puts the PS5 OS Bluetooth pairings into this initramfs: Linux cannot
 # read /data. Hand them to the deployment's /var, where
 # ps5-bt-sync-stage1.service imports and deletes them.
 if [ -f /ps5-bt-sync.json ]; then
-    stateroot="$(echo " $options " | sed -n 's|.* ostree=/ostree/boot\.[0-9]*/\([^/ ]*\)/.*|\1|p')"
-    var="/mnt/ostree/deploy/$stateroot/var"
-    if [ -n "$stateroot" ] && [ -d "$var" ] && mount -o remount,rw /mnt &&
+    if [ -n "$var" ] && mount -o remount,rw /mnt &&
         mkdir -p "$var/lib/ps5-bootc" &&
         (umask 077 && cp /ps5-bt-sync.json "$var/lib/ps5-bootc/ps5-bt-sync.json"); then
         log "passed the Bluetooth pairings on"
@@ -146,6 +149,79 @@ if [ -f /ps5-bt-sync.json ]; then
         log "could not pass the Bluetooth pairings on"
     fi
     rm -f /ps5-bt-sync.json
+fi
+
+# PS5 Pro (GPU 1002:13da or 13dc): amdgpu runs on the Viola GPU firmware
+# (amdgpu/viola_*.bin) when all of it is there, and loads it from the
+# deployment's initramfs. ps5-linux-loader dumps it beside the boot
+# files, and the ps5-bootc loader puts it into this initramfs. Keep a
+# copy in the deployment's /var for boots without it (a warm reboot),
+# and put it in front of the deployment's initramfs as an uncompressed
+# cpio archive: the kernel unpacks concatenated archives.
+VIOLA="ce me mec mec2 pfp rlc sdma sdma1"
+has_viola() { # <dir> [<dir to compare with>]
+    for n in $VIOLA; do
+        [ -s "$1/viola_$n.bin" ] || return 1
+        [ -z "${2:-}" ] || cmp -s "$1/viola_$n.bin" "$2/viola_$n.bin" || return 1
+    done
+}
+copy_viola() { # <from> <to>
+    mkdir -p "$2" && for n in $VIOLA; do cp "$1/viola_$n.bin" "$2/" || return 1; done
+}
+is_pro() { # PS5BOOT_PCI replaces /sys/bus/pci/devices in the test
+    for d in "${PS5BOOT_PCI:-/sys/bus/pci/devices}"/*; do
+        case "$(cat "$d/vendor" "$d/device" 2>/dev/null | tr '\n' :)" in
+            0x1002:0x13da:|0x1002:0x13dc:) return 0 ;;
+        esac
+    done
+    return 1
+}
+if is_pro; then
+    fw=/lib/firmware/amdgpu
+    kept="${var:+$var/lib/ps5-bootc/firmware/amdgpu}"
+    if has_viola "$fw"; then
+        if [ -n "$kept" ] && ! has_viola "$kept" "$fw"; then
+            if mount -o remount,rw /mnt && copy_viola "$fw" "$kept"; then
+                log "kept the Viola GPU firmware in /var"
+            else
+                log "could not keep the Viola GPU firmware in /var"
+            fi
+        fi
+    elif [ -n "$kept" ] && has_viola "$kept"; then
+        fw="$kept"
+    else
+        fw=
+        log "PS5 Pro without the Viola GPU firmware; amdgpu uses the Cyan Skillfish one"
+    fi
+    if [ -n "$fw" ]; then
+        rm -rf /viola
+        if copy_viola "$fw" /viola/usr/lib/firmware/amdgpu &&
+            (cd /viola && find usr | cpio -o -H newc 2>/dev/null) > /initrd.img &&
+            head -c $(( (512 - $(wc -c < /initrd.img) % 512) % 512 )) /dev/zero >> /initrd.img &&
+            cat "$initrd" >> /initrd.img; then
+            initrd=/initrd.img
+            log "passing the Viola GPU firmware to amdgpu"
+        else
+            rm -f /initrd.img
+            log "could not pass the Viola GPU firmware to amdgpu"
+        fi
+        rm -rf /viola
+    fi
+fi
+
+# The IW620 Wi-Fi firmware of the first PS5, which the ps5-bootc loader
+# started from /data/ps5-linux/ puts into this initramfs (from a stick,
+# the root reads it on the FAT partition). Keep it in the deployment's
+# /var, where ps5-stage-firmware.service finds it (build/wifi).
+IW620=nxp/pcieuartiw620_combo_v1.bin
+if [ -s "/lib/firmware/$IW620" ] && [ -n "$var" ] &&
+    ! cmp -s "/lib/firmware/$IW620" "$var/lib/ps5-bootc/firmware/$IW620"; then
+    if mount -o remount,rw /mnt && mkdir -p "$var/lib/ps5-bootc/firmware/${IW620%/*}" &&
+        cp "/lib/firmware/$IW620" "$var/lib/ps5-bootc/firmware/$IW620"; then
+        log "kept the Wi-Fi firmware in /var"
+    else
+        log "could not keep the Wi-Fi firmware in /var"
+    fi
 fi
 
 log "booting ${title:-$conf}"

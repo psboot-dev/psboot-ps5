@@ -21,6 +21,9 @@ if [ -n "${2:-}" ]; then
     else
         mods="$(cd "$3" && pwd)"
         args+=(-v "$mods:/kmod/lib/modules/$(basename "$mods"):ro")
+        # The module options of the kernel package (moal's), next to it.
+        [ -d "$mods/../../modprobe.d" ] &&
+            args+=(-v "$(cd "$mods/../../modprobe.d" && pwd):/kmod/modprobe.d:ro")
         cmd+=("/out/$(basename "$INST")" /kmod)
     fi
 fi

@@ -65,6 +65,13 @@ install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
 # The module tree is read-only here, so depmod writes its modules.dep
 # elsewhere.
 : > "$R/installer/modules.list"
+# "options <module> <args>" lines of the kernel package's modprobe.d, as
+# "<module> <args>": insmod reads no modprobe.d.
+: > "$R/installer/modprobe.conf"
+if [ -d "${3:-}/modprobe.d" ]; then
+    cat "$3"/modprobe.d/*.conf 2>/dev/null |
+        sed -n 's/^options[[:space:]]\{1,\}//p' > "$R/installer/modprobe.conf"
+fi
 if [ "$3" != none ]; then
     kver="$(ls "$3/lib/modules")"
     M="$3/lib/modules/$kver"

@@ -58,6 +58,14 @@ umount "$W/mnt"
 cat > "$W/kexec" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> /out/kexec.log
+# What is in front of the deployment's initramfs, and its end.
+for a; do
+    case "$a" in
+        --initrd=*)
+            cpio -t < "${a#--initrd=}" > /out/initrd.list 2>/dev/null
+            tail -c 11 "${a#--initrd=}" > /out/initrd.tail ;;
+    esac
+done
 EOF
 chmod +x "$W/kexec"
 
@@ -109,6 +117,57 @@ if cmp -s "$f" "$W/pairings.json" && [ "$(stat -c %a "$f")" = 600 ]; then
     echo "ok   pairings handed to /var/lib/ps5-bootc, mode 600"
 else
     echo "FAIL pairings: $(ls -l "$f" 2>&1)"; fail=1
+fi
+umount "$W/mnt"
+
+# PS5 Pro: the Viola GPU firmware the loader put into the initramfs goes
+# in front of the deployment's initramfs, and a copy into its /var.
+for id in 13da 13c0; do
+    mkdir -p "$W/pci-$id/0000:00:01.0"
+    echo 0x1002 > "$W/pci-$id/0000:00:01.0/vendor"
+    echo "0x$id" > "$W/pci-$id/0000:00:01.0/device"
+done
+mkdir -p "$W/viola"
+for n in ce me mec mec2 pfp rlc sdma sdma1; do echo "viola $n" > "$W/viola/viola_$n.bin"; done
+viola=(-v "$W/viola:/lib/firmware/amdgpu:ro")
+kept="$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/firmware/amdgpu"
+check_viola() { # <name>
+    if [ "$(grep -c '^usr/lib/firmware/amdgpu/viola_.*\.bin$' "$W/initrd.list" 2>/dev/null)" = 8 ] &&
+        [ "$(cat "$W/initrd.tail")" = initrd-new ]; then
+        echo "ok   $1: firmware cpio in front of the deployment's initramfs"
+    else
+        echo "FAIL $1: $(cat "$W/initrd.list" 2>&1)"; fail=1
+    fi
+}
+rm -f "$W/initrd.list"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13da "${viola[@]}"
+expect "Pro: boots the combined initramfs" "--initrd=/initrd.img"
+check_viola "Pro"
+mount -o ro "$LOOP" "$W/mnt"
+if diff -r "$W/viola" "$kept" >/dev/null; then
+    echo "ok   Pro: firmware kept in /var"
+else
+    echo "FAIL Pro: firmware not kept: $(ls -l "$kept" 2>&1)"; fail=1
+fi
+umount "$W/mnt"
+rm -f "$W/initrd.list"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13da
+check_viola "Pro without it in the initramfs (warm reboot), from /var"
+rm -f "$W/initrd.list"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13c0 "${viola[@]}"
+expect "not a Pro: deployment's initramfs as it is" "--initrd=/mnt/boot/ostree/default-new/initramfs-7.3.3.img"
+
+# The IW620 Wi-Fi firmware the loader put into the initramfs (from
+# /data) goes to the deployment's /var.
+echo iw620 > "$W/iw620.bin"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" \
+    -v "$W/iw620.bin:/lib/firmware/nxp/pcieuartiw620_combo_v1.bin:ro"
+expect "boots with the Wi-Fi firmware" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+mount -o ro "$LOOP" "$W/mnt"
+if cmp -s "$W/iw620.bin" "$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/firmware/nxp/pcieuartiw620_combo_v1.bin"; then
+    echo "ok   Wi-Fi firmware kept in /var"
+else
+    echo "FAIL Wi-Fi firmware not kept"; fail=1
 fi
 umount "$W/mnt"
 
