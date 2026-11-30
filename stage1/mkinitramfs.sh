@@ -6,7 +6,7 @@ set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
 
-apk add --no-cache busybox-static kexec-tools cpio zstd >/dev/null
+apk add --no-cache busybox-static cpio zstd >/dev/null
 
 copy_bin() { # <root> <binary>...
     r="$1"
@@ -32,10 +32,24 @@ pack() { # <root> <out>
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
 }
 
+# ps5boot, static: musl and util-linux's libblkid.
+apk add --no-cache cargo clang clang-libclang musl-dev util-linux-dev util-linux-static \
+    libeconf-static pkgconf >/dev/null
+# With --target, RUSTFLAGS leave out the build scripts: bindgen loads libclang.
+# Alpine's libblkid reads its config with libeconf.
+target="$(rustc -vV | sed -n 's/^host: //p')"
+CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-Bstatic -C link-arg=-leconf" \
+    cargo build --quiet --release --locked --target "$target" --manifest-path /src/ps5boot/Cargo.toml
+PS5BOOT="/tmp/target/$target/release/ps5boot"
+if readelf -d "$PS5BOOT" | grep NEEDED; then
+    echo "ps5boot is not static" >&2
+    exit 1
+fi
+
 R="$(mktemp -d)"
 mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt"
 cp /bin/busybox.static "$R/bin/busybox"
-copy_bin "$R" "$(command -v kexec)"
+install -m 0755 "$PS5BOOT" "$R/bin/ps5boot"
 install -m 0755 /src/init "$R/init"
 pack "$R" "$1"
 
