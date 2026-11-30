@@ -1,6 +1,7 @@
 #!/bin/sh
 # In an Alpine container: stage-1, and optionally the installer (stage-1
-# + stage1/installer + ps5-m2-install + network modules from $3).
+# + stage1/installer + ps5-m2-install + network modules from $3), and
+# ps5-m2-install itself next to it.
 # Usage: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
@@ -38,13 +39,16 @@ apk add --no-cache cargo clang clang-libclang musl-dev util-linux-dev util-linux
 # With --target, RUSTFLAGS leave out the build scripts: bindgen loads libclang.
 # Alpine's libblkid reads its config with libeconf.
 target="$(rustc -vV | sed -n 's/^host: //p')"
-CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-Bstatic -C link-arg=-leconf" \
-    cargo build --quiet --release --locked --target "$target" --manifest-path /src/ps5boot/Cargo.toml
+build() { # <manifest> <binary>
+    CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-Bstatic -C link-arg=-leconf" \
+        cargo build --quiet --release --locked --target "$target" --manifest-path "$1"
+    if readelf -d "/tmp/target/$target/release/$2" | grep NEEDED; then
+        echo "$2 is not static" >&2
+        exit 1
+    fi
+}
+build /src/ps5boot/Cargo.toml ps5boot
 PS5BOOT="/tmp/target/$target/release/ps5boot"
-if readelf -d "$PS5BOOT" | grep NEEDED; then
-    echo "ps5boot is not static" >&2
-    exit 1
-fi
 
 R="$(mktemp -d)"
 mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt"
@@ -56,21 +60,23 @@ pack "$R" "$1"
 [ -n "${2:-}" ] || exit 0
 
 # Installer. busybox-extras: httpd for the progress page.
-apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod \
+build /m2/Cargo.toml ps5-m2-install
+apk add --no-cache e2fsprogs e2fsprogs-extra kmod \
     wpa_supplicant wireless-regdb busybox-extras linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant busybox-extras; do
+for b in e2fsck tune2fs resize2fs wpa_supplicant busybox-extras; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
-mkdir -p "$R/etc/ssl/certs" "$R/usr/bin" "$R/installer/modules" "$R/tmp"
-cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/"
+mkdir -p "$R/etc" "$R/usr/bin" "$R/installer/modules" "$R/tmp"
 mkdir -p "$R/lib/firmware"
 for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
     [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
 done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 ln -s /proc/mounts "$R/etc/mtab"
-install -m 0755 /m2/ps5-m2-install "$R/usr/bin/ps5-m2-install"
+for d in "$R/usr/bin" "$(dirname "$2")"; do
+    install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
+done
 install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
 
 # Modules and firmware, uncompressed for busybox insmod, in load order.
