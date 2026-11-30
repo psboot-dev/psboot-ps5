@@ -1,24 +1,10 @@
 #!/bin/busybox sh
 # PS5 stage-1: find the bootc root, pick a BLS entry, kexec into it.
-#
-# The PS5 loader can only start the fixed bzImage + initrd.img +
-# cmdline.txt on the FAT partition. bootc keeps its kernels and BLS
-# entries in /boot on the root filesystem and changes them on every
-# update. This initramfs bridges the two, so the FAT files never change.
-#
-# Kernel parameters (in cmdline.txt on the FAT partition):
-#   ps5boot.root=SPEC    root filesystem (default LABEL=ps5root). root= is
-#                        ignored: the loader's built-in command line, used
-#                        when cmdline.txt is missing, has root=/dev/sda2,
-#                        which is the FAT partition here.
-#   ps5boot.entry=N      1 = default deployment, 2 = rollback, ...
-#   ps5boot.wait=SEC     how long to wait for the root (default 30; 10
-#                        with the installer, see stage1/installer/run)
-#   ps5boot.shell        open a shell instead of booting
-# Every other parameter is appended to the options of the chosen entry,
-# unless the entry already has it, so cmdline.txt can take one-off kernel
-# arguments without editing the BLS entry on the ext4 root. Parameters
-# that only the entry may set (root=, ostree=, rw, ...) are dropped.
+#   ps5boot.root=SPEC  default LABEL=ps5root (root= is the loader's)
+#   ps5boot.entry=N    1 = default, 2 = rollback, ...
+#   ps5boot.wait=SEC   default 30, 10 with the installer
+#   ps5boot.shell
+# Other arguments are added to the entry's, unless it has them.
 
 /bin/busybox mkdir -p /proc /sys /dev /mnt /usr/bin /usr/sbin /sbin
 /bin/busybox --install -s
@@ -27,8 +13,7 @@ export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
-# The initramfs has no /dev/console node, so the kernel started us
-# without stdio. Attach it now that devtmpfs is mounted.
+# No /dev/console node in the initramfs, so no stdio until now.
 exec </dev/console >/dev/console 2>&1
 
 log() { echo "ps5boot: $*"; }
@@ -45,15 +30,13 @@ WAIT=30
 WAIT_SET=
 SHELL_ONLY=
 PASS=
-# PS5BOOT_CMDLINE replaces /proc/cmdline in tests/stage1-test.sh.
 for arg in ${PS5BOOT_CMDLINE:-$(cat /proc/cmdline)}; do
     case "$arg" in
         ps5boot.root=*)  ROOT="${arg#ps5boot.root=}" ;;
         ps5boot.entry=*) ENTRY="${arg#ps5boot.entry=}" ;;
         ps5boot.wait=*)  WAIT="${arg#ps5boot.wait=}" WAIT_SET=1 ;;
         ps5boot.shell)   SHELL_ONLY=1 ;;
-        # Set by the BLS entry or meant for this kernel only. "--" would
-        # hand everything after it to systemd.
+        # The entry's own. "--" would hand the rest to systemd.
         --|root=*|rw|ro|rootwait|rootflags=*|rootfstype=*|ostree=*|init=*|rdinit=*|initrd=*|BOOT_IMAGE=*) ;;
         *)               PASS="${PASS:+$PASS }$arg" ;;
     esac
@@ -66,10 +49,7 @@ find_root() {
     esac
 }
 
-# The installer layer and /ps5-install.conf come in the initrd that the
-# ps5-bootc-data-boot payload writes to /data/ps5-linux/ (see
-# stage1/installer/run). The M.2 SSD shows up at once, USB storage takes
-# its time.
+# From the data-boot payload's initrd. The SSD shows up at once.
 INSTALL=
 if [ -x /installer/run ] && [ -f /ps5-install.conf ]; then
     INSTALL=1
@@ -109,8 +89,7 @@ conf="$(
 
 field() { sed -n "s/^$1[[:space:]]\{1,\}//p" "$conf" | head -1; }
 
-# ostree writes paths relative to the /boot filesystem. When /boot is
-# a directory on the root filesystem, they may or may not start with /boot.
+# Paths are relative to the /boot filesystem, which may be a directory.
 resolve() {
     for p in "/mnt/boot$1" "/mnt$1"; do
         [ -f "$p" ] && { echo "$p"; return 0; }
@@ -131,15 +110,12 @@ for arg in $PASS; do
 done
 options="${options}${EXTRA:+ $EXTRA}"
 
-# The default deployment's stateroot /var, for what stage-1 hands on.
 stateroot="$(echo " $options " | sed -n 's|.* ostree=/ostree/boot\.[0-9]*/\([^/ ]*\)/.*|\1|p')"
 var="/mnt/ostree/deploy/$stateroot/var"
 [ -n "$stateroot" ] && [ -d "$var" ] || var=
 
-# The ps5-bootc loader, started from /data/ps5-linux/ without a stick,
-# puts the PS5 OS Bluetooth pairings into this initramfs: Linux cannot
-# read /data. Hand them to the deployment's /var, where
-# ps5-bt-sync-stage1.service imports and deletes them.
+# Bluetooth pairings from the loader (from /data, which Linux cannot read),
+# for ps5-bt-sync-stage1.service.
 if [ -f /ps5-bt-sync.json ]; then
     if [ -n "$var" ] && mount -o remount,rw /mnt &&
         mkdir -p "$var/lib/ps5-bootc" &&
@@ -151,13 +127,8 @@ if [ -f /ps5-bt-sync.json ]; then
     rm -f /ps5-bt-sync.json
 fi
 
-# PS5 Pro (GPU 1002:13da or 13dc): amdgpu runs on the Viola GPU firmware
-# (amdgpu/viola_*.bin) when all of it is there, and loads it from the
-# deployment's initramfs. ps5-linux-loader dumps it beside the boot
-# files, and the ps5-bootc loader puts it into this initramfs. Keep a
-# copy in the deployment's /var for boots without it (a warm reboot),
-# and put it in front of the deployment's initramfs as an uncompressed
-# cpio archive: the kernel unpacks concatenated archives.
+# PS5 Pro: amdgpu loads the Viola firmware from the deployment's initramfs,
+# so prepend it as a cpio. Keep a copy in /var for warm reboots.
 VIOLA="ce me mec mec2 pfp rlc sdma sdma1"
 has_viola() { # <dir> [<dir to compare with>]
     for n in $VIOLA; do
@@ -209,10 +180,7 @@ if is_pro; then
     fi
 fi
 
-# The IW620 Wi-Fi firmware of the first PS5, which the ps5-bootc loader
-# started from /data/ps5-linux/ puts into this initramfs (from a stick,
-# the root reads it on the FAT partition). Keep it in the deployment's
-# /var, where ps5-stage-firmware.service finds it (build/wifi).
+# First PS5's IW620 firmware from /data, for ps5-stage-firmware.service.
 IW620=nxp/pcieuartiw620_combo_v1.bin
 if [ -s "/lib/firmware/$IW620" ] && [ -n "$var" ] &&
     ! cmp -s "/lib/firmware/$IW620" "$var/lib/ps5-bootc/firmware/$IW620"; then

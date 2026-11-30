@@ -1,16 +1,13 @@
 #!/bin/sh
-# Runs inside an x86_64 Alpine container. Writes the stage-1 initramfs,
-# and with a second path the installer initramfs: the same plus
-# stage1/installer, what it runs (build/m2/ps5-m2-install at /m2) and
-# the modules for the network, from $3/lib/modules/<kver>.
-# Usage: mkinitramfs.sh <out.img> [<installer.img> <root of lib/modules/<kver>>|none]
+# In an Alpine container: stage-1, and optionally the installer (stage-1
+# + stage1/installer + ps5-m2-install + network modules from $3).
+# Usage: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
 
 apk add --no-cache busybox-static kexec-tools cpio zstd >/dev/null
 
-# Copies binaries and the musl libraries they need, at their own paths.
 copy_bin() { # <root> <binary>...
     r="$1"
     shift
@@ -21,8 +18,7 @@ copy_bin() { # <root> <binary>...
             while read -r lib; do mkdir -p "$r$(dirname "$lib")" && cp -L "$lib" "$r$lib"; done
     done
 }
-# A file, decompressed. From stdin: zstd skips symlinks given by name,
-# and linux-firmware links identical blobs (exit 1, quietly with -q).
+# From stdin: zstd quietly fails on a symlink given by name.
 # shellcheck disable=SC2094 # reads $1, writes stdout
 unpack() { # <file>
     case "$1" in
@@ -45,10 +41,7 @@ pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
-# The installer. ps5-m2-install needs bash, curl (with the CA list),
-# zstd and e2fsprogs; Wi-Fi needs wpa_supplicant, the regulatory
-# database and the firmware of the modules; the progress page busybox's
-# httpd, which only busybox-extras has; busybox has the rest.
+# Installer. busybox-extras: httpd for the progress page.
 apk add --no-cache bash curl e2fsprogs e2fsprogs-extra lsblk findmnt ca-certificates-bundle kmod \
     wpa_supplicant wireless-regdb busybox-extras linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
 for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant busybox-extras; do
@@ -57,7 +50,6 @@ for b in bash curl zstd e2fsck tune2fs resize2fs lsblk findmnt wpa_supplicant bu
 done
 mkdir -p "$R/etc/ssl/certs" "$R/usr/bin" "$R/installer/modules" "$R/tmp"
 cp /etc/ssl/certs/ca-certificates.crt "$R/etc/ssl/certs/"
-# The wireless regulatory database, which cfg80211 loads as firmware.
 mkdir -p "$R/lib/firmware"
 for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
     [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
@@ -67,13 +59,9 @@ ln -s /proc/mounts "$R/etc/mtab"
 install -m 0755 /m2/ps5-m2-install "$R/usr/bin/ps5-m2-install"
 install -m 0755 /src/installer/run /src/installer/udhcpc "$R/installer/"
 
-# Modules, uncompressed for busybox insmod, in load order, and their
-# firmware, uncompressed too. modules.list names them one per line.
-# The module tree is read-only here, so depmod writes its modules.dep
-# elsewhere.
+# Modules and firmware, uncompressed for busybox insmod, in load order.
 : > "$R/installer/modules.list"
-# "options <module> <args>" lines of the kernel package's modprobe.d, as
-# "<module> <args>": insmod reads no modprobe.d.
+# insmod reads no modprobe.d.
 : > "$R/installer/modprobe.conf"
 if [ -d "${3:-}/modprobe.d" ]; then
     cat "$3"/modprobe.d/*.conf 2>/dev/null |
@@ -85,8 +73,7 @@ if [ "$3" != none ]; then
     O="$(mktemp -d)"
     depmod -b "$3" -o "$O" "$kver"
     for mod in $(sed 's/#.*//' /src/installer/modules | awk '{ print $1 }'); do
-        # "kernel/.../mts.ko.zst: dep1 dep2": depmod lists the
-        # dependencies so that the last one loads first.
+        # "x.ko: deps": the last dependency loads first.
         line="$(grep -E "(^|/)$mod\.ko[^/:]*:" "$O/lib/modules/$kver/modules.dep")" ||
             { echo "no module $mod in $kver" >&2; exit 1; }
         echo "${line#*:}" | tr ' ' '\n' | sed '/^$/d' | sed -n '1!G;h;$p'
@@ -95,8 +82,7 @@ if [ "$3" != none ]; then
         name="$(basename "$ko" | sed 's/\.ko.*$//')"
         unpack "$M/$ko" > "$R/installer/modules/$name.ko"
         echo "$name" >> "$R/installer/modules.list"
-        # The firmware it asks for, where linux-firmware has it; only
-        # what matches the module's pattern in the list, if it has one.
+        # Only firmware matching the module's pattern in the list.
         pat="$(sed 's/#.*//' /src/installer/modules | awk -v m="$name" '$1 == m { print $2 }')"
         for fw in $(modinfo -F firmware "$R/installer/modules/$name.ko"); do
             # shellcheck disable=SC2254 # a pattern

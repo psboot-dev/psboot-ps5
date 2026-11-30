@@ -1,11 +1,5 @@
 #!/bin/bash
-# Tests stage1/init without a PS5 and without a real kexec.
-#
-# Builds an ext4 image with ostree-style BLS entries, then runs init in
-# a privileged x86_64 Alpine container. /bin/kexec there is a stub that
-# records its arguments. The container has no kexec-tools and no
-# CAP_SYS_BOOT, so nothing can reboot the host.
-#
+# stage1/init in an Alpine container with a stub kexec (no CAP_SYS_BOOT).
 # Usage: sudo tests/stage1-test.sh
 set -euo pipefail
 

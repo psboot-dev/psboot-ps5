@@ -1,9 +1,5 @@
 #!/bin/bash
-# Builds the stage-1 initramfs with an x86_64 Alpine container, and with
-# a second path the installer initramfs too: stage-1 plus the installer
-# layer (stage1/installer), with the modules it needs from <modules dir>
-# (/usr/lib/modules/<kver> of the kernel it runs on; "none" for none).
-# Usage: stage1/build.sh <out.img> [<installer.img> <modules dir>]
+# Usage: stage1/build.sh <out.img> [<installer.img> <modules dir>|none]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,7 +17,6 @@ if [ -n "${2:-}" ]; then
     else
         mods="$(cd "$3" && pwd)"
         args+=(-v "$mods:/kmod/lib/modules/$(basename "$mods"):ro")
-        # The module options of the kernel package (moal's), next to it.
         [ -d "$mods/../../modprobe.d" ] &&
             args+=(-v "$(cd "$mods/../../modprobe.d" && pwd):/kmod/modprobe.d:ro")
         cmd+=("/out/$(basename "$INST")" /kmod)
