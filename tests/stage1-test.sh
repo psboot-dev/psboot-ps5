@@ -32,6 +32,7 @@ LOOP="$(losetup --show -f "$W/root.img")"
 mkdir -p "$W/mnt"
 mount "$LOOP" "$W/mnt"
 B="$W/mnt/boot"
+mkdir -p "$W/mnt/ostree/deploy/default/var/lib"
 mkdir -p "$B/loader.1/entries" "$B/ostree/default-new" "$B/ostree/default-old"
 ln -s loader.1 "$B/loader"
 for d in new old; do
@@ -60,10 +61,12 @@ printf '%s\n' "$*" >> /out/kexec.log
 EOF
 chmod +x "$W/kexec"
 
-run() { # <cmdline>
+run() { # <cmdline> [podman args]
     rm -f "$W/kexec.log"
+    local cmdline="$1"
+    shift
     "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
-        -e PS5BOOT_CMDLINE="$1" \
+        -e PS5BOOT_CMDLINE="$cmdline" "$@" \
         -v "$ROOT/stage1/init:/init:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.24 \
         /bin/busybox sh /init < /dev/null || true
@@ -94,6 +97,20 @@ run "root=/dev/sda2 rw rootwait console=tty0 ps5boot.root=LABEL=$LABEL ps5boot.w
 expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 expect "other args appended once, root/rw/init/-- dropped" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 systemd.unit=multi-user.target\$"
+
+# The loader started from /data/ps5-linux/ put the Bluetooth pairings
+# into the initramfs; they go to the default deployment's stateroot /var.
+echo '{"version":2,"devices":[]}' > "$W/pairings.json"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/pairings.json:/ps5-bt-sync.json"
+expect "boots with pairings" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+mount -o ro "$LOOP" "$W/mnt"
+f="$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/ps5-bt-sync.json"
+if cmp -s "$f" "$W/pairings.json" && [ "$(stat -c %a "$f")" = 600 ]; then
+    echo "ok   pairings handed to /var/lib/ps5-bootc, mode 600"
+else
+    echo "FAIL pairings: $(ls -l "$f" 2>&1)"; fail=1
+fi
+umount "$W/mnt"
 
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
 if [ -e "$W/kexec.log" ]; then

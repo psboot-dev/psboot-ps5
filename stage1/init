@@ -111,6 +111,23 @@ for arg in $PASS; do
 done
 options="${options}${EXTRA:+ $EXTRA}"
 
+# The ps5-bootc loader, started from /data/ps5-linux/ without a stick,
+# puts the PS5 OS Bluetooth pairings into this initramfs: Linux cannot
+# read /data. Hand them to the deployment's /var, where
+# ps5-bt-sync-stage1.service imports and deletes them.
+if [ -f /ps5-bt-sync.json ]; then
+    stateroot="$(echo " $options " | sed -n 's|.* ostree=/ostree/boot\.[0-9]*/\([^/ ]*\)/.*|\1|p')"
+    var="/mnt/ostree/deploy/$stateroot/var"
+    if [ -n "$stateroot" ] && [ -d "$var" ] && mount -o remount,rw /mnt &&
+        mkdir -p "$var/lib/ps5-bootc" &&
+        (umask 077 && cp /ps5-bt-sync.json "$var/lib/ps5-bootc/ps5-bt-sync.json"); then
+        log "passed the Bluetooth pairings on"
+    else
+        log "could not pass the Bluetooth pairings on"
+    fi
+    rm -f /ps5-bt-sync.json
+fi
+
 log "booting ${title:-$conf}"
 [ -n "$EXTRA" ] && log "extra kernel arguments: $EXTRA"
 kexec -l "$kernel" --initrd="$initrd" --command-line="$options" ||
