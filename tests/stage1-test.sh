@@ -79,7 +79,7 @@ run() { # <cmdline> [podman args]
     local cmdline="$1"
     shift
     "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
-        -e KBOOT_CMDLINE="$cmdline" -e KBOOT_KEXEC=/bin/kexec "$@" \
+        -e PSBOOT_CMDLINE="$cmdline" -e PSBOOT_KEXEC=/bin/kexec "$@" \
         -v "$ROOT/stage1/init:/init:ro" -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" \
         -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.24 \
@@ -328,7 +328,7 @@ echo i > "$W/efi/initrd.img"
 printf 'a=1  b\r\nc\n' > "$W/efi/cmdline.txt"
 load() { # [podman args]
     rm -f "$W/kexec.log"
-    "$PODMAN" run --rm --platform linux/amd64 -e KBOOT_KEXEC=/bin/kexec "$@" \
+    "$PODMAN" run --rm --platform linux/amd64 -e PSBOOT_KEXEC=/bin/kexec "$@" \
         -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.24 /bin/ps5boot load
 }

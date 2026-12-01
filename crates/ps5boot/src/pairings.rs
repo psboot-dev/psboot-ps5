@@ -1,5 +1,5 @@
 //! ps5-bt-sync.json, the loader's copy of the PS5 OS's pairings.
-use kboot::bt::Key;
+use psboot::bt::Key;
 
 /// The string value of "name" in a flat JSON object.
 fn field<'a>(obj: &'a str, name: &str) -> Option<&'a str> {

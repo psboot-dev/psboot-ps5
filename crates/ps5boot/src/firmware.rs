@@ -1,7 +1,7 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
-use kboot::disk::remount_rw;
-use kboot::log;
+use psboot::disk::remount_rw;
+use psboot::log;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

@@ -4,7 +4,7 @@ pub mod conf;
 pub mod entries;
 pub mod gpt;
 pub mod kmod;
-pub mod probe;
+pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
 

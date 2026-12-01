@@ -1,6 +1,6 @@
 //! The FAT with the boot files: every root's entries there, for the payload.
-use kboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
-use kboot::log;
+use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
+use psboot::log;
 use ps5_bootc_common::entries;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{Disks, Sysfs};

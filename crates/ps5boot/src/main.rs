@@ -1,7 +1,7 @@
-//! PS5 stage-1: kboot with what the PS5 needs (README). `ps5boot load`
+//! PS5 stage-1: psboot with what the PS5 needs (README). `ps5boot load`
 //! loads it for warm reboots.
-use kboot::disk::Root;
-use kboot::{Boot, Opts, Platform, bt, fail, log};
+use psboot::disk::Root;
+use psboot::{Boot, Opts, Platform, bt, fail, log};
 use ps5_bootc_common::conf;
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use std::fs;
@@ -28,11 +28,12 @@ struct Ps5 {
 static PS5: Ps5 = Ps5 { efi: OnceLock::new() };
 
 fn main() {
-    kboot::set_name(PREFIX);
+    psboot::set_name(PREFIX);
+    ps5_bootc_common::gpt::also_at(ps5_bootc_common::gpt::PS5_HEADER_LBA);
     if std::env::args().nth(1).as_deref() == Some("load") {
         return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
     }
-    kboot::run(&PS5)
+    psboot::run(&PS5)
 }
 
 fn run_installer(root: &str) -> bool {
@@ -114,11 +115,11 @@ impl Platform for Ps5 {
             }
         }
         for i in 0..wait {
-            if let Some(dev) = kboot::disk::find(&root) {
+            if let Some(dev) = psboot::disk::find(&root) {
                 return dev;
             }
             if let Some(f) = fallback.as_ref().filter(|_| i >= 10)
-                && let Some(dev) = kboot::disk::find(f)
+                && let Some(dev) = psboot::disk::find(f)
             {
                 log!("no ps5boot.root= and no {root}; booting {f}");
                 return dev;
@@ -126,7 +127,7 @@ impl Platform for Ps5 {
             sleep(Duration::from_secs(1));
         }
         // The installer, when there is one, puts the root where it was asked to.
-        if !install && let Some(dev) = kboot::disk::by_type() {
+        if !install && let Some(dev) = psboot::disk::by_type() {
             log!("no {root}; booting {} by its partition type", dev.display());
             return dev;
         }
@@ -135,7 +136,7 @@ impl Platform for Ps5 {
             if !run_installer(&root) {
                 fail("the installer failed");
             }
-            if let Some(dev) = kboot::disk::find(&root) {
+            if let Some(dev) = psboot::disk::find(&root) {
                 return dev;
             }
         }
@@ -156,7 +157,7 @@ impl Platform for Ps5 {
             .iter()
             .find_map(|a| a.strip_prefix("ostree=/ostree/boot."))
             .and_then(|r| r.split('/').nth(1))
-            .map(|s| Path::new(kboot::MNT).join("ostree/deploy").join(s).join("var"))
+            .map(|s| Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var"))
             .filter(|v| v.is_dir());
         let var = var.as_deref();
         if Path::new(BT_SYNC).exists() {
@@ -173,13 +174,13 @@ impl Platform for Ps5 {
     /// stage-1 without it (as on reboots), it does. So through the deployment's.
     /// ps5boot.hop=0 goes straight to the entry, to see why that has no picture.
     fn before_kexec(&self, b: &Boot) {
-        let stage1 = kboot::bls::deployment(&b.options).join("usr/lib/ps5-boot/stage1.img");
-        let hop = !kboot::cmdline().split_whitespace().any(|a| a == "ps5boot.hop=0");
+        let stage1 = psboot::bls::deployment(&b.options).join("usr/lib/ps5-boot/stage1.img");
+        let hop = !psboot::cmdline().split_whitespace().any(|a| a == "ps5boot.hop=0");
         if !hop || !Path::new("/sys/module/amdgpu").exists() || !stage1.is_file() {
             return;
         }
         let skip = ["ps5boot.root=", "ps5boot.entry=", "ps5boot.menu="];
-        let mut args: Vec<String> = kboot::cmdline()
+        let mut args: Vec<String> = psboot::cmdline()
             .split_whitespace()
             .filter(|a| !skip.iter().any(|p| a.starts_with(p)))
             .map(String::from)
@@ -190,7 +191,7 @@ impl Platform for Ps5 {
             args.extend(self.efi.get().cloned().flatten());
         }
         log!("booting {} through its stage-1", b.title);
-        let err = kboot::kexec::exec(&b.kernel, &stage1, &args.join(" "), &bt::stop).unwrap_err();
+        let err = psboot::kexec::exec(&b.kernel, &stage1, &args.join(" "), &bt::stop).unwrap_err();
         log!("kexec into {} failed: {err}", stage1.display());
     }
 

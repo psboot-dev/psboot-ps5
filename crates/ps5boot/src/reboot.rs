@@ -1,5 +1,5 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
-use kboot::{cmdline, kexec, log};
+use psboot::{cmdline, kexec, log};
 use ps5_bootc_common::cmdline::set;
 use std::fs;
 use std::path::PathBuf;
