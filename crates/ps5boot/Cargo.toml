@@ -10,4 +10,4 @@ publish.workspace = true
 cpio = "0.4.2"
 kboot.workspace = true
 libc.workspace = true
-ps5-common.workspace = true
+ps5-bootc-common.workspace = true

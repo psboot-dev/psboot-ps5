@@ -1,5 +1,5 @@
 [package]
-name = "ps5-common"
+name = "ps5-bootc-common"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

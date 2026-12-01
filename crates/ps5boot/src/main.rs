@@ -2,8 +2,8 @@
 //! loads it for warm reboots.
 use kboot::disk::Root;
 use kboot::{Boot, Opts, Platform, bt, fail, log};
-use ps5_common::conf;
-use ps5_common::root::{M2_ROOT, USB_ROOT};
+use ps5_bootc_common::conf;
+use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +16,7 @@ mod firmware;
 mod pairings;
 mod reboot;
 
-const INSTALLER: &str = "/usr/bin/ps5-m2-install";
+const INSTALLER: &str = "/usr/bin/ps5-bootc-install";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
 const PREFIX: &str = "ps5boot";
 
@@ -72,11 +72,11 @@ impl Platform for Ps5 {
     }
 
     fn has_modules(&self, group: &str) -> bool {
-        group != "menu" || Path::new(ps5_common::kmod::DIR).join("stage1.list").exists()
+        group != "menu" || Path::new(ps5_bootc_common::kmod::DIR).join("stage1.list").exists()
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        ps5_common::kmod::load(if group == "menu" { "stage1.list" } else { "bt.list" })
+        ps5_bootc_common::kmod::load(if group == "menu" { "stage1.list" } else { "bt.list" })
     }
 
     fn bt_keys(&self) -> Vec<bt::Key> {

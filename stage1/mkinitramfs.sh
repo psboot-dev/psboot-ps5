@@ -100,7 +100,7 @@ pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
-build ps5-m2-install
+build ps5-bootc-install
 apk add --no-cache e2fsprogs e2fsprogs-extra wpa_supplicant wireless-regdb \
     linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
 for b in e2fsck tune2fs resize2fs wpa_supplicant; do
@@ -114,7 +114,7 @@ done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 ln -s /proc/mounts "$R/etc/mtab"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
-    install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
+    install -m 0755 "/tmp/target/$target/release/ps5-bootc-install" "$d/"
 done
 install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
 add_modules /src/stage1/installer/modules installer.list "$3"
