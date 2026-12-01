@@ -39,11 +39,11 @@ pub fn write_entries(roots: &[Root]) -> Option<String> {
     let list: Vec<_> = roots
         .iter()
         .flat_map(|r| {
-            r.entries.iter().map(|(id, title)| entries::Entry {
+            r.entries.iter().map(|e| entries::Entry {
                 root: r.spec.clone(),
                 name: r.name.clone(),
-                id: id.clone(),
-                title: title.clone(),
+                id: e.id.clone(),
+                title: e.title.clone(),
             })
         })
         .collect();
