@@ -34,22 +34,22 @@ pack() { # <root> <out>
 apk add --no-cache cargo clang musl-dev >/dev/null
 # With --target, RUSTFLAGS leave out the build scripts.
 target="$(rustc -vV | sed -n 's/^host: //p')"
-build() { # <manifest> <binary>
+build() { # <binary>
     CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static" \
-        cargo build --quiet --release --locked --target "$target" --manifest-path "$1"
-    if readelf -d "/tmp/target/$target/release/$2" | grep NEEDED; then
-        echo "$2 is not static" >&2
+        cargo build --quiet --release --locked --target "$target" --manifest-path /src/Cargo.toml -p "$1"
+    if readelf -d "/tmp/target/$target/release/$1" | grep NEEDED; then
+        echo "$1 is not static" >&2
         exit 1
     fi
 }
-build /ps5boot/Cargo.toml ps5boot
+build ps5boot
 PS5BOOT="/tmp/target/$target/release/ps5boot"
 
 R="$(mktemp -d)"
 mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt" "$R/modules"
 cp /bin/busybox.static "$R/bin/busybox"
 install -m 0755 "$PS5BOOT" "$R/bin/ps5boot"
-install -m 0755 /src/init "$R/init"
+install -m 0755 /src/stage1/init "$R/init"
 
 # Uncompressed for busybox insmod, in load order, into /modules/<list>.
 : > "$R/modules/modprobe.conf"
@@ -94,13 +94,13 @@ add_modules() { # <list> <name in /modules>
     done
     echo "$2: $(tr '\n' ' ' < "$R/modules/$2")"
 }
-add_modules /src/modules stage1.list "${3:-none}"
-add_modules /src/modules.bt bt.list "${3:-none}"
+add_modules /src/stage1/modules stage1.list "${3:-none}"
+add_modules /src/stage1/modules.bt bt.list "${3:-none}"
 pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
-build /install/Cargo.toml ps5-m2-install
+build ps5-m2-install
 apk add --no-cache e2fsprogs e2fsprogs-extra wpa_supplicant wireless-regdb \
     linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
 for b in e2fsck tune2fs resize2fs wpa_supplicant; do
@@ -117,5 +117,5 @@ for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
 done
 install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
-add_modules /src/installer/modules installer.list "$3"
+add_modules /src/stage1/installer/modules installer.list "$3"
 pack "$R" "$2"
