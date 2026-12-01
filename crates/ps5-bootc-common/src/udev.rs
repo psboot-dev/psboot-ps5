@@ -12,6 +12,16 @@ fn read(p: PathBuf) -> Option<String> {
     fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }
 
+/// udev's `_ENC` form, which lsblk and findmnt read: \xNN for what is not safe.
+fn enc(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            _ if c.is_ascii_alphanumeric() || "#+-.:=@_".contains(c) || !c.is_ascii() => c.to_string(),
+            _ => format!("\\x{:02x}", c as u8),
+        })
+        .collect()
+}
+
 /// The disk a block device is or is on, and its partition number.
 fn disk_of(sys: &Path, name: &str) -> Option<(String, Option<u32>)> {
     let dir = sys.join(name);
@@ -56,7 +66,9 @@ fn props_in(sys: &Path, dev: &Path, name: &str) -> Vec<(String, String)> {
     if let Some(f) = probe(&dev.join(name)) {
         add("ID_FS_USAGE", "filesystem".into());
         add("ID_FS_TYPE", f.kind.into());
+        add("ID_FS_UUID_ENC", enc(&f.uuid));
         add("ID_FS_UUID", f.uuid);
+        add("ID_FS_LABEL_ENC", enc(&f.label));
         add("ID_FS_LABEL", f.label);
     }
     v
@@ -143,6 +155,7 @@ mod tests {
         assert_eq!(get("ID_PART_ENTRY_SIZE"), Some("2048"));
         assert_eq!(get("ID_PART_ENTRY_DISK"), Some("259:0"));
         assert_eq!(props_in(&sys, &dev, "nvme0n1"), [("ID_PART_TABLE_TYPE".into(), "gpt".into())]);
+        assert_eq!(enc("ps5 root/é"), "ps5\\x20root\\x2fé");
 
         assert!(write_db_in(&sys, &dev, &root, "nvme0n1p2").unwrap());
         let db = fs::read_to_string(root.join("run/udev/data/b259:2")).unwrap();
