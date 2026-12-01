@@ -18,7 +18,9 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".new");
-    let r = File::create(&tmp).and_then(|mut f| f.write_all(data).and_then(|_| f.sync_all())).and_then(|_| fs::rename(&tmp, path));
+    let r = File::create(&tmp)
+        .and_then(|mut f| f.write_all(data).and_then(|_| f.sync_all()))
+        .and_then(|_| fs::rename(&tmp, path));
     if r.is_err() {
         let _ = fs::remove_file(&tmp);
     }

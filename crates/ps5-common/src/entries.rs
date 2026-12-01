@@ -22,7 +22,9 @@ pub fn format(entries: &[Entry]) -> String {
 pub fn parse(text: &str) -> Vec<Entry> {
     text.lines()
         .filter_map(|l| match l.splitn(4, '\t').collect::<Vec<_>>()[..] {
-            [root, name, id, title] => Some(Entry { root: root.into(), name: name.into(), id: id.into(), title: title.into() }),
+            [root, name, id, title] => {
+                Some(Entry { root: root.into(), name: name.into(), id: id.into(), title: title.into() })
+            }
             _ => None,
         })
         .collect()
@@ -34,7 +36,12 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let e = |title: &str| Entry { root: "PARTUUID=1-2".into(), name: "ps5root".into(), id: "c0ffee.0".into(), title: title.into() };
+        let e = |title: &str| Entry {
+            root: "PARTUUID=1-2".into(),
+            name: "ps5root".into(),
+            id: "c0ffee.0".into(),
+            title: title.into(),
+        };
         let text = format(&[e("Fedora\t43\n(ostree:0)")]);
         assert_eq!(text, "PARTUUID=1-2\tps5root\tc0ffee.0\tFedora 43 (ostree:0)\n");
         assert_eq!(parse(&format!("{text}broken line\n")), [e("Fedora 43 (ostree:0)")]);
