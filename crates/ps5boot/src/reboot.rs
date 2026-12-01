@@ -1,12 +1,28 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use kboot::{cmdline, kexec, log};
+use ps5_common::cmdline::set;
 use std::fs;
 use std::path::PathBuf;
+
+/// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become ps5boot.*
+/// for that start; None for `ps5`, a firmware reboot.
+fn with_param(args: &str, param: &str) -> Option<String> {
+    let mut args = args.to_string();
+    for w in param.split_whitespace() {
+        match w.split_once('=') {
+            None if w == "ps5" => return None,
+            Some((k @ ("entry" | "root" | "menu"), v)) => args = set(&args, &format!("ps5boot.{k}"), v),
+            _ => log!("reboot parameter {w} not known"),
+        }
+    }
+    Some(args)
+}
 
 /// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a
 /// firmware reboot, back to the PS5 OS.
 pub fn load() -> Result<(), String> {
-    if fs::read_to_string("/run/systemd/reboot-param").is_ok_and(|p| p.trim() == "ps5") {
+    let param = fs::read_to_string("/run/systemd/reboot-param").unwrap_or_default();
+    if with_param("", &param).is_none() {
         log!("reboot ps5: firmware reboot");
         return Ok(());
     }
@@ -34,5 +50,18 @@ pub fn load() -> Result<(), String> {
             format!("ps5boot.root={root}")
         }
     };
+    let args = with_param(&args, &param).unwrap_or(args);
     kexec::load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_param;
+
+    #[test]
+    fn param() {
+        assert_eq!(with_param("a ps5boot.root=X", ""), Some("a ps5boot.root=X".into()));
+        assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some("a ps5boot.entry=2 ps5boot.menu=0".into()));
+        assert_eq!(with_param("a", " ps5\n"), None);
+    }
 }

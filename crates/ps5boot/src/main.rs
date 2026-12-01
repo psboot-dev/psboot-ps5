@@ -171,9 +171,11 @@ impl Platform for Ps5 {
 
     /// After amdgpu ran here, the next kernel's console gets no picture; after a
     /// stage-1 without it (as on reboots), it does. So through the deployment's.
+    /// ps5boot.hop=0 goes straight to the entry, to see why that has no picture.
     fn before_kexec(&self, b: &Boot) {
         let stage1 = kboot::bls::deployment(&b.options).join("usr/lib/ps5-boot/stage1.img");
-        if !Path::new("/sys/module/amdgpu").exists() || !stage1.is_file() {
+        let hop = !kboot::cmdline().split_whitespace().any(|a| a == "ps5boot.hop=0");
+        if !hop || !Path::new("/sys/module/amdgpu").exists() || !stage1.is_file() {
             return;
         }
         let skip = ["ps5boot.root=", "ps5boot.entry=", "ps5boot.menu="];
@@ -190,5 +192,20 @@ impl Platform for Ps5 {
         log!("booting {} through its stage-1", b.title);
         let err = kboot::kexec::exec(&b.kernel, &stage1, &args.join(" "), &bt::stop).unwrap_err();
         log!("kexec into {} failed: {err}", stage1.display());
+    }
+
+    fn menu_items(&self) -> Vec<String> {
+        vec!["Back to the PS5 OS".into()]
+    }
+
+    /// A firmware reboot: the PS5 OS starts.
+    fn menu_item(&self, _i: usize) -> ! {
+        log!("rebooting into the PS5 OS");
+        bt::stop();
+        unsafe {
+            libc::sync();
+            libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
+        }
+        fail("reboot failed")
     }
 }
