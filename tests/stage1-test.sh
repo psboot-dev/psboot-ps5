@@ -185,10 +185,11 @@ run "ps5boot.wait=12"
 expect "no ps5boot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 e2label "$LOOP" "$LABEL"
 
-# A GPT disk: the same root, unlabelled, in a root-x86-64 partition.
+# A GPT disk: the same root, unlabelled, in a root-x86-64 partition, and
+# an empty XBOOTLDR (/boot) partition.
 PUUID=0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0
-truncate -s 80M "$W/gpt.img"
-printf 'label: gpt\nstart=2048, size=131072, type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, name=ps5gpt%s, uuid=%s\n' "$$" "$PUUID" |
+truncate -s 120M "$W/gpt.img"
+printf 'label: gpt\nstart=2048, size=131072, type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, name=ps5gpt%s, uuid=%s\nsize=65536, type=bc13c2ff-59e6-4262-a352-b275fd6f7172\n' "$$" "$PUUID" |
     sfdisk --quiet "$W/gpt.img"
 dd if="$W/root.img" of="$W/gpt.img" bs=1M seek=1 conv=notrunc status=none
 GPT="$(losetup -P --show -f "$W/gpt.img")"
@@ -202,6 +203,15 @@ run "ps5boot.root=LABEL=ps5gpt$$ ps5boot.wait=3"
 expect "LABEL= falls back to PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
 expect "no root by name: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+# /boot on its own goes first.
+mkdir -p "$W/xboot/loader/entries"
+echo kernel-boot > "$W/xboot/vmlinuz-boot"
+echo initrd-boot > "$W/xboot/initramfs-boot.img"
+printf 'title boot\nversion 9\noptions root=PARTUUID=%s rw\nlinux /vmlinuz-boot\ninitrd /initramfs-boot.img\n' "$PUUID" > "$W/xboot/loader/entries/a.conf"
+mkfs.ext4 -q -d "$W/xboot" "${GPT}p2"
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
+expect "XBOOTLDR before root partitions" "/mnt/vmlinuz-boot"
+wipefs -q -a "${GPT}p2"
 wipefs -q -a "${GPT}p1"
 run "ps5boot.root=PARTLABEL=ps5gpt$$ ps5boot.wait=1"
 if [ -e "$W/kexec.log" ]; then

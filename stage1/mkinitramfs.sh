@@ -30,13 +30,12 @@ pack() { # <root> <out>
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
 }
 
-apk add --no-cache cargo clang clang-libclang musl-dev util-linux-dev util-linux-static \
-    libeconf-static pkgconf >/dev/null
-# With --target, RUSTFLAGS leave out the build scripts: bindgen loads libclang.
-# Alpine's libblkid reads its config with libeconf.
+# clang: ring, under rustls, has C in it.
+apk add --no-cache cargo clang musl-dev >/dev/null
+# With --target, RUSTFLAGS leave out the build scripts.
 target="$(rustc -vV | sed -n 's/^host: //p')"
 build() { # <manifest> <binary>
-    CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-Bstatic -C link-arg=-leconf" \
+    CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static" \
         cargo build --quiet --release --locked --target "$target" --manifest-path "$1"
     if readelf -d "/tmp/target/$target/release/$2" | grep NEEDED; then
         echo "$2 is not static" >&2
@@ -55,7 +54,7 @@ pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
-build /m2/Cargo.toml ps5-m2-install
+build /install/Cargo.toml ps5-m2-install
 apk add --no-cache e2fsprogs e2fsprogs-extra kmod \
     wpa_supplicant wireless-regdb linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
 for b in e2fsck tune2fs resize2fs wpa_supplicant; do
