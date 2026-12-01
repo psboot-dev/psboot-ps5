@@ -1,0 +1,38 @@
+//! `ps5boot load`, before a reboot: the kernel it kexecs into.
+use kboot::{cmdline, kexec, log};
+use std::fs;
+use std::path::PathBuf;
+
+/// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a
+/// firmware reboot, back to the PS5 OS.
+pub fn load() -> Result<(), String> {
+    if fs::read_to_string("/run/systemd/reboot-param").is_ok_and(|p| p.trim() == "ps5") {
+        log!("reboot ps5: firmware reboot");
+        return Ok(());
+    }
+    let b = PathBuf::from(std::env::var("PS5BOOT_EFI").unwrap_or_else(|_| "/boot/efi".into()));
+    let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
+    let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
+    let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
+        Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
+        None => {
+            let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+            kernel = format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into();
+            initrd = "/usr/lib/ps5-boot/stage1.img".into();
+            let cmdline = cmdline();
+            let root = cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back();
+            let Some(root) = root.filter(|_| kernel.is_file() && initrd.is_file()) else {
+                log!(
+                    "no {}/bzImage and no {}, {} or root=; the reboot will not use kexec",
+                    b.display(),
+                    kernel.display(),
+                    initrd.display()
+                );
+                return Ok(());
+            };
+            log!("no {}/bzImage, using {}", b.display(), kernel.display());
+            format!("ps5boot.root={root}")
+        }
+    };
+    kexec::load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
+}
