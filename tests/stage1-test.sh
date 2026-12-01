@@ -11,10 +11,12 @@ LABEL="ps5t$$"
 W="$(mktemp -d)"
 LOOP=
 GPT=
+FATDEV=
 cleanup() {
     set +e
     mountpoint -q "$W/mnt" && umount "$W/mnt"
     [ -n "$LOOP" ] && losetup -d "$LOOP"
+    [ -n "$FATDEV" ] && losetup -d "$FATDEV"
     [ -n "$GPT" ] && losetup -d "$GPT"
     rm -rf "$W"
 }
@@ -35,6 +37,9 @@ B="$W/mnt/boot"
 mkdir -p "$W/mnt/ostree/deploy/default/var/lib"
 mkdir -p "$B/loader.1/entries" "$B/ostree/default-new" "$B/ostree/default-old"
 ln -s loader.1 "$B/loader"
+# The default entry's ostree= link to its deployment, as ostree makes it.
+mkdir -p "$W/mnt/ostree/boot.1/default/new" "$W/mnt/ostree/deploy/default/deploy/c0ffee.0"
+ln -s ../../../deploy/default/deploy/c0ffee.0 "$W/mnt/ostree/boot.1/default/new/0"
 for d in new old; do
     echo "kernel-$d" > "$B/ostree/default-$d/vmlinuz-7.3.3"
     echo "initrd-$d" > "$B/ostree/default-$d/initramfs-7.3.3.img"
@@ -106,6 +111,35 @@ run "root=/dev/sda2 rw rootwait console=tty0 ps5boot.root=LABEL=$LABEL ps5boot.w
 expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 expect "other args appended once, root/rw/init/-- dropped" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 systemd.unit=multi-user.target\$"
+
+# A FAT with the boot files: the entries of every root go there, by ids
+# that stay the same after updates.
+truncate -s 40M "$W/fat.img"
+mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
+FATDEV="$(losetup --show -f "$W/fat.img")"
+mount "$FATDEV" "$W/mnt"
+echo k > "$W/mnt/bzImage"
+echo i > "$W/mnt/initrd.img"
+umount "$W/mnt"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3"
+expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+mount -o ro "$FATDEV" "$W/mnt"
+uuid="$(blkid -o value -s UUID "$LOOP")"
+want="$(printf 'UUID=%s\t%s\tc0ffee.0\tFedora Linux 44 (ostree:0)\nUUID=%s\t%s\tostree-1\tFedora Linux 44 (ostree:1)' "$uuid" "$LABEL" "$uuid" "$LABEL")"
+if grep -F -x -A1 "$(echo "$want" | head -n 1)" "$W/mnt/ps5boot-entries.txt" | diff -q - <(echo "$want") >/dev/null; then
+    echo "ok   entries of the root on the FAT"
+else
+    echo "FAIL entries: $(cat "$W/mnt/ps5boot-entries.txt" 2>&1)"; fail=1
+fi
+umount "$W/mnt"
+losetup -d "$FATDEV"
+FATDEV=
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1"
+expect "entry by its file name" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 ps5boot.entry=c0ffee.0"
+expect "entry by its deployment, the last one given" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=gone.0"
+expect "an entry that is gone: the default one" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 
 # The loader started from /data/ps5-linux/ put the Bluetooth pairings
 # into the initramfs; they go to the default deployment's stateroot /var.
