@@ -42,50 +42,32 @@ build() { # <manifest> <binary>
         exit 1
     fi
 }
-build /src/ps5boot/Cargo.toml ps5boot
+build /ps5boot/Cargo.toml ps5boot
 PS5BOOT="/tmp/target/$target/release/ps5boot"
 
 R="$(mktemp -d)"
-mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt"
+mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt" "$R/modules"
 cp /bin/busybox.static "$R/bin/busybox"
 install -m 0755 "$PS5BOOT" "$R/bin/ps5boot"
 install -m 0755 /src/init "$R/init"
-pack "$R" "$1"
 
-[ -n "${2:-}" ] || exit 0
-
-build /install/Cargo.toml ps5-m2-install
-apk add --no-cache e2fsprogs e2fsprogs-extra kmod \
-    wpa_supplicant wireless-regdb linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-for b in e2fsck tune2fs resize2fs wpa_supplicant; do
-    p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
-    copy_bin "$R" "$p"
-done
-mkdir -p "$R/etc" "$R/usr/bin" "$R/installer/modules" "$R/tmp"
-mkdir -p "$R/lib/firmware"
-for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
-    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
-done
-[ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
-ln -s /proc/mounts "$R/etc/mtab"
-for d in "$R/usr/bin" "$(dirname "$2")"; do
-    install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
-done
-install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
-
-# Uncompressed for busybox insmod, in load order.
-: > "$R/installer/modules.list"
-: > "$R/installer/modprobe.conf"
-if [ -d "${3:-}/modprobe.d" ]; then
-    cat "$3"/modprobe.d/*.conf 2>/dev/null |
-        sed -n 's/^options[[:space:]]\{1,\}//p' > "$R/installer/modprobe.conf"
-fi
-if [ "$3" != none ]; then
+# Uncompressed for busybox insmod, in load order, into /modules/<list>.
+: > "$R/modules/modprobe.conf"
+if [ "${3:-none}" != none ]; then
+    apk add --no-cache kmod linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
+    if [ -d "$3/modprobe.d" ]; then
+        cat "$3"/modprobe.d/*.conf 2>/dev/null |
+            sed -n 's/^options[[:space:]]\{1,\}//p' > "$R/modules/modprobe.conf"
+    fi
     kver="$(ls "$3/lib/modules")"
     M="$3/lib/modules/$kver"
     O="$(mktemp -d)"
     depmod -b "$3" -o "$O" "$kver"
-    for mod in $(sed 's/#.*//' /src/installer/modules | awk '{ print $1 }'); do
+fi
+add_modules() { # <list> <name in /modules>
+    : > "$R/modules/$2"
+    [ "${3:-none}" != none ] || return 0
+    for mod in $(sed 's/#.*//' "$1" | awk '{ print $1 }'); do
         # "x.ko: deps": the last dependency loads first.
         line="$(grep -E "(^|/)$mod\.ko[^/:]*:" "$O/lib/modules/$kver/modules.dep")" ||
             { echo "no module $mod in $kver" >&2; exit 1; }
@@ -93,10 +75,11 @@ if [ "$3" != none ]; then
         echo "${line%%:*}"
     done | awk '!seen[$0]++' | while read -r ko; do
         name="$(basename "$ko" | sed 's/\.ko.*$//')"
-        unpack "$M/$ko" > "$R/installer/modules/$name.ko"
-        echo "$name" >> "$R/installer/modules.list"
-        pat="$(sed 's/#.*//' /src/installer/modules | awk -v m="$name" '$1 == m { print $2 }')"
-        for fw in $(modinfo -F firmware "$R/installer/modules/$name.ko"); do
+        echo "$name" >> "$R/modules/$2"
+        [ -e "$R/modules/$name.ko" ] && continue
+        unpack "$M/$ko" > "$R/modules/$name.ko"
+        pat="$(sed 's/#.*//' "$1" | awk -v m="$name" '$1 == m { print $2 }')"
+        for fw in $(modinfo -F firmware "$R/modules/$name.ko"); do
             # shellcheck disable=SC2254 # a pattern
             case "$fw" in ${pat:-*}) ;; *) continue ;; esac
             for f in /lib/firmware/"$fw" /lib/firmware/"$fw".zst /lib/firmware/"$fw".xz \
@@ -109,6 +92,30 @@ if [ "$3" != none ]; then
             done
         done
     done
-    echo "installer modules: $(tr '\n' ' ' < "$R/installer/modules.list")"
-fi
+    echo "$2: $(tr '\n' ' ' < "$R/modules/$2")"
+}
+add_modules /src/modules stage1.list "${3:-none}"
+add_modules /src/modules.bt bt.list "${3:-none}"
+pack "$R" "$1"
+
+[ -n "${2:-}" ] || exit 0
+
+build /install/Cargo.toml ps5-m2-install
+apk add --no-cache e2fsprogs e2fsprogs-extra wpa_supplicant wireless-regdb \
+    linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
+for b in e2fsck tune2fs resize2fs wpa_supplicant; do
+    p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
+    copy_bin "$R" "$p"
+done
+mkdir -p "$R/etc" "$R/usr/bin" "$R/tmp" "$R/lib/firmware"
+for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
+    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
+done
+[ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
+ln -s /proc/mounts "$R/etc/mtab"
+for d in "$R/usr/bin" "$(dirname "$2")"; do
+    install -m 0755 "/tmp/target/$target/release/ps5-m2-install" "$d/"
+done
+install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
+add_modules /src/installer/modules installer.list "$3"
 pack "$R" "$2"

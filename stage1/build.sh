@@ -6,8 +6,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 PODMAN="${PODMAN:-podman}"
 abs() { mkdir -p "$(dirname "$1")" && echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 OUT="$(abs "$1")"
-# ps5boot uses install's root module, from ../../install.
-args=(-v "$HERE:/src:ro" -v "$(dirname "$HERE")/install:/install:ro" -v "$(dirname "$OUT"):/out")
+ROOT="$(dirname "$HERE")"
+args=(-v "$HERE:/src:ro" -v "$ROOT/ps5boot:/ps5boot:ro" -v "$ROOT/install:/install:ro" -v "$(dirname "$OUT"):/out")
 # owner/name: the installer looks for its runtime under this owner (Cargo.toml's otherwise).
 [ -n "${PS5_BOOTC_REPO:-}" ] && args+=(-e "PS5_BOOTC_REPO=$PS5_BOOTC_REPO")
 cmd=("/out/$(basename "$OUT")")

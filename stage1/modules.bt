@@ -1,0 +1,4 @@
+# Modules stage-1 loads when there are Bluetooth pairings, for a DualSense.
+btmtk   mediatek/*BT_RAM_CODE_MT79[26][15]*   # the Slim's (MT7961) and the Pro's (MT7925)
+btusb
+hidp    # HID over Bluetooth

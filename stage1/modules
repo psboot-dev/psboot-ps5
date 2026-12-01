@@ -1,0 +1,5 @@
+# Modules stage-1 loads for its boot menu (plus dependencies); optional firmware glob.
+amdgpu          amdgpu/cyan_skillfish*   # the screen
+hid-playstation # DualSense, by cable or Bluetooth; before hid-generic takes it
+hid-generic
+usbhid          # USB keyboards and pads
