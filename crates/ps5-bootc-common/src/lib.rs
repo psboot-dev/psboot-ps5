@@ -6,6 +6,7 @@ pub mod gpt;
 pub mod kmod;
 pub mod probe;
 pub mod root;
+pub mod udev;
 
 use std::fs::{self, File};
 use std::io::{self, Write};
