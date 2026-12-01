@@ -10,10 +10,12 @@ PODMAN="${PODMAN:-podman}"
 LABEL="ps5t$$"
 W="$(mktemp -d)"
 LOOP=
+GPT=
 cleanup() {
     set +e
     mountpoint -q "$W/mnt" && umount "$W/mnt"
     [ -n "$LOOP" ] && losetup -d "$LOOP"
+    [ -n "$GPT" ] && losetup -d "$GPT"
     rm -rf "$W"
 }
 trap cleanup EXIT
@@ -183,6 +185,33 @@ run "ps5boot.wait=12"
 expect "no ps5boot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 e2label "$LOOP" "$LABEL"
 
+# A GPT disk: the same root, unlabelled, in a root-x86-64 partition.
+PUUID=0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0
+truncate -s 80M "$W/gpt.img"
+printf 'label: gpt\nstart=2048, size=131072, type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, name=ps5gpt%s, uuid=%s\n' "$$" "$PUUID" |
+    sfdisk --quiet "$W/gpt.img"
+dd if="$W/root.img" of="$W/gpt.img" bs=1M seek=1 conv=notrunc status=none
+GPT="$(losetup -P --show -f "$W/gpt.img")"
+udevadm settle 2>/dev/null || sleep 1
+e2label "${GPT}p1" ""
+run "ps5boot.root=PARTLABEL=ps5gpt$$ ps5boot.wait=3"
+expect "PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "ps5boot.root=PARTUUID=${PUUID^^} ps5boot.wait=3"
+expect "PARTUUID=, any case" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "ps5boot.root=LABEL=ps5gpt$$ ps5boot.wait=3"
+expect "LABEL= falls back to PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
+expect "no root by name: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+wipefs -q -a "${GPT}p1"
+run "ps5boot.root=PARTLABEL=ps5gpt$$ ps5boot.wait=1"
+if [ -e "$W/kexec.log" ]; then
+    echo "FAIL PARTLABEL= with no file system: kexec ran"; fail=1
+else
+    echo "ok   PARTLABEL= with no file system is not a root"
+fi
+losetup -d "$GPT"
+GPT=
+
 # The installer (ps5-m2-install auto), here a stub that records its
 # arguments, runs only when the root is missing and the payload's
 # /ps5-install.conf is there.
@@ -219,6 +248,24 @@ if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   dryrun with no root: installer only once"
 else
     echo "FAIL dryrun with no root: $(cat "$W/installer.log" 2>&1)"; fail=1
+fi
+# target=usb: the USB drive's root, whatever ps5boot.root= says.
+printf 'image=ghcr.io/test/ps5-test:latest\ntarget=usb\n' > "$W/usb.conf"
+rm -f "$W/installer.log"
+run "ps5boot.root=LABEL=ps5root-m2 ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/usb.conf:/ps5-install.conf:ro"
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=ps5root" ]; then
+    echo "ok   target=usb: installer for LABEL=ps5root"
+else
+    echo "FAIL target=usb: $(cat "$W/installer.log" 2>&1)"; fail=1
+fi
+# label=: the root it installs, on either target.
+printf 'image=ghcr.io/test/ps5-test:latest\nlabel=ps5games\n' > "$W/label.conf"
+rm -f "$W/installer.log"
+run "ps5boot.root=LABEL=ps5root-m2 ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro" -v "$W/label.conf:/ps5-install.conf:ro"
+if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=ps5games" ]; then
+    echo "ok   label=: installer for LABEL=ps5games"
+else
+    echo "FAIL label=: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
 run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-m2-install:ro"

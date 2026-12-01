@@ -7,6 +7,8 @@ PODMAN="${PODMAN:-podman}"
 abs() { mkdir -p "$(dirname "$1")" && echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 OUT="$(abs "$1")"
 args=(-v "$HERE:/src:ro" -v "$(dirname "$OUT"):/out")
+# owner/name: the installer looks for its runtime under this owner (Cargo.toml's otherwise).
+[ -n "${PS5_BOOTC_REPO:-}" ] && args+=(-e "PS5_BOOTC_REPO=$PS5_BOOTC_REPO")
 cmd=("/out/$(basename "$OUT")")
 if [ -n "${2:-}" ]; then
     INST="$(abs "$2")"
