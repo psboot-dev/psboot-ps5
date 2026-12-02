@@ -13,7 +13,6 @@ use std::time::Duration;
 
 mod fat;
 mod firmware;
-mod pairings;
 mod reboot;
 
 const INSTALLER: &str = "/usr/bin/ps5-bootc-install";
@@ -34,6 +33,10 @@ fn main() {
         return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
     }
     psboot::run(&PS5)
+}
+
+fn list(group: &str) -> String {
+    format!("{}.list", if group == "menu" { "stage1" } else { group })
 }
 
 fn run_installer(root: &str) -> bool {
@@ -72,16 +75,13 @@ impl Platform for Ps5 {
         install_conf().is_some()
     }
 
+    /// stage1.list for the menu, bt.list for Bluetooth; none for the network.
     fn has_modules(&self, group: &str) -> bool {
-        group != "menu" || Path::new(ps5_bootc_common::kmod::DIR).join("stage1.list").exists()
+        Path::new(ps5_bootc_common::kmod::DIR).join(list(group)).exists()
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        ps5_bootc_common::kmod::load(if group == "menu" { "stage1.list" } else { "bt.list" })
-    }
-
-    fn bt_keys(&self) -> Vec<bt::Key> {
-        pairings::keys_json(&fs::read_to_string(BT_SYNC).unwrap_or_default())
+        ps5_bootc_common::kmod::load(&list(group))
     }
 
     /// ps5boot.root=, else the USB drive's root, then the SSD's; the payload's
@@ -196,7 +196,7 @@ impl Platform for Ps5 {
     }
 
     fn menu_items(&self) -> Vec<String> {
-        vec!["Back to the PS5 OS".into()]
+        vec!["Restart into the PS5 OS".into()]
     }
 
     /// A firmware reboot: the PS5 OS starts.
