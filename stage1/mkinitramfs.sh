@@ -50,6 +50,8 @@ mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt" "$R/modules"
 cp /bin/busybox.static "$R/bin/busybox"
 install -m 0755 "$PS5BOOT" "$R/bin/ps5boot"
 install -m 0755 /src/stage1/init "$R/init"
+# psboot boots entries through it: UEFI for the OS (ps5boot.uefi=0: not).
+install -D -m 0644 /shim/uboot-shim "$R/usr/lib/psboot/uboot-shim"
 
 # Uncompressed for busybox insmod, in load order, into /modules/<list>.
 : > "$R/modules/modprobe.conf"

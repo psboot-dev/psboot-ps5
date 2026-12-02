@@ -25,6 +25,22 @@ if [ -n "${2:-}" ]; then
     fi
 fi
 
+# psboot's uefi addon: U-Boot behind a bzImage header, from the psboot that
+# Cargo.lock pins. UBOOT_SHIM=<file> takes one already built.
+SHIM="$(mktemp -d)"
+trap 'rm -rf "$SHIM"' EXIT
+if [ -n "${UBOOT_SHIM:-}" ]; then
+    cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
+else
+    read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
+    "$PODMAN" run --rm --platform linux/amd64 -v "$SHIM:/out" -e DEBIAN_FRONTEND=noninteractive docker.io/library/ubuntu:26.04 sh -c '
+        apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates git gcc libc6-dev make \
+            bison flex bc libssl-dev libgnutls28-dev uuid-dev python3 >/dev/null &&
+        git init -q /p && git -C /p fetch -q --depth 1 "$1" "$2" && git -C /p checkout -q FETCH_HEAD &&
+        sh /p/uefi/build.sh /out/uboot-shim' - "$url" "$rev"
+fi
+args+=(-v "$SHIM:/shim:ro")
+
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
     docker.io/library/alpine:3.24 \
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
