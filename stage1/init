@@ -9,6 +9,10 @@ mount -t devtmpfs devtmpfs /dev
 # No /dev/console node in the initramfs, so no stdio until now.
 exec </dev/console >/dev/console 2>&1
 
-/bin/ps5boot
-echo "ps5boot: dropping to a shell"
-exec setsid cttyhack sh
+# Leaving the shell goes back to the menu.
+while :; do
+    /bin/ps5boot
+    echo "ps5boot: dropping to a shell; exit goes back to the menu"
+    setsid cttyhack sh
+    killall wpa_supplicant 2>/dev/null
+done
