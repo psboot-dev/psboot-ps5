@@ -185,33 +185,6 @@ impl Plugin for Ps5 {
         firmware::keep_wifi(var);
     }
 
-    /// After amdgpu ran here, the next kernel's console gets no picture; after a
-    /// stage-1 without it (as on reboots), it does. So through the deployment's.
-    /// psboot.hop=0 goes straight to the entry, to see why that has no picture.
-    fn boot(&self, b: &Boot) {
-        let stage1 = psboot::bls::deployment(&b.options).join("usr/lib/ps5-boot/stage1.img");
-        let hop = psboot_core::option("hop").as_deref() != Some("0");
-        if !hop || !Path::new("/sys/module/amdgpu").exists() || !stage1.is_file() {
-            return;
-        }
-        let skip = ["psboot.root=", "psboot.entry=", "psboot.menu="];
-        let mut args: Vec<String> = psboot::cmdline()
-            .split_whitespace()
-            .filter(|a| !skip.iter().any(|p| a.starts_with(p)))
-            .map(String::from)
-            .collect();
-        // That stage-1 may be from before psboot.<key>: both spellings.
-        for (k, v) in [(cmdline::ROOT, &b.spec), ("psboot.entry", &b.id)] {
-            args.extend([cmdline::old(k, v), format!("{k}={v}")]);
-        }
-        if !args.iter().any(|a| a.starts_with("ps5boot.efi=")) {
-            args.extend(self.efi.get().cloned().flatten());
-        }
-        log!("booting {} through its stage-1", b.title);
-        let err = psboot::kexec::exec(&b.kernel, &stage1, &args.join(" "), &psboot::stop).unwrap_err();
-        log!("kexec into {} failed: {err}", stage1.display());
-    }
-
     fn items(&self, place: Place) -> Vec<ui::Item> {
         if place != Place::Power {
             return vec![];

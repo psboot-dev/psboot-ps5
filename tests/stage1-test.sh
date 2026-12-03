@@ -121,7 +121,7 @@ expect "ps5boot.<key> read as psboot.<key>, not passed on" \
     "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 quiet\$"
 grep -q "^ps5boot: ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 read as psboot.<key>\$" "$W/init.log" ||
     { echo "FAIL ps5boot.<key>: no line that says so"; fail=1; }
-# In both spellings, as a newer stage-1's hop or a reboot gives them.
+# In both spellings, as a reboot gives them.
 run "ps5boot.root=LABEL=$LABEL psboot.root=LABEL=$LABEL ps5boot.entry=2 psboot.entry=2 psboot.wait=3"
 expect "both spellings" "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0\$"
 ! grep -q "read as psboot" "$W/init.log" || { echo "FAIL both spellings: a line about ps5boot.<key>"; fail=1; }
