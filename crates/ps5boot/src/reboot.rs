@@ -1,17 +1,21 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use psboot::{cmdline, kexec, log};
-use ps5_bootc_common::cmdline::set;
+use ps5_bootc_common::cmdline::{old, set};
 use std::fs;
 use std::path::PathBuf;
 
-/// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become ps5boot.*
+/// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become psboot.*
 /// for that start; None for `ps5`, a firmware reboot.
 fn with_param(args: &str, param: &str) -> Option<String> {
     let mut args = args.to_string();
     for w in param.split_whitespace() {
         match w.split_once('=') {
             None if w == "ps5" => return None,
-            Some((k @ ("entry" | "root" | "menu"), v)) => args = set(&args, &format!("ps5boot.{k}"), v),
+            Some((k @ ("entry" | "root" | "menu"), v)) => {
+                let key = format!("psboot.{k}");
+                // The FAT's stage-1 may be from before psboot.<key>: both spellings.
+                args = format!("{} {}", set(&args, &key, v), old(&key, v));
+            }
             _ => log!("reboot parameter {w} not known"),
         }
     }
@@ -47,7 +51,7 @@ pub fn load() -> Result<(), String> {
                 return Ok(());
             };
             log!("no {}/bzImage, using {}", b.display(), kernel.display());
-            format!("ps5boot.root={root}")
+            format!("psboot.root={root}")
         }
     };
     let args = with_param(&args, &param).unwrap_or(args);
@@ -61,7 +65,9 @@ mod tests {
     #[test]
     fn param() {
         assert_eq!(with_param("a ps5boot.root=X", ""), Some("a ps5boot.root=X".into()));
-        assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some("a ps5boot.entry=2 ps5boot.menu=0".into()));
+        let both = "a psboot.entry=2 ps5boot.entry=2 psboot.menu=0 ps5boot.menu=0";
+        assert_eq!(with_param("a psboot.entry=1", "entry=2 menu=0"), Some(both.into()));
+        assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a", " ps5\n"), None);
     }
 }

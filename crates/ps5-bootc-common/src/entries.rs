@@ -6,10 +6,10 @@ pub const FILE: &str = "ps5boot-entries.txt";
 
 #[derive(Debug, PartialEq)]
 pub struct Entry {
-    /// How ps5boot.root= names the root.
+    /// How psboot.root= names the root.
     pub root: String,
     pub name: String,
-    /// What ps5boot.entry= takes.
+    /// What psboot.entry= takes.
     pub id: String,
     pub title: String,
 }

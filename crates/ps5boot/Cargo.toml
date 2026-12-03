@@ -9,5 +9,6 @@ publish.workspace = true
 [dependencies]
 cpio = "0.4.2"
 psboot.workspace = true
+psboot-core.workspace = true
 libc.workspace = true
 ps5-bootc-common.workspace = true

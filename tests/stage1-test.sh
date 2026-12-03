@@ -103,18 +103,29 @@ expect() { # <name> <pattern>
     fi
 }
 
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3"
+run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "default entry kernel"  "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 expect "default entry initrd"  "--initrd=/mnt/boot/ostree/default-new/initramfs-7.3.3.img"
 expect "default entry options" "ostree=/ostree/boot.1/default/new/0"
 expect "kexec -e after -l"     "^-e"
 
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=2"
 expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
 expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
 
+# A cmdline.txt from before the options were psboot.<key>.
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 quiet"
+expect "ps5boot.<key> read as psboot.<key>, not passed on" \
+    "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 quiet\$"
+grep -q "^ps5boot: ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 read as psboot.<key>\$" "$W/init.log" ||
+    { echo "FAIL ps5boot.<key>: no line that says so"; fail=1; }
+# In both spellings, as a newer stage-1's hop or a reboot gives them.
+run "ps5boot.root=LABEL=$LABEL psboot.root=LABEL=$LABEL ps5boot.entry=2 psboot.entry=2 psboot.wait=3"
+expect "both spellings" "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0\$"
+! grep -q "read as psboot" "$W/init.log" || { echo "FAIL both spellings: a line about ps5boot.<key>"; fail=1; }
+
 # The loader's built-in fallback has root=/dev/sda2 (the FAT partition).
-run "root=/dev/sda2 rw rootwait console=tty0 ps5boot.root=LABEL=$LABEL ps5boot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- systemd.unit=multi-user.target"
+run "root=/dev/sda2 rw rootwait console=tty0 psboot.root=LABEL=$LABEL psboot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- systemd.unit=multi-user.target"
 expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 expect "other args appended once, root/rw/init/-- dropped" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 systemd.unit=multi-user.target\$"
@@ -128,7 +139,7 @@ mount "$FATDEV" "$W/mnt"
 echo k > "$W/mnt/bzImage"
 echo i > "$W/mnt/initrd.img"
 umount "$W/mnt"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3"
+run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 expect "the FAT for /boot/efi" "ps5boot.efi=UUID=$(blkid -o value -s UUID "$FATDEV")"
 mount -o ro "$FATDEV" "$W/mnt"
@@ -142,17 +153,17 @@ fi
 umount "$W/mnt"
 losetup -d "$FATDEV"
 FATDEV=
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1"
 expect "entry by its file name" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 ps5boot.entry=c0ffee.0"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=2 psboot.entry=c0ffee.0"
 expect "entry by its deployment, the last one given" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=gone.0"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=gone.0"
 expect "an entry that is gone: the default one" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 
 # The loader started from /data/ps5-linux/ put the Bluetooth pairings
 # into the initramfs; they go to the default deployment's stateroot /var.
 echo '{"version":2,"devices":[]}' > "$W/pairings.json"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/pairings.json:/ps5-bt-sync.json"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/pairings.json:/ps5-bt-sync.json"
 expect "boots with pairings" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
 f="$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/ps5-bt-sync.json"
@@ -183,7 +194,7 @@ check_viola() { # <name>
     fi
 }
 rm -f "$W/initrd.list"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13da "${viola[@]}"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PS5BOOT_PCI=/out/pci-13da "${viola[@]}"
 expect "Pro: boots the combined initramfs" "--initrd=/initrd.img"
 check_viola "Pro"
 mount -o ro "$LOOP" "$W/mnt"
@@ -194,16 +205,16 @@ else
 fi
 umount "$W/mnt"
 rm -f "$W/initrd.list"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13da
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PS5BOOT_PCI=/out/pci-13da
 check_viola "Pro without it in the initramfs (warm reboot), from /var"
 rm -f "$W/initrd.list"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -e PS5BOOT_PCI=/out/pci-13c0 "${viola[@]}"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PS5BOOT_PCI=/out/pci-13c0 "${viola[@]}"
 expect "not a Pro: deployment's initramfs as it is" "--initrd=/mnt/boot/ostree/default-new/initramfs-7.3.3.img"
 
 # The IW620 Wi-Fi firmware the loader put into the initramfs (from
 # /data) goes to the deployment's /var.
 echo iw620 > "$W/iw620.bin"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" \
+run "psboot.root=LABEL=$LABEL psboot.wait=3" \
     -v "$W/iw620.bin:/lib/firmware/nxp/pcieuartiw620_combo_v1.bin:ro"
 expect "boots with the Wi-Fi firmware" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
@@ -214,17 +225,17 @@ else
 fi
 umount "$W/mnt"
 
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
+run "psboot.root=LABEL=missing$$ psboot.wait=1"
 if [ -e "$W/kexec.log" ]; then
     echo "FAIL missing root: kexec ran"; fail=1
 else
     echo "ok   missing root drops to a shell"
 fi
 
-# No ps5boot.root=: the M.2 SSD's root after 10 s.
+# No psboot.root=: the M.2 SSD's root after 10 s.
 e2label "$LOOP" ps5root-m2
-run "ps5boot.wait=12"
-expect "no ps5boot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "psboot.wait=12"
+expect "no psboot.root=: falls back to ps5root-m2" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 e2label "$LOOP" "$LABEL"
 
 # A GPT disk: the same root, unlabelled, in a root-x86-64 partition, and
@@ -237,13 +248,13 @@ dd if="$W/root.img" of="$W/gpt.img" bs=1M seek=1 conv=notrunc status=none
 GPT="$(losetup -P --show -f "$W/gpt.img")"
 udevadm settle 2>/dev/null || sleep 1
 e2label "${GPT}p1" ""
-run "ps5boot.root=PARTLABEL=ps5gpt$$ ps5boot.wait=3"
+run "psboot.root=PARTLABEL=ps5gpt$$ psboot.wait=3"
 expect "PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-run "ps5boot.root=PARTUUID=${PUUID^^} ps5boot.wait=3"
+run "psboot.root=PARTUUID=${PUUID^^} psboot.wait=3"
 expect "PARTUUID=, any case" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-run "ps5boot.root=LABEL=ps5gpt$$ ps5boot.wait=3"
+run "psboot.root=LABEL=ps5gpt$$ psboot.wait=3"
 expect "LABEL= falls back to PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
+run "psboot.root=LABEL=missing$$ psboot.wait=1"
 expect "no root by name: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 # /boot on its own goes first.
 mkdir -p "$W/xboot/loader/entries"
@@ -251,11 +262,11 @@ echo kernel-boot > "$W/xboot/vmlinuz-boot"
 echo initrd-boot > "$W/xboot/initramfs-boot.img"
 printf 'title boot\nversion 9\noptions root=PARTUUID=%s rw\nlinux /vmlinuz-boot\ninitrd /initramfs-boot.img\n' "$PUUID" > "$W/xboot/loader/entries/a.conf"
 mkfs.ext4 -q -d "$W/xboot" "${GPT}p2"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1"
+run "psboot.root=LABEL=missing$$ psboot.wait=1"
 expect "XBOOTLDR before root partitions" "/mnt/vmlinuz-boot"
 wipefs -q -a "${GPT}p2"
 wipefs -q -a "${GPT}p1"
-run "ps5boot.root=PARTLABEL=ps5gpt$$ ps5boot.wait=1"
+run "psboot.root=PARTLABEL=ps5gpt$$ psboot.wait=1"
 if [ -e "$W/kexec.log" ]; then
     echo "FAIL PARTLABEL= with no file system: kexec ran"; fail=1
 else
@@ -275,10 +286,10 @@ chmod +x "$W/installer"
 echo image=ghcr.io/test/ps5-test:latest > "$W/install.conf"
 inst=(-v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/install.conf:/ps5-bootc-install.conf:ro")
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" "${inst[@]}"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" "${inst[@]}"
 expect "root there: boots, with the installer in" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 if [ -e "$W/installer.log" ]; then echo "FAIL installer ran with the root there"; fail=1; fi
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" "${inst[@]}"
+run "psboot.root=LABEL=missing$$ psboot.wait=1" "${inst[@]}"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   root missing: installer runs with the root spec"
 else
@@ -287,7 +298,7 @@ fi
 # dryrun=1: the installer runs first even with the root there, then it boots.
 printf 'image=ghcr.io/test/ps5-test:latest\ndryrun=1\n' > "$W/dry.conf"
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/dry.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/dry.conf:/ps5-bootc-install.conf:ro"
 expect "dryrun: boots after the installer" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=$LABEL" ]; then
     echo "ok   dryrun: installer ran once"
@@ -295,16 +306,16 @@ else
     echo "FAIL dryrun installer: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/dry.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=missing$$ psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/dry.conf:/ps5-bootc-install.conf:ro"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   dryrun with no root: installer only once"
 else
     echo "FAIL dryrun with no root: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
-# target=usb: the USB drive's root, whatever ps5boot.root= says.
+# target=usb: the USB drive's root, whatever psboot.root= says.
 printf 'image=ghcr.io/test/ps5-test:latest\ntarget=usb\n' > "$W/usb.conf"
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=ps5root-m2 ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/usb.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=ps5root-m2 psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/usb.conf:/ps5-bootc-install.conf:ro"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=ps5root" ]; then
     echo "ok   target=usb: installer for LABEL=ps5root"
 else
@@ -313,14 +324,14 @@ fi
 # label=: the root it installs, on either target.
 printf 'image=ghcr.io/test/ps5-test:latest\nlabel=ps5games\n' > "$W/label.conf"
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=ps5root-m2 ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/label.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=ps5root-m2 psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/label.conf:/ps5-bootc-install.conf:ro"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=ps5games" ]; then
     echo "ok   label=: installer for LABEL=ps5games"
 else
     echo "FAIL label=: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "ps5boot.root=LABEL=missing$$ ps5boot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro"
+run "psboot.root=LABEL=missing$$ psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro"
 if [ -e "$W/installer.log" ]; then
     echo "FAIL installer ran without /ps5-bootc-install.conf"; fail=1
 else

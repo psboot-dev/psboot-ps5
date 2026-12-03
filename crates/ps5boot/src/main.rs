@@ -2,8 +2,8 @@
 //! loads it for warm reboots.
 use psboot::disk::Root;
 use psboot::{Boot, Opts, Picked, Place, Plugin, fail, log, ui};
-use ps5_bootc_common::conf;
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
+use ps5_bootc_common::{cmdline, conf};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,6 +28,13 @@ static PS5: Ps5 = Ps5 { efi: OnceLock::new() };
 
 fn main() {
     psboot::set_name(PREFIX);
+    // A command line from before the options were psboot.<key>. Nothing else runs yet.
+    if let Some((now, old)) = cmdline::renamed(&psboot_core::kernel_cmdline()) {
+        if !old.is_empty() {
+            log!("{} read as psboot.<key>", old.join(" "));
+        }
+        unsafe { std::env::set_var("PSBOOT_CMDLINE", now) };
+    }
     ps5_bootc_common::gpt::also_at(ps5_bootc_common::gpt::PS5_HEADER_LBA);
     if std::env::args().nth(1).as_deref() == Some("load") {
         return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
@@ -64,7 +71,7 @@ fn install_conf() -> Option<String> {
     conf.filter(|_| Path::new(INSTALLER).exists())
 }
 
-/// ps5boot.root=, else the USB drive's root, then the SSD's; the payload's
+/// psboot.root=, else the USB drive's root, then the SSD's; the payload's
 /// installer settings may name another, or put it there first.
 fn find_root(o: &Opts) -> PathBuf {
     let (mut root, mut fallback) = match &o.root {
@@ -101,7 +108,7 @@ fn find_root(o: &Opts) -> PathBuf {
         if let Some(f) = fallback.as_ref().filter(|_| i >= 10)
             && let Some(dev) = psboot::disk::find(f)
         {
-            log!("no ps5boot.root= and no {root}; booting {f}");
+            log!("no psboot.root= and no {root}; booting {f}");
             return dev;
         }
         sleep(Duration::from_secs(1));
@@ -176,21 +183,23 @@ impl Plugin for Ps5 {
 
     /// After amdgpu ran here, the next kernel's console gets no picture; after a
     /// stage-1 without it (as on reboots), it does. So through the deployment's.
-    /// ps5boot.hop=0 goes straight to the entry, to see why that has no picture.
+    /// psboot.hop=0 goes straight to the entry, to see why that has no picture.
     fn boot(&self, b: &Boot) {
         let stage1 = psboot::bls::deployment(&b.options).join("usr/lib/ps5-boot/stage1.img");
-        let hop = !psboot::cmdline().split_whitespace().any(|a| a == "ps5boot.hop=0");
+        let hop = psboot_core::option("hop").as_deref() != Some("0");
         if !hop || !Path::new("/sys/module/amdgpu").exists() || !stage1.is_file() {
             return;
         }
-        let skip = ["ps5boot.root=", "ps5boot.entry=", "ps5boot.menu="];
+        let skip = ["psboot.root=", "psboot.entry=", "psboot.menu="];
         let mut args: Vec<String> = psboot::cmdline()
             .split_whitespace()
             .filter(|a| !skip.iter().any(|p| a.starts_with(p)))
             .map(String::from)
             .collect();
-        args.push(format!("ps5boot.root={}", b.spec));
-        args.push(format!("ps5boot.entry={}", b.id));
+        // That stage-1 may be from before psboot.<key>: both spellings.
+        for (k, v) in [(cmdline::ROOT, &b.spec), ("psboot.entry", &b.id)] {
+            args.extend([cmdline::old(k, v), format!("{k}={v}")]);
+        }
         if !args.iter().any(|a| a.starts_with("ps5boot.efi=")) {
             args.extend(self.efi.get().cloned().flatten());
         }
