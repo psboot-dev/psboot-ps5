@@ -74,9 +74,11 @@ done
 EOF
 chmod +x "$W/kexec"
 
-# One pass: the shell gets no input here, and its end would start ps5boot again.
-sed -e "s/^while :; do\$/for _ in 1; do/" -e 's|<>"$tty" >&0 2>&1$|</dev/null|' "$ROOT/stage1/init" > "$W/init"
-grep -q "^for _ in 1; do\$" "$W/init" && grep -q "setsid -c sh </dev/null\$" "$W/init"
+# One pass: the shell gets no input here, and its end would start ps5boot again. What it prints stays on
+# stdout, for init.log, instead of going to the console.
+sed -e "s/^while :; do\$/for _ in 1; do/" -e 's|<>"$tty" >&0 2>&1$|</dev/null|' \
+    -e '/^exec <\/dev\/console >\/dev\/console 2>&1$/d' "$ROOT/stage1/init" > "$W/init"
+grep -q "^for _ in 1; do\$" "$W/init" && grep -q "setsid -c sh </dev/null\$" "$W/init" && ! grep -q "^exec " "$W/init"
 
 run() { # <cmdline> [podman args]
     rm -f "$W/kexec.log"
