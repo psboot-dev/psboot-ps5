@@ -34,7 +34,7 @@ trap 'rm -rf "$SHIM"' EXIT
 read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
 grep -q "psboot#$rev\"" "$HERE/shim/Cargo.lock" || { echo "stage1/shim/Cargo.lock is not at psboot $rev" >&2; exit 1; }
 git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
-cp "$SHIM/p/crates/psboot-build/src/efivars.sh" "$SHIM/efivars"
+cp "$SHIM/p/crates/psboot-build/sets/uefi/files/usr/lib/psboot/efivars" "$SHIM/efivars"
 [ -z "${UBOOT_SHIM:-}" ] || cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
 [ -z "${PSBOOT_STUB:-}" ] || cp "$PSBOOT_STUB" "$SHIM/psboot-stub.efi"
 if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
