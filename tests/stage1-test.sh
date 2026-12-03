@@ -74,13 +74,17 @@ done
 EOF
 chmod +x "$W/kexec"
 
+# One pass: the shell gets no input here, and its end would start ps5boot again.
+sed "s/^while :; do\$/for _ in 1; do/" "$ROOT/stage1/init" > "$W/init"
+grep -q "^for _ in 1; do\$" "$W/init"
+
 run() { # <cmdline> [podman args]
     rm -f "$W/kexec.log"
     local cmdline="$1"
     shift
     "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
         -e PSBOOT_CMDLINE="$cmdline" -e PSBOOT_KEXEC=/bin/kexec "$@" \
-        -v "$ROOT/stage1/init:/init:ro" -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" \
+        -v "$W/init:/init:ro" -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" \
         -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.24 \
         /bin/busybox sh /init < /dev/null || true
