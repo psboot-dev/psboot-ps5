@@ -26,23 +26,24 @@ if [ -n "${2:-}" ]; then
 fi
 
 # From the psboot that Cargo.lock pins: its uefi addon, U-Boot behind a bzImage
-# header (its PS5 build) and the script that saves the EFI variables, and
-# psboot-stub, on which ps5-bootc-install makes the UKI U-Boot starts.
+# header (with shim/, the PS5's part) and the script that saves the EFI variables,
+# and psboot-stub, on which ps5-bootc-install makes the UKI U-Boot starts.
 # UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built.
 SHIM="$(mktemp -d)"
 trap 'rm -rf "$SHIM"' EXIT
 read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
+grep -q "psboot#$rev\"" "$HERE/shim/Cargo.lock" || { echo "stage1/shim/Cargo.lock is not at psboot $rev" >&2; exit 1; }
 git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
 cp "$SHIM/p/crates/psboot-build/src/efivars.sh" "$SHIM/efivars"
 [ -z "${UBOOT_SHIM:-}" ] || cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
 [ -z "${PSBOOT_STUB:-}" ] || cp "$PSBOOT_STUB" "$SHIM/psboot-stub.efi"
 if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
-    "$PODMAN" run --rm --platform linux/amd64 -v "$SHIM:/out" -e DEBIAN_FRONTEND=noninteractive docker.io/library/ubuntu:26.04 sh -c '
+    "$PODMAN" run --rm --platform linux/amd64 -v "$SHIM:/out" -v "$HERE/shim:/shim:ro" -e DEBIAN_FRONTEND=noninteractive docker.io/library/ubuntu:26.04 sh -c '
         apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git gcc libc6-dev make \
             bison flex bc libssl-dev libgnutls28-dev uuid-dev python3 >/dev/null &&
         curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --target x86_64-unknown-none,x86_64-unknown-uefi &&
         . "$HOME/.cargo/env" &&
-        { [ -e /out/uboot-shim ] || PS5=1 sh /out/p/uefi/build.sh /out/uboot-shim; } &&
+        { [ -e /out/uboot-shim ] || SHIM=/shim sh /out/p/uefi/build.sh /out/uboot-shim; } &&
         { [ -e /out/psboot-stub.efi ] || { cargo build -q --release --locked --manifest-path /out/p/stub/Cargo.toml \
             --target x86_64-unknown-uefi --target-dir /tmp/stub && cp /tmp/stub/x86_64-unknown-uefi/release/psboot-stub.efi /out/; }; }'
 fi
