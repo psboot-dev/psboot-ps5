@@ -75,8 +75,8 @@ EOF
 chmod +x "$W/kexec"
 
 # One pass: the shell gets no input here, and its end would start ps5boot again.
-sed "s/^while :; do\$/for _ in 1; do/" "$ROOT/stage1/init" > "$W/init"
-grep -q "^for _ in 1; do\$" "$W/init"
+sed -e "s/^while :; do\$/for _ in 1; do/" -e 's|<>"$tty" >&0 2>&1$|</dev/null|' "$ROOT/stage1/init" > "$W/init"
+grep -q "^for _ in 1; do\$" "$W/init" && grep -q "setsid -c sh </dev/null\$" "$W/init"
 
 run() { # <cmdline> [podman args]
     rm -f "$W/kexec.log"
@@ -87,7 +87,10 @@ run() { # <cmdline> [podman args]
         -v "$W/init:/init:ro" -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" \
         -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.24 \
-        /bin/busybox sh /init < /dev/null || true
+        /bin/busybox sh /init < /dev/null > "$W/init.log" 2>&1 || true
+    cat "$W/init.log"
+    # Every command init runs is in Alpine's busybox (it has no cttyhack).
+    ! grep -E "can't execute '|: line [0-9]+: .*not found" "$W/init.log" || { echo "FAIL init: a missing command"; fail=1; }
 }
 
 fail=0

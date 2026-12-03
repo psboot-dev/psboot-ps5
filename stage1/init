@@ -8,11 +8,16 @@ mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
 # No /dev/console node in the initramfs, so no stdio until now.
 exec </dev/console >/dev/console 2>&1
+# The shell's terminal: the console's own (/dev/console cannot control a
+# shell; Alpine's busybox has no cttyhack).
+tty=/dev/$(sed 's/.* //' /sys/class/tty/console/active 2>/dev/null)
+[ "$tty" != /dev/tty0 ] || tty=/dev/tty1
+[ -c "$tty" ] || tty=/dev/console
 
 # Leaving the shell goes back to the menu.
 while :; do
     /bin/ps5boot
     echo "ps5boot: dropping to a shell; exit goes back to the menu"
-    setsid cttyhack sh
+    setsid -c sh <>"$tty" >&0 2>&1
     killall wpa_supplicant 2>/dev/null
 done
