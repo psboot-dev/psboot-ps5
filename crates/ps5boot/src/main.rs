@@ -18,6 +18,20 @@ mod reboot;
 const INSTALLER: &str = "/usr/bin/ps5-bootc-install";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
 const PREFIX: &str = "ps5boot";
+/// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
+const PAD: &str = "\
+id 054c:*
+south cross
+east circle
+north triangle
+west square
+l1 L1
+r1 R1
+l2 L2
+r2 R2
+select Create
+start Options
+";
 
 struct Ps5 {
     /// ps5boot.efi=<the FAT with the boot files>, once found.
@@ -39,6 +53,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("load") {
         return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
     }
+    ui::pad::add(PAD);
     // The power icon is the PS5's own.
     let mut plugins: Vec<&'static dyn Plugin> = vec![&PS5];
     plugins.extend(psboot::builtin().into_iter().filter(|p| p.name() != "power"));
@@ -202,5 +217,13 @@ impl Plugin for Ps5 {
             libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
         }
         fail("reboot failed")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pad() {
+        assert!(psboot::ui::pad::add(super::PAD));
     }
 }
