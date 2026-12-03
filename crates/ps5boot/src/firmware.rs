@@ -1,6 +1,6 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
-use psboot::disk::remount_rw;
+use psboot::disk::remount_rw_at;
 use psboot::log;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 
 const VIOLA: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
 const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
+
+/// The root, where /var is.
+fn remount_rw() -> bool {
+    remount_rw_at(c"/mnt")
+}
 
 fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     fs::create_dir_all(to.parent().unwrap())?;
