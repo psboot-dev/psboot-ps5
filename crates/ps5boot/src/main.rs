@@ -208,6 +208,16 @@ impl Plugin for Ps5 {
         vec![ui::Item { title: title.into(), look: ui::Look::system("restart", title, 0x6b7280), ..Default::default() }]
     }
 
+    /// psboot.keep_display=<n>: amdgpu leaves the picture on for the next kernel.
+    fn stop(&self) {
+        if let Some(n) = psboot_core::option("keep_display") {
+            let p = "/sys/module/amdgpu/parameters/keep_display";
+            if let Err(e) = fs::write(p, &n) {
+                log!("keep_display={n}: {p}: {e}");
+            }
+        }
+    }
+
     /// A firmware reboot: the PS5 OS starts.
     fn picked(&self, _place: Place, _n: usize) -> Picked {
         log!("rebooting into the PS5 OS");
