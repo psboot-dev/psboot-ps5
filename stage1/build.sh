@@ -25,7 +25,7 @@ if [ -n "${2:-}" ]; then
     fi
 fi
 
-# From the psboot that Cargo.lock pins: its uefi addon, U-Boot behind a bzImage
+# From the psboot that Cargo.lock pins: its uefi plugin, U-Boot behind a bzImage
 # header (with shim/, the PS5's part) and the script that saves the EFI variables,
 # and psboot-stub, on which ps5-bootc-install makes the UKI U-Boot starts.
 # UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built.

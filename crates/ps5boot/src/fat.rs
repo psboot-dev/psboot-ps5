@@ -1,16 +1,17 @@
 //! The FAT with the boot files: every root's entries there, for the payload.
-use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
-use psboot::log;
 use ps5_bootc_common::entries;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{Disks, Sysfs};
+use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
+use psboot::log;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const FAT: &str = "/fat";
 
-/// The FAT with the boot files, mounted on /fat: their folder, as the loader looks.
-fn mount_fat() -> Option<(PathBuf, String)> {
+/// The FAT with the boot files, mounted on /fat: its node, their folder on it as the loader looks, its name.
+fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
     fs::create_dir_all(FAT).ok();
     let parts = Sysfs.partitions();
     for dev in Sysfs.devices() {
@@ -21,11 +22,11 @@ fn mount_fat() -> Option<(PathBuf, String)> {
             continue;
         }
         let dir = ["", "PS5/Linux"]
-            .iter()
-            .map(|d| Path::new(FAT).join(d))
-            .find(|d| ["bzImage", "initrd.img"].iter().all(|f| d.join(f).is_file()));
+            .into_iter()
+            .find(|d| ["bzImage", "initrd.img"].iter().all(|f| Path::new(FAT).join(d).join(f).is_file()));
         if let Some(d) = dir {
-            return Some((d, spec(&dev, parts.iter().find(|p| p.dev == dev), &f)));
+            let name = spec(&dev, parts.iter().find(|p| p.dev == dev), &f);
+            return Some((dev, d, name));
         }
         umount(c"/fat");
     }
@@ -35,7 +36,8 @@ fn mount_fat() -> Option<(PathBuf, String)> {
 /// Every root's BLS entries into ps5boot-entries.txt on the FAT.
 /// Returns how ps5boot.efi= names the FAT, for Linux to mount it on /boot/efi.
 pub fn write_entries(roots: &[Root]) -> Option<String> {
-    let (fat, efi) = mount_fat()?;
+    let (_, dir, efi) = mount_fat()?;
+    let fat = Path::new(FAT).join(dir);
     let list: Vec<_> = roots
         .iter()
         .flat_map(|r| {
@@ -56,4 +58,15 @@ pub fn write_entries(roots: &[Root]) -> Option<String> {
     unsafe { libc::sync() };
     umount(c"/fat");
     Some(efi)
+}
+
+/// psboot's directory: the boot files' folder, or `psboot` when they are at the top of the FAT.
+pub fn home() -> Option<(PathBuf, PathBuf)> {
+    static HOME: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    if HOME.get().is_none() {
+        let (dev, dir, _) = mount_fat()?;
+        umount(c"/fat");
+        let _ = HOME.set((dev, if dir.is_empty() { "psboot" } else { dir }.into()));
+    }
+    HOME.get().cloned()
 }

@@ -1,9 +1,9 @@
 //! PS5 stage-1: psboot with what the PS5 needs (README). `ps5boot load`
 //! loads it for warm reboots.
-use psboot::disk::Root;
-use psboot::{Boot, Opts, Picked, Place, Plugin, fail, log, ui};
 use ps5_bootc_common::root::{M2_ROOT, USB_ROOT};
 use ps5_bootc_common::{cmdline, conf};
+use psboot::disk::Root;
+use psboot::{Boot, Opts, Picked, Place, Plugin, fail, log, ui};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -147,6 +147,10 @@ impl Plugin for Ps5 {
 
     fn load_modules(&self, group: &str) -> Vec<String> {
         if self.has_modules(group) { ps5_bootc_common::kmod::load(&list(group)) } else { vec![] }
+    }
+
+    fn home(&self) -> Option<(PathBuf, PathBuf)> {
+        fat::home()
     }
 
     /// Not the network's, which its plugin finds.
