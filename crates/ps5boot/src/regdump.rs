@@ -1,4 +1,4 @@
-//! The GPU's display registers as `<block> <register> <dword offset> <value>` lines, read through
+//! The GPU's display registers as `<block> <dword offset> <value>` lines, read through
 //! BAR5: the DCN 2.0.1 blocks of a picture and MMHUB's apertures. For the picture U-Boot is to show
 //! (`ps5boot dump-display <file>` in the OS; stage-1 takes them before amdgpu loads with
 //! psboot.ps5.dump_display=1). Only registers Linux names: reading others has powered the PS5 off.
@@ -32,14 +32,14 @@ pub fn dump(to: &Path) -> io::Result<()> {
     let r = (|| {
         writeln!(out, "# {} pci command {:02x}{:02x}", dev.display(), cfg[5], cfg[4])?;
         let mut block = "";
-        for &(b, name, a) in REGS {
+        for &(b, first, n) in RUNS {
             if b != block {
                 out.sync_data()?;
                 block = b;
             }
-            if (a as usize + 1) * 4 <= len {
+            for a in (first..first + n).filter(|&a| (a as usize + 1) * 4 <= len) {
                 let v = unsafe { ptr::read_volatile((m as *const u32).add(a as usize)) };
-                writeln!(out, "{b} {name} {a:05x} {v:08x}")?;
+                writeln!(out, "{b} {a:05x} {v:08x}")?;
             }
         }
         out.sync_data()
