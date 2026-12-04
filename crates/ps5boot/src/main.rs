@@ -15,11 +15,14 @@ mod fat;
 mod firmware;
 mod reboot;
 mod regdump;
+mod regtrace;
 
 const INSTALLER: &str = "/usr/bin/ps5-bootc-install";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
 /// psboot.ps5.dump_display=1: the display registers from before amdgpu loaded.
 const DUMP: &str = "/tmp/display-psboot.txt";
+/// psboot.ps5.trace_display=1: amdgpu's register accesses as it lights the screen.
+const TRACE: &str = "/tmp/amdgpu-psboot.txt";
 const PREFIX: &str = "ps5boot";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
 const PAD: &str = "\
@@ -174,6 +177,10 @@ impl Plugin for Ps5 {
                 Err(e) => log!("dump_display: {e}"),
             }
         }
+        if group == "menu" && psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| regtrace::start().unwrap_or_else(|e| log!("trace_display: {e}")));
+        }
         if self.has_modules(group) { ps5_bootc_common::kmod::load(&list(group)) } else { vec![] }
     }
 
@@ -213,6 +220,18 @@ impl Plugin for Ps5 {
             .map(|s| Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var"))
             .filter(|v| v.is_dir());
         let var = var.as_deref();
+        if psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
+            match regtrace::stop(Path::new(TRACE)) {
+                Ok(()) => firmware::keep(
+                    var,
+                    "amdgpu's registers",
+                    Path::new(TRACE),
+                    "lib/ps5-bootc/amdgpu-psboot.txt",
+                    0o644,
+                ),
+                Err(e) => log!("trace_display: {e}"),
+            }
+        }
         if Path::new(DUMP).exists() {
             firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5-bootc/display-psboot.txt", 0o644);
         }
