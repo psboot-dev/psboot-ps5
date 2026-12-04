@@ -181,14 +181,16 @@ impl Plugin for Ps5 {
 
     /// What the loader put into the initramfs, kept in the deployment's /var:
     /// Linux cannot read /data. A Pro's GPU firmware goes on to amdgpu too.
-    /// psboot.keep_display=<n>: amdgpu leaves the picture on for the next kernel, and puts it in the
-    /// screen_info that kexec_file_load passes on.
+    /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's (ps5-bootc's kargs
+    /// have =1): amdgpu leaves the picture on for the next kernel, and puts it in the screen_info that
+    /// kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
-        if let Some(n) = psboot_core::option("keep_display") {
-            let p = "/sys/module/amdgpu/parameters/keep_display";
-            if let Err(e) = fs::write(p, &n) {
-                log!("keep_display={n}: {p}: {e}");
-            }
+        let p = "/sys/module/amdgpu/parameters/keep_display";
+        let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
+        if let Some(n) = psboot_core::option("ps5.keep_display").or_else(entry)
+            && let Err(e) = fs::write(p, &n)
+        {
+            log!("keep_display={n}: {p}: {e}");
         }
         let var = b
             .options
