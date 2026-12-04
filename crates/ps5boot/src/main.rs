@@ -54,10 +54,8 @@ fn main() {
     }
     ps5_bootc_common::gpt::also_at(ps5_bootc_common::gpt::PS5_HEADER_LBA);
     if std::env::args().nth(1).as_deref() == Some("dump-display") {
-        return match regdump::dump() {
-            Ok(d) => print!("{d}"),
-            Err(e) => fail(format!("dump-display: {e}")),
-        };
+        let Some(to) = std::env::args().nth(2) else { fail("usage: ps5boot dump-display <file>") };
+        return regdump::dump(Path::new(&to)).unwrap_or_else(|e| fail(format!("dump-display: {e}")));
     }
     if std::env::args().nth(1).as_deref() == Some("load") {
         return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec")));
@@ -171,7 +169,7 @@ impl Plugin for Ps5 {
 
     fn load_modules(&self, group: &str) -> Vec<String> {
         if group == "menu" && psboot_core::option("ps5.dump_display").as_deref() == Some("1") {
-            match regdump::dump().and_then(|d| fs::write(DUMP, d)) {
+            match regdump::dump(Path::new(DUMP)) {
                 Ok(()) => log!("display registers dumped"),
                 Err(e) => log!("dump_display: {e}"),
             }

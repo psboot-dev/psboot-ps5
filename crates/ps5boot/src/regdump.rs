@@ -1,20 +1,14 @@
-//! The GPU's display registers as `<dword offset> <value>` lines, read through
-//! BAR5: DCN 2.0.1, MMHUB 2.0, the clock block and the SMU's mailbox. For the
-//! picture U-Boot is to show (`ps5boot dump-display` in the OS; stage-1 takes
-//! them before amdgpu loads with psboot.ps5.dump_display=1).
-use std::fmt::Write as _;
+//! The GPU's display registers as `<block> <register> <dword offset> <value>` lines, read through
+//! BAR5: the DCN 2.0.1 blocks of a picture and MMHUB's apertures. For the picture U-Boot is to show
+//! (`ps5boot dump-display <file>` in the OS; stage-1 takes them before amdgpu loads with
+//! psboot.ps5.dump_display=1). Only registers Linux names: reading others has powered the PS5 off.
+//! Each block is synced to the file, so a dump that stops shows the block it stopped in.
+use std::io::{self, Write};
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
-use std::{fs, io, ptr};
+use std::path::{Path, PathBuf};
+use std::{fs, ptr};
 
-/// Dword ranges: cyan_skillfish_ip_offset.h bases plus the headers' first and last registers.
-const RANGES: [(&str, usize, usize); 5] = [
-    ("dcn seg1", 0xc0 + 0x40, 0xc0 + 0xb9),
-    ("dcn seg2", 0x34c0 + 0x5b, 0x34c0 + 0x291e),
-    ("mmhub", 0x1a000, 0x1a88a),
-    ("clk", 0x16c00, 0x16dff),
-    ("mp1", 0x16200, 0x162ff),
-];
+include!("regdump_regs.rs");
 
 fn gpu() -> io::Result<PathBuf> {
     let read = |p: &PathBuf, n: &str| fs::read_to_string(p.join(n)).unwrap_or_default();
@@ -25,23 +19,31 @@ fn gpu() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("no AMD GPU"))
 }
 
-pub fn dump() -> io::Result<String> {
+pub fn dump(to: &Path) -> io::Result<()> {
     let dev = gpu()?;
     let cfg = fs::read(dev.join("config"))?;
-    let f = fs::File::open(dev.join("resource5"))?;
-    let len = f.metadata()?.len() as usize;
-    let m = unsafe { libc::mmap(ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, f.as_raw_fd(), 0) };
+    let bar = fs::File::open(dev.join("resource5"))?;
+    let len = bar.metadata()?.len() as usize;
+    let m = unsafe { libc::mmap(ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, bar.as_raw_fd(), 0) };
     if m == libc::MAP_FAILED {
         return Err(io::Error::last_os_error());
     }
-    let mut out = format!("# {} pci command {:02x}{:02x}\n", dev.display(), cfg[5], cfg[4]);
-    for (name, a, b) in RANGES {
-        let _ = writeln!(out, "# {name}");
-        for i in a..=b.min(len / 4 - 1) {
-            let v = unsafe { ptr::read_volatile((m as *const u32).add(i)) };
-            let _ = writeln!(out, "{i:05x} {v:08x}");
+    let mut out = fs::File::create(to)?;
+    let r = (|| {
+        writeln!(out, "# {} pci command {:02x}{:02x}", dev.display(), cfg[5], cfg[4])?;
+        let mut block = "";
+        for &(b, name, a) in REGS {
+            if b != block {
+                out.sync_data()?;
+                block = b;
+            }
+            if (a as usize + 1) * 4 <= len {
+                let v = unsafe { ptr::read_volatile((m as *const u32).add(a as usize)) };
+                writeln!(out, "{b} {name} {a:05x} {v:08x}")?;
+            }
         }
-    }
+        out.sync_data()
+    })();
     unsafe { libc::munmap(m, len) };
-    Ok(out)
+    r
 }
