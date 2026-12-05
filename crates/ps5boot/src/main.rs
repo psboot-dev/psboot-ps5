@@ -193,7 +193,7 @@ impl Plugin for Ps5 {
         (o.root.as_deref() != Some("net")).then(|| find_root(o))
     }
 
-    /// ps5boot-entries.txt on the FAT for the payload, and the FAT for /boot/efi.
+    /// ps5boot-entries.txt on the FAT for the payload, and the FAT for /boot/efi (prepare may name the ESP instead).
     fn arguments(&self, roots: &[Root]) -> Vec<String> {
         let efi = self.efi.get_or_init(|| fat::write_entries(roots).map(|s| format!("ps5boot.efi={s}")));
         efi.iter().cloned().collect()
@@ -205,6 +205,7 @@ impl Plugin for Ps5 {
     /// have =1): amdgpu leaves the picture on for the next kernel, and puts it in the screen_info that
     /// kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
+        fat::esp_for(b);
         let p = "/sys/module/amdgpu/parameters/keep_display";
         let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
         if let Some(n) = psboot_core::option("ps5.keep_display").or_else(entry)

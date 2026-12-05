@@ -2,6 +2,7 @@
 use ps5_bootc_common::entries;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{Disks, Sysfs};
+use psboot::Boot;
 use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
 use psboot::log;
 use std::fs;
@@ -69,4 +70,19 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
         let _ = HOME.set((dev, if dir.is_empty() { "psboot" } else { dir }.into()));
     }
     HOME.get().cloned()
+}
+
+/// /boot/efi is the ESP on the disk of the root `b` boots (where bootc's composefs backend keeps the entries),
+/// in place of the loader's FAT that write_entries names; that stays where the disk has none.
+pub fn esp_for(b: &mut Boot) {
+    let vfat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
+    let Some(f) = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty()) else {
+        return;
+    };
+    let arg = format!("ps5boot.efi=UUID={}", f.uuid);
+    for args in [&mut b.options, &mut b.extra] {
+        args.retain(|a| !a.starts_with("ps5boot.efi="));
+        let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        args.insert(at, arg.clone());
+    }
 }
