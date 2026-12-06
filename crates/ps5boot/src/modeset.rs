@@ -14,19 +14,20 @@ const MODES: [(u16, u16, u32); 7] = [
     (1280, 720, 60),
     (1920, 1080, 120),
     (2560, 1440, 60),
-    (3440, 1440, 60),
+    (3440, 1440, 50),
     (2560, 1080, 60),
     (3840, 2160, 60),
 ];
 
-/// Set even when the screen does not list them (it may show nothing), for the bridge's settings without a VIC:
-/// kHz, h display/sync start/sync end/total, v the same, DRM_MODE_FLAG_*. CTA-861's 720p60, CVT-RB's 1440p60 and
-/// 3440x1440p60, CTA-861's 2560x1080p60.
+/// Set in place of the screen's own, even when it does not list them (it may show nothing): kHz, h display/sync
+/// start/sync end/total, v the same, DRM_MODE_FLAG_*. CVT-RB timings (+hsync -vsync, no VIC): spcie sends those
+/// up to 297 MHz as the bridge's manual timing, 1440p at 241.5 MHz as its own 1440p setting. CTA-861's 720p and
+/// 2560x1080 have no bridge setting (EINVAL).
 const MADE: [(u32, [u16; 4], [u16; 4], u32); 4] = [
-    (74250, [1280, 1390, 1430, 1650], [720, 725, 730, 750], 0x5),
+    (64000, [1280, 1328, 1360, 1440], [720, 723, 728, 741], 0x9),
     (241500, [2560, 2608, 2640, 2720], [1440, 1443, 1448, 1481], 0x9),
-    (319750, [3440, 3488, 3520, 3600], [1440, 1443, 1453, 1481], 0x9),
-    (198000, [2560, 3008, 3052, 3300], [1080, 1084, 1089, 1125], 0x5),
+    (265250, [3440, 3488, 3520, 3600], [1440, 1443, 1453, 1474], 0x9),
+    (181250, [2560, 2608, 2640, 2720], [1080, 1083, 1093, 1111], 0x9),
 ];
 
 /// MADE's mode of that size and rate, as DRM takes it.
@@ -218,7 +219,7 @@ pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<
         for (w, h, r) in MODES {
             // Progressive only.
             let listed = modes.iter().find(|m| m.h[0] == w && m.v[0] == h && m.vrefresh == r && m.flags & 0x10 == 0);
-            let Some(m) = listed.copied().or_else(|| made(w, h, r)) else {
+            let Some(m) = made(w, h, r).or(listed.copied()) else {
                 note(format!("no {w}x{h}@{r}"));
                 continue;
             };
