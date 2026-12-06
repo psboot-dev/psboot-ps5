@@ -1,7 +1,7 @@
 //! psboot.ps5.trace_modes=1: in one boot, the screen set to each mode below in turn, a register and ICC
 //! trace of each (regtrace), for the shim's mode table. Through DRM's legacy mode setting, on a black buffer.
 use crate::regtrace;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -124,7 +124,25 @@ pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<
         psboot::log!("trace_modes: {s}");
         notes.push(s);
     };
-    let f = OpenOptions::new().read(true).write(true).open("/dev/dri/card0")?;
+    // amdgpu's card: simpledrm, on the shim's screen, may have been card0 and still be while someone holds it.
+    let amdgpu = || {
+        let names =
+            fs::read_dir("/sys/class/drm").ok()?.flatten().map(|d| d.file_name().to_string_lossy().into_owned());
+        names
+            .filter(|n| n.starts_with("card") && !n.contains('-'))
+            .find(|n| fs::read_link(format!("/sys/class/drm/{n}/device/driver")).is_ok_and(|l| l.ends_with("amdgpu")))
+    };
+    // The menu's drivers may still be loading when an entry boots at once.
+    let card = (0..200)
+        .find_map(|_| {
+            amdgpu().or_else(|| {
+                sleep(Duration::from_millis(100));
+                None
+            })
+        })
+        .ok_or_else(|| io::Error::other("no amdgpu card after 20 s"))?;
+    note(format!("/dev/dri/{card}"));
+    let f = OpenOptions::new().read(true).write(true).open(format!("/dev/dri/{card}"))?;
     // Mode setting takes DRM master, which psboot's own screen may hold.
     let mut none = 0u32;
     let master = unsafe { libc::ioctl(f.as_raw_fd(), (b'd' as u64) << 8 | 0x1e, &mut none) };
