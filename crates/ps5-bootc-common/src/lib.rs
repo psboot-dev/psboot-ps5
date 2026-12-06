@@ -4,6 +4,7 @@ pub mod conf;
 pub mod entries;
 pub mod gpt;
 pub mod kmod;
+pub mod mounts;
 pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
@@ -11,6 +12,11 @@ pub mod udev;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
+
+/// The kernel's name for a block device, as in /sys/class/block: `nvme0n1p1` for `/dev/disk/by-label/x`.
+pub fn dev_name(path: impl AsRef<Path>) -> Option<String> {
+    Some(fs::canonicalize(path).ok()?.file_name()?.to_string_lossy().into_owned())
+}
 
 /// Writes `path` through `<path>.new`: a reader finds the old file or the new one.
 pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
