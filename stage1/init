@@ -14,10 +14,23 @@ tty=/dev/$(sed 's/.* //' /sys/class/tty/console/active 2>/dev/null)
 [ "$tty" != /dev/tty0 ] || tty=/dev/tty1
 [ -c "$tty" ] || tty=/dev/console
 
+# Locked down (Secure Boot) there is no shell, as in psboot's own init.
+locked() {
+    if [ -e /sys/kernel/security/lockdown ]; then
+        ! grep -q '\[none\]' /sys/kernel/security/lockdown
+    else
+        grep -qE '(^| )lockdown=(integrity|confidentiality)( |$)' /proc/cmdline
+    fi
+}
 # Leaving the shell goes back to the menu.
 while :; do
     /bin/ps5boot
-    echo "ps5boot: dropping to a shell; exit goes back to the menu"
-    setsid -c sh <>"$tty" >&0 2>&1
+    if locked; then
+        echo "ps5boot: Secure Boot: no shell; the menu again in 5 s"
+        sleep 5
+    else
+        echo "ps5boot: dropping to a shell; exit goes back to the menu"
+        setsid -c sh <>"$tty" >&0 2>&1
+    fi
     killall wpa_supplicant 2>/dev/null
 done
