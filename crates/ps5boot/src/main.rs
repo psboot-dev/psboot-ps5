@@ -120,16 +120,18 @@ impl Plugin for Ps5 {
         self.efi.get_or_init(|| fat::write_entries(roots)).iter().flat_map(|s| fat::efi_args(s)).collect()
     }
 
-    /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's (ps5-bootc's kargs have =1):
+    /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
         fat::esp_for(b);
-        let p = "/sys/module/amdgpu/parameters/keep_display";
+        let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
         let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
-        if let Some(n) = psboot_core::option("ps5.keep_display").or_else(entry)
+        let n = psboot_core::option("ps5.keep_display").or_else(entry).unwrap_or_else(|| "1".into());
+        // No amdgpu: no picture to keep.
+        if p.exists()
             && let Err(e) = fs::write(p, &n)
         {
-            log!("keep_display={n}: {p}: {e}");
+            log!("keep_display={n}: {}: {e}", p.display());
         }
     }
 
