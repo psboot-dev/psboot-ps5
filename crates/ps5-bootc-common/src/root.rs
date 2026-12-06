@@ -7,3 +7,13 @@ pub const USB_ROOT: &str = "ps5root";
 pub const M2_ROOT: &str = "ps5root-m2";
 /// The M.2 SSD's ESP, for the composefs backend.
 pub const M2_ESP: &str = "ps5esp-m2";
+/// The FAT partition's GPT name on a USB drive.
+pub const USB_FAT: &str = "ps5boot";
+
+/// Paths relative to a root.
+pub const STAGE1: &str = "usr/lib/ps5-boot/stage1.img";
+pub const INSTALLER: &str = "usr/bin/ps5-bootc-install";
+/// Where Linux mounts the FAT partition, or the ESP.
+pub const EFI_MOUNT: &str = "boot/efi";
+/// What the loader hands over in the initramfs: the PS5 OS's Wi-Fi networks and pairings.
+pub const CONNECTION: &str = "psboot/connection.json";
