@@ -22,9 +22,15 @@ const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5-bootc-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
 const BLESSED: &str = "/var/lib/ps5-bootc/blessed";
 
-/// psboot.ps5.boot_tries= on this boot's command line; 0 turns counting off.
+/// psboot.ps5.boot_tries= on this boot's command line, else /etc/kernel/tries as kernel-install reads it; 0
+/// turns counting off.
 fn tries() -> u32 {
-    psboot_core::kernel_option("ps5.boot_tries").and_then(|t| t.parse().ok()).unwrap_or(TRIES)
+    tries_of(psboot_core::kernel_option("ps5.boot_tries"), fs::read_to_string("/etc/kernel/tries").ok())
+}
+
+fn tries_of(option: Option<String>, file: Option<String>) -> u32 {
+    let number = |s: String| s.trim().parse().ok();
+    option.and_then(number).or(file.and_then(number)).unwrap_or(TRIES)
 }
 
 /// Whether entry options boot `d`: ostree= links, under /sysroot, to its checkout; composefs= is its digest.
@@ -280,6 +286,15 @@ mod tests {
         assert!(!counts(Some("default/ab.0"), &blessed, &t), "a rollback");
         assert!(!counts(None, &blessed, &t));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn tries_set() {
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(tries_of(None, None), TRIES);
+        assert_eq!(tries_of(None, s("5\n")), 5);
+        assert_eq!(tries_of(s("0"), s("5\n")), 0, "the command line first");
+        assert_eq!(tries_of(s("x"), s("")), TRIES);
     }
 
     #[test]
