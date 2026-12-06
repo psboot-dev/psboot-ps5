@@ -683,9 +683,19 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         log.at().s("BAR5 not mapped");
         return 0;
     }
-    let asked = asked(bp);
+    let mut asked = asked(bp);
     let mut mode = Mode::new();
     mode.load(asked.unwrap_or(b""));
+    if let Some(a) = asked
+        && mode.name.is_empty()
+    {
+        log.at().s("psboot.ps5.shim_mode=");
+        for &c in a.iter().take(32) {
+            log.b(c);
+        }
+        log.s(": not in display-modes.txt");
+        asked = None;
+    }
     let mut icc = Icc {
         db,
         mb,
@@ -745,7 +755,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                         ms(1);
                     }
                     if icc.edid_n == 0 {
-                        // What every HDMI TV takes, not the recipe's 4K.
+                        // Not the recipe's 4K, which fewer TVs take.
                         mode.load(b"1080p60");
                         icc.video = mode.video;
                         log.at().s("no EDID in ").dec(wait).s(" ms:");
