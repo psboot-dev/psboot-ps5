@@ -38,7 +38,7 @@ git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && gi
 C="${STAGE1_CACHE:-}"
 if [ -n "$C" ]; then
     # shellcheck disable=SC2046 # one path per word
-    shim="$C/shim-$rev-$(cat $(find "$HERE/shim" -type f | sort) | sha256sum | cut -c1-12)"
+    shim="$C/shim-$rev-$(cat $(find "$HERE/shim" -name target -prune -o -type f -print | sort) | sha256sum | cut -c1-12)"
     stub="$C/stub-$rev"
     mkdir -p "$C/cargo"
     [ -e "$shim/uboot-shim" ] && : "${UBOOT_SHIM:=$shim/uboot-shim}"
