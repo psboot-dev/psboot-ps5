@@ -8,14 +8,15 @@
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
-use crate::{TSC_KHZ, bar, bgrt, led, ms, pci32, send, take};
+use crate::bgrt;
+use crate::edid::{self, dtd, takes};
+use crate::modes::{Mode, TRACE, Video, hex8, hex32, pick, steps, surface, table};
+use crate::ps5::{TSC_KHZ, bar, led, ms, pci32, send, take};
 use core::arch::x86_64::{__cpuid, _mm_sfence, _mm_stream_si32, _rdtsc};
 use core::arch::{asm, global_asm};
 use core::ptr;
 use uboot_shim::{bda, rd, wr};
 
-const TRACE: &str = include_str!("../display-replay.txt");
-const MODES: &str = include_str!("../display-modes.txt");
 /// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen. logo.svg 1000 px high, black below to put
 /// the power button in the middle: `rsvg-convert -h 1000 -b black logo.svg | convert - -gravity north
 /// -background black -extent 672x1298 -dither None -colors 64 -compress RLE BMP3:logo.bmp`.
@@ -136,219 +137,10 @@ impl Log {
     }
 }
 
-/// `<seconds>.<fraction>` in microseconds.
-fn micros(t: &str) -> Option<u64> {
-    let (s, f) = t.split_once('.')?;
-    let mut us = s.parse::<u64>().ok()? * 1_000_000;
-    let mut scale = 100_000;
-    for c in f.bytes().take(6) {
-        us += (c as char).to_digit(10)? as u64 * scale;
-        scale /= 10;
-    }
-    Some(us)
-}
-
-/// The trace's steps: when in microseconds, the op, and its fields, without the comments.
-fn steps() -> impl Iterator<Item = (u64, &'static str, core::str::SplitAsciiWhitespace<'static>)> {
-    TRACE.lines().filter_map(|l| {
-        let mut f = l.split('#').next()?.split_ascii_whitespace();
-        Some((micros(f.next()?)?, f.next()?, f))
-    })
-}
-
-fn hex8(s: &[u8], k: usize) -> u8 {
-    let d = |c: Option<&u8>| c.and_then(|&c| (c as char).to_digit(16)).unwrap_or(0) as u8;
-    d(s.get(2 * k)) << 4 | d(s.get(2 * k + 1))
-}
-
-fn hex32(s: Option<&str>) -> Option<u32> {
-    u32::from_str_radix(s?, 16).ok()
-}
-
-/// A mode from display-modes.txt: its values in place of the data's last writes to their registers, and its
-/// video messages. The recipe's own (2160p60) has neither.
-struct Mode {
-    name: &'static str,
-    /// Register, value, the step of the data's last write to it.
-    regs: &'static mut [(u32, u32, u64); 128],
-    n: usize,
-    video: Video,
-}
-
-/// The messages in place of the data's `video` ones, in turn.
-#[derive(Clone, Copy)]
-struct Video([&'static str; 2]);
-
-impl Video {
-    /// What an `i` step sends; `k` counts the video ones gone by.
-    fn message(
-        &self,
-        m: &'static str,
-        mut tags: core::str::SplitAsciiWhitespace<'static>,
-        k: &mut usize,
-    ) -> &'static str {
-        if !tags.any(|t| t == "video") {
-            return m;
-        }
-        *k += 1;
-        self.0.get(*k - 1).copied().filter(|v| !v.is_empty()).unwrap_or(m)
-    }
-}
-
-/// display-modes.txt's lines without comments: the mode's name, the op and its fields.
-fn mode_lines() -> impl Iterator<Item = (&'static str, &'static str, core::str::SplitAsciiWhitespace<'static>)> {
-    MODES.lines().filter_map(|l| {
-        let mut f = l.split('#').next()?.split_ascii_whitespace();
-        Some((f.next()?, f.next()?, f))
-    })
-}
-
-/// The modes' `m` lines: name, then width, height, Hz, VIC and pixel clock in kHz.
-fn table() -> impl Iterator<Item = (&'static str, [u64; 5])> {
-    mode_lines().filter(|l| l.1 == "m").map(|(name, _, mut f)| {
-        let mut v = [0; 5];
-        for e in &mut v {
-            *e = f.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-        }
-        (name, v)
-    })
-}
-
-/// Mode's registers, out of the shim's 16 KB stack.
-static mut MODE_REGS: [(u32, u32, u64); 128] = [(0, 0, 0); 128];
-
-impl Mode {
-    /// The one Mode, on MODE_REGS.
-    unsafe fn new() -> Mode {
-        Mode { name: "", regs: &mut *(&raw mut MODE_REGS), n: 0, video: Video([""; 2]) }
-    }
-
-    /// Becomes the mode named `want`; the recipe's when the table has none.
-    fn load(&mut self, want: &[u8]) {
-        let m = self;
-        (m.name, m.n, m.video) = ("", 0, Video([""; 2]));
-        let mut k = 0;
-        for (name, op, mut f) in mode_lines() {
-            if name.as_bytes() != want {
-                continue;
-            }
-            m.name = name;
-            match op {
-                "w" => {
-                    if let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next()))
-                        && let Some(e) = m.regs.get_mut(m.n)
-                    {
-                        *e = (a, v, 0);
-                        m.n += 1;
-                    }
-                }
-                "i" => {
-                    if let Some(v) = m.video.0.get_mut(k) {
-                        *v = f.next().unwrap_or("");
-                        k += 1;
-                    }
-                }
-                _ => {}
-            }
-        }
-        for (i, (_, op, mut f)) in steps().enumerate() {
-            if op == "w"
-                && let Some(a) = hex32(f.next())
-                && let Some(e) = m.regs.iter_mut().take(m.n).find(|e| e.0 == a)
-            {
-                e.2 = i as u64 + 1;
-            }
-        }
-    }
-
-    /// What step `step`, a write of `v` to `a`, writes.
-    fn value(&self, step: u64, a: u32, v: u32) -> u32 {
-        self.regs.iter().take(self.n).find(|e| e.0 == a && e.2 == step).map_or(v, |e| e.1)
-    }
-}
-
 /// psboot.ps5.shim_mode=<mode> on the loader's command line, the last one; `edid` is none.
 unsafe fn asked(bp: u64) -> Option<&'static [u8]> {
     let key = b"psboot.ps5.shim_mode=";
     cmdline(bp).split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back().filter(|&m| m != b"edid")
-}
-
-/// A detailed timing descriptor's width, height, Hz and pixel clock in kHz; none for an interlaced one or
-/// another descriptor.
-fn dtd(d: &[u8]) -> Option<(u64, u64, u64, u64)> {
-    let b = |i: usize| *d.get(i).unwrap_or(&0) as u64;
-    let clk = b(0) | b(1) << 8;
-    if clk == 0 || d.len() < 18 || b(17) & 0x80 != 0 {
-        return None;
-    }
-    let (w, h) = (b(2) | b(4) >> 4 << 8, b(5) | b(7) >> 4 << 8);
-    let total = (w + (b(3) | (b(4) & 15) << 8)) * (h + (b(6) | (b(7) & 15) << 8));
-    (total != 0).then(|| (w, h, (clk * 10_000 + total / 2) / total, clk * 10))
-}
-
-/// How much of what the bridge sent is EDID: the base block if its header holds (byte 0 is the bridge's flags,
-/// and the bridge leaves the checksum wrong: spcie's fix_edid sets it again), then the extensions it counts
-/// while their checksums hold; 0 for none.
-fn edid_len(e: &[u8]) -> usize {
-    let sum = |b: &[u8]| b.iter().fold(0u8, |s, &x| s.wrapping_add(x));
-    let Some(base) = e.get(..128) else { return 0 };
-    if base[1..8] != [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] {
-        return 0;
-    }
-    let mut n = 128;
-    while n < 128 * (1 + base[126] as usize) && e.get(n..n + 128).is_some_and(|b| sum(b) == 0) {
-        n += 128;
-    }
-    n
-}
-
-/// The CTA-861 data blocks of the EDID's extensions: tag (the extended tag + 8 for tag 7) and payload.
-fn cta_blocks(edid: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
-    edid.chunks_exact(128).skip(1).filter(|x| x[0] == 2).flat_map(|x| {
-        let end = (x[2] as usize).clamp(4, 127);
-        let mut at = 4;
-        core::iter::from_fn(move || {
-            let h = *x.get(at)?;
-            // Not past the data blocks, where the timings start.
-            let p = x.get(at + 1..at + 1 + (h & 31) as usize).filter(|p| at + 1 + p.len() <= end)?;
-            at += 1 + p.len();
-            match h >> 5 {
-                7 => Some((p.first().map_or(0, |&e| e.saturating_add(8)), p.get(1..).unwrap_or(&[]))),
-                t => Some((t, p)),
-            }
-        })
-    })
-}
-
-/// The EDID's timings as descriptors: the base block's, then the extensions'.
-fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64, u64)> {
-    let base = edid.get(54..126).unwrap_or(&[]).chunks_exact(18);
-    let ext = edid
-        .chunks_exact(128)
-        .skip(1)
-        // Offset 0: no timings.
-        .filter(|x| x[0] == 2 && x[2] >= 4)
-        .flat_map(|x| x.get(x[2] as usize..127).unwrap_or(&[]).chunks_exact(18));
-    base.chain(ext).filter_map(dtd)
-}
-
-/// Whether the TV takes the mode: as a VIC or a timing, within its TMDS rate (an HDMI 1.x TV says it in its
-/// HDMI block, 2.x in its HDMI Forum one; 165 MHz without either, as Linux). A mode without a VIC is the bridge's
-/// setting for one timing, so only a timing of its clock (Linux takes 241.5 and 241.7 MHz for 1440p).
-fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
-    let mut tmds = 165_000;
-    let mut vic = false;
-    for (tag, p) in cta_blocks(edid) {
-        match (tag, p) {
-            (2, _) => vic |= p.iter().any(|&s| (if (129..=192).contains(&s) { s & 0x7f } else { s }) as u64 == v[3]),
-            (3, [0x03, 0x0c, 0x00, _, _, _, t, ..]) | (3, [0xd8, 0x5d, 0xc4, _, t, ..]) => {
-                tmds = tmds.max(*t as u64 * 5000)
-            }
-            _ => {}
-        }
-    }
-    let timing = dtds(edid).any(|d| (d.0, d.1, d.2) == (v[0], v[1], v[2]) && (v[3] != 0 || d.3.abs_diff(v[4]) <= 250));
-    (vic || timing) && v[4] <= tmds
 }
 
 /// The EDID's maker, product, preferred timing, and the table's modes it takes, into the log.
@@ -366,29 +158,6 @@ unsafe fn edid_log(log: &mut Log, edid: &[u8]) {
     for (name, _) in table().filter(|(_, v)| takes(edid, v)) {
         log.s(" ").s(name);
     }
-}
-
-/// The TV's preferred mode if the table has it, else the biggest it takes, then the fastest; the smallest
-/// when it takes none.
-fn pick(edid: &[u8]) -> Option<&'static str> {
-    let preferred = edid.get(54..72).and_then(dtd);
-    let size = |v: &[u64; 5]| (v[0] * v[1], v[2]);
-    let (mut best, mut least) = (None::<(&'static str, [u64; 5])>, None::<(&'static str, [u64; 5])>);
-    for (name, v) in table() {
-        if least.is_none_or(|(_, l)| size(&v) < size(&l)) {
-            least = Some((name, v));
-        }
-        if !takes(edid, &v) {
-            continue;
-        }
-        if preferred.is_some_and(|p| (p.0, p.1, p.2) == (v[0], v[1], v[2])) {
-            return Some(name);
-        }
-        if best.is_none_or(|(_, b)| size(&v) > size(&b)) {
-            best = Some((name, v));
-        }
-    }
-    best.or(least).map(|b| b.0)
 }
 
 unsafe fn us(n: u64) {
@@ -583,27 +352,6 @@ unsafe fn psp(m: u64, g: &mut [u32; 5]) -> u64 {
     wrmsr(0xc001_0117, hsave_pa);
     wrmsr(0xc000_0080, efer);
     exit
-}
-
-/// HUBP0's buffer as the steps leave it: address, pitch in pixels; the picture's width and height (DPG's); and
-/// the steps.
-fn surface(mode: &Mode) -> (u64, u64, u64, u64, u64) {
-    let (mut lo, mut hi, mut pitch, mut dim, mut n) = (0, 0, 0, 0, 0);
-    for (_, op, mut f) in steps() {
-        n += 1;
-        if op != "w" {
-            continue;
-        }
-        let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next())) else { continue };
-        match (a, mode.value(n, a, v)) {
-            (0x3aca, v) => lo = v as u64,
-            (0x3acb, v) => hi = v as u64,
-            (0x3ac7, v) => pitch = v as u64 + 1,
-            (0x4d16, v) => dim = v as u64,
-            _ => {}
-        }
-    }
-    (hi << 32 | lo, pitch, dim >> 16 & 0x3fff, dim & 0x3fff, n)
 }
 
 fn le(b: &[u8], at: usize, n: usize) -> u64 {
@@ -901,16 +649,13 @@ impl Icc {
                 // As much as it says it has, of what the message holds and take() read.
                 let len = (u16::from_le_bytes([self.buf[8], self.buf[9]]) as usize).min(TAKEN);
                 let n = (u16::from_le_bytes([self.buf[14], self.buf[15]]) as usize).min(len.saturating_sub(16));
-                let n = edid_len(&self.buf[16..16 + n]);
+                let n = edid::len(&self.buf[16..16 + n]);
                 if n == 0 {
                     log.at().s("not an EDID");
                     return;
                 }
                 self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
-                // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00, and the checksum, as
-                // spcie's fix_edid.
-                self.edid[0] = 0;
-                self.edid[127] = 0u8.wrapping_sub(self.edid[..127].iter().fold(0u8, |s, &x| s.wrapping_add(x)));
+                edid::fix(&mut self.edid[..n]);
                 (self.edid_n, self.new_edid) = (n, self.new_edid || act);
             }
             _ => {}
