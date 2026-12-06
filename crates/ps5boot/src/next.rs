@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MNT: &str = "/run/ps5boot-next";
+const DEPLOY: &str = "/sysroot/ostree/deploy";
+const IMAGES: &str = "/sysroot/composefs/images";
 
 #[derive(Debug, PartialEq)]
 pub enum Deployment {
@@ -63,12 +65,20 @@ fn composefs(verity: &str) -> Option<Deployment> {
     hex.then(|| Deployment::Composefs(verity.into()))
 }
 
+/// A stateroot's deployment `<checksum>.<serial>`; None when a name would lead elsewhere.
+fn ostree(stateroot: &str, name: &str) -> Option<Deployment> {
+    let plain = |s: &str| !s.is_empty() && !s.starts_with('.') && !s.contains('/');
+    let (sum, serial) = name.rsplit_once('.')?;
+    let ok = plain(stateroot) && composefs(sum).is_some() && serial.parse::<u32>().is_ok();
+    ok.then(|| Deployment::Ostree(Path::new(DEPLOY).join(stateroot).join("deploy").join(name)))
+}
+
 fn deployment(entry: &Value) -> Option<Deployment> {
     let o = &entry["ostree"];
     if let (Some(root), Some(sum), Some(serial)) =
         (o["stateroot"].as_str(), o["checksum"].as_str(), o["deploySerial"].as_u64())
     {
-        return Some(Deployment::Ostree(format!("/sysroot/ostree/deploy/{root}/deploy/{sum}.{serial}").into()));
+        return ostree(root, &format!("{sum}.{serial}"));
     }
     composefs(entry["composefs"]["verity"].as_str()?)
 }
@@ -122,7 +132,7 @@ fn open(deployment: Deployment, name: &str) -> Option<Next> {
             root.is_dir().then_some(Next { deployment, root, mounts: vec![] })
         }
         Deployment::Composefs(d) => {
-            let image = format!("/sysroot/composefs/images/{d}");
+            let image = format!("{IMAGES}/{d}");
             let at = Path::new(MNT).join(name);
             let (meta, root) = (at.join("meta"), at.join("root"));
             let mut next = Next { deployment, root: root.clone(), mounts: vec![] };
@@ -165,6 +175,10 @@ mod tests {
         let s = json!({"status": {"staged": null, "rollback": cfs, "rollbackQueued": true}});
         assert_eq!(pick(&s), Some(Deployment::Composefs("c0ffee".into())));
         assert_eq!(pick(&json!({"status": {"staged": {"composefs": {"verity": "../x"}}}})), None);
+        for (root, sum) in [("../..", "ab12"), ("default", "../../../etc"), ("", "ab12"), ("a/b", "ab12")] {
+            let o = json!({"ostree": {"stateroot": root, "checksum": sum, "deploySerial": 0}});
+            assert_eq!(pick(&json!({"status": {"staged": o}})), None, "{root} {sum}");
+        }
         assert_eq!(pick(&json!({"status": {"booted": cfs}})), None);
         let s =
             json!({"status": {"staged": cfs, "rollback": {"composefs": {"verity": "0ld"}}, "rollbackQueued": true}});
