@@ -4,7 +4,7 @@
 //! ICC message of Linux's ps5_led_set_raw.
 //! It lights the screen first: display.rs.
 
-use crate::{bgrt, display};
+use crate::{bgrt, bootparam, display};
 use core::arch::asm;
 use core::ptr;
 use uboot_shim::{Platform, bda, hook, rd, wr};
@@ -21,7 +21,7 @@ pub const TSC_KHZ: u32 = 1_596_300;
 const ENV: &str = "bootdelay=-2\nstdin=nulldev\nkernel_addr_r=40000000\nramdisk_addr_r=48000000\nusb=0\nstall=1\n";
 
 unsafe fn platform(bp: u64) -> Platform {
-    if rd::<u32>(bp + 0x23c) != 5 {
+    if rd::<u32>(bp + bootparam::HARDWARE_SUBARCH) != bootparam::X86_SUBARCH_PS5 {
         return Platform::default();
     }
     let salina = salina();

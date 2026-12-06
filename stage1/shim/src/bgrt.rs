@@ -4,6 +4,7 @@
 //! SIZE bytes of RAM from the RSDP on, which uboot-shim (Platform.acpi) hands on as ACPI, so it outlives U-Boot,
 //! psboot and kexec.
 
+use crate::bootparam;
 use core::ptr;
 use uboot_shim::{rd, wr};
 
@@ -20,15 +21,17 @@ unsafe fn sum(a: u64, n: u64) -> u8 {
 /// of that and makes all of it boot services memory.
 unsafe fn take(bp: u64) -> u64 {
     let hi = |lo: u64, hi: u64| rd::<u32>(bp + lo) as u64 | (rd::<u32>(bp + hi) as u64) << 32;
-    let (rda, rdsz, cl) = (hi(0x218, 0xc0), hi(0x21c, 0xc4), hi(0x228, 0xc8));
+    let rda = hi(bootparam::RAMDISK_IMAGE, bootparam::EXT_RAMDISK_IMAGE);
+    let rdsz = hi(bootparam::RAMDISK_SIZE, bootparam::EXT_RAMDISK_SIZE);
+    let cl = hi(bootparam::CMD_LINE_PTR, bootparam::EXT_CMD_LINE_PTR);
     let busy = [(bp, 0x1000), (cl, 0x1000), (rda, rdsz)];
     let free = |at: u64| busy.iter().all(|&(a, s)| s == 0 || a + s <= at || a >= at + SIZE);
     let ram = |i: u64| {
-        let e = bp + 0x2d0 + i * 20;
+        let e = bp + bootparam::E820_TABLE + i * 20;
         (rd::<u32>(e + 16) == 1 && rd::<u64>(e) < 1 << 32).then(|| (rd::<u64>(e), rd::<u64>(e + 8)))
     };
     // boot_params holds 128 entries.
-    let n = (rd::<u8>(bp + 0x1e8) as u64).min(128);
+    let n = (rd::<u8>(bp + bootparam::E820_ENTRIES) as u64).min(128);
     let uboot = (0..n).filter_map(ram).map(|(a, s)| (a + s).min(1 << 32)).max().unwrap_or(0);
     let mut best = 0;
     for i in 0..n {
@@ -49,7 +52,7 @@ unsafe fn take(bp: u64) -> u64 {
 
 /// The BGRT for the w x h picture at x, y on a 32-bit framebuffer. Returns the new RSDP (SIZE bytes), or 0.
 pub unsafe fn add(bp: u64, fb: u64, pitch: u64, x: u64, y: u64, w: u64, h: u64) -> u64 {
-    let old = match rd::<u64>(bp + 0x70) {
+    let old = match rd::<u64>(bp + bootparam::ACPI_RSDP_ADDR) {
         0 => (0xe0000..0x100000).step_by(16).find(|&a| rd::<[u8; 8]>(a) == *b"RSD PTR ").unwrap_or(0),
         a => a,
     };
@@ -123,6 +126,6 @@ pub unsafe fn add(bp: u64, fb: u64, pitch: u64, x: u64, y: u64, w: u64, h: u64) 
     wr(rsdp + 8, sum(rsdp, 20));
     wr(rsdp + 32, 0u8);
     wr(rsdp + 32, sum(rsdp, 36));
-    wr(bp + 0x70, rsdp);
+    wr(bp + bootparam::ACPI_RSDP_ADDR, rsdp);
     rsdp
 }
