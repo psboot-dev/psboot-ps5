@@ -1,6 +1,5 @@
 //! The deployment the next boot starts, when it is not the running one (`bootc upgrade` staged one, or a
-//! rollback is queued): a warm reboot kexecs its kernel and stage-1, so the menu is the new image's. And the
-//! one booted before this one, whose boot files the FAT may still have.
+//! rollback is queued): a warm reboot kexecs its kernel and stage-1, so the menu is the new image's.
 use ps5_bootc_common::bls;
 use psboot::log;
 use psboot_core::bls::Root;
@@ -20,6 +19,33 @@ pub enum Deployment {
     Ostree(PathBuf),
     /// Its EROFS image's digest, in /sysroot/composefs.
     Composefs(String),
+}
+
+impl Deployment {
+    /// Its name in ps5boot's state: `<stateroot>/<checksum>.<serial>`, or the digest.
+    pub fn id(&self) -> Option<String> {
+        match self {
+            Deployment::Ostree(p) => {
+                let name = |p: &Path| p.file_name()?.to_str().map(String::from);
+                Some(format!("{}/{}", name(p.parent()?.parent()?)?, name(p)?))
+            }
+            Deployment::Composefs(v) => Some(v.clone()),
+        }
+    }
+
+    pub fn named(id: &str) -> Option<Deployment> {
+        match id.split_once('/') {
+            Some((stateroot, name)) => ostree(stateroot, name),
+            None => composefs(id),
+        }
+    }
+
+    pub fn there(&self) -> bool {
+        match self {
+            Deployment::Ostree(p) => p.is_dir(),
+            Deployment::Composefs(v) => Path::new(IMAGES).join(v).is_file(),
+        }
+    }
 }
 
 /// From `bootc status --json`. A finalized composefs deployment is still staged there, with a rollback queued.
@@ -119,8 +145,9 @@ pub fn find() -> Option<Next> {
     open(d, "next")
 }
 
-/// The rollback deployment: before a new one is blessed, the one booted before it.
-pub fn previous() -> Option<Next> {
+/// bootc's rollback slot: the first deployment that is neither booted nor staged, so the one before this one
+/// only while this one is the default.
+pub fn rollback() -> Option<Next> {
     open(deployment(&status()?["status"]["rollback"])?, "previous")
 }
 
@@ -129,7 +156,7 @@ fn status() -> Option<Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
-fn open(deployment: Deployment, name: &str) -> Option<Next> {
+pub fn open(deployment: Deployment, name: &str) -> Option<Next> {
     match &deployment {
         Deployment::Ostree(root) => {
             let root = root.clone();
@@ -187,6 +214,10 @@ mod tests {
         let s =
             json!({"status": {"staged": cfs, "rollback": {"composefs": {"verity": "0ld"}}, "rollbackQueued": true}});
         assert_eq!(pick(&s), Some(Deployment::Composefs("c0ffee".into())), "finalized");
+        for id in ["default/ab12.0", "c0ffee"] {
+            assert_eq!(Deployment::named(id).and_then(|d| d.id()).as_deref(), Some(id));
+        }
+        assert_eq!(Deployment::named("../ab12.0"), None);
     }
 
     #[test]

@@ -64,17 +64,19 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
 }
 
 /// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay.
-pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) {
+/// False when they could not be written.
+pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) -> bool {
     let files = [b.join("bzImage"), initrd_in(b), new.0.clone(), new.1.clone()];
     if !files.iter().all(|f| f.is_file()) {
-        return;
+        return true;
     }
     let installer = Path::new("/").join(INSTALLER);
     let args = [b, &new.0, &new.1, &was.0, &was.1];
-    match Command::new(&installer).arg("boot-files").args(args).status() {
-        Ok(s) if s.success() => {}
-        r => log!("{}: boot files not updated: {r:?}", b.display()),
+    let r = Command::new(&installer).arg("boot-files").args(args).status();
+    if !r.as_ref().is_ok_and(|s| s.success()) {
+        log!("{}: boot files not updated: {r:?}", b.display());
     }
+    r.is_ok_and(|s| s.success())
 }
 
 /// psboot's UKI of `new` where a PC's UEFI and bootctl look, on an ESP the loader does not boot from (an M.2

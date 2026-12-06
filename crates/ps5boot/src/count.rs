@@ -15,6 +15,8 @@ use std::process::Command;
 const TRIES: u32 = 3;
 /// Where `ps5boot bless` mounts the file system psboot.counted= names.
 const MNT: &str = "/run/ps5boot-bless";
+/// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
+const BLESSED: &str = "/var/lib/ps5-bootc/blessed";
 
 /// psboot.ps5.boot_tries= on this boot's command line; 0 turns counting off.
 fn tries() -> u32 {
@@ -88,15 +90,45 @@ fn bless_in(top: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(Some(to))
 }
 
-/// `ps5boot bless`: this boot reached boot-complete.target. The entry psboot counted loses its counter, and the
-/// FAT's boot files, when they are still the previous deployment's, become this one's.
+fn blessed() -> Vec<String> {
+    fs::read_to_string(BLESSED).unwrap_or_default().lines().map(String::from).collect()
+}
+
+/// [`BLESSED`] once `me` had its good boot: without the deployments that are gone.
+fn with(list: Vec<String>, me: &str, there: impl Fn(&str) -> bool) -> String {
+    let mut list: Vec<String> = list.into_iter().filter(|id| id != me && there(id)).collect();
+    list.push(me.into());
+    list.join("\n") + "\n"
+}
+
+/// `ps5boot bless`: this boot reached boot-complete.target. The entry psboot counted loses its counter. When
+/// this deployment is the default entry's (not one picked in the menu while another is), the boot files
+/// follow it, once: over those of the deployment they followed before.
 pub fn bless() -> Result<(), String> {
-    let marked = match counted(&psboot_core::kernel_cmdline()) {
-        Some((uuid, path)) => mark(&uuid, &path),
-        None => Ok(()),
+    if let Some((uuid, path)) = counted(&psboot_core::kernel_cmdline()) {
+        mark(&uuid, &path)?;
+    }
+    let Some((Some(me), true)) = next::default_entry().map(|(d, running)| (d.id(), running)) else {
+        log!("not the default entry's deployment: the boot files stay");
+        return Ok(());
     };
-    fat();
-    marked
+    let list = blessed();
+    if list.last() == Some(&me) {
+        return Ok(());
+    }
+    let was = match list.last() {
+        Some(id) => Deployment::named(id).and_then(|d| next::open(d, "previous")),
+        None => next::rollback(),
+    };
+    if let (Some(id), None) = (list.last(), &was) {
+        log!("{id}, whose boot files the FAT followed, is gone: the FAT's are left alone");
+    }
+    if !boot_files(was.as_ref()) {
+        return Err("the boot files are not this deployment's yet".into());
+    }
+    let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
+    ps5_bootc_common::replace(Path::new(BLESSED), with(list, &me, there).as_bytes())
+        .map_err(|e| format!("{BLESSED}: {e}"))
 }
 
 fn mark(uuid: &str, path: &Path) -> Result<(), String> {
@@ -119,15 +151,14 @@ fn mark(uuid: &str, path: &Path) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The FAT's boot files follow this deployment once it is good, as a bootloader update would; only over the
-/// previous one's, so a test build placed there stays. So does psboot on an ESP without them.
-fn fat() {
-    let prev = next::previous();
-    let was = prev.as_ref().and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_bootc_common::root::STAGE1))));
-    if let Some(was) = &was {
-        reboot::update_fat(&reboot::fat_dir(), &reboot::running(), was);
-    }
-    reboot::update_esp(&reboot::running(), was.as_ref());
+/// The FAT's boot files become this deployment's, as a bootloader update would, when they are `was`'s: a test
+/// build placed there stays. So does psboot on an ESP without them. False when the FAT's could not be written.
+fn boot_files(was: Option<&Next>) -> bool {
+    let new = reboot::running();
+    let was = was.and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_bootc_common::root::STAGE1))));
+    let ok = was.as_ref().is_none_or(|was| reboot::update_fat(&reboot::fat_dir(), &new, was));
+    reboot::update_esp(&new, was.as_ref());
+    ok
 }
 
 /// `ps5boot health`: what /usr/lib/ps5-bootc/health.d and /etc/ps5-bootc/health.d hold (/etc's in place of
@@ -191,6 +222,13 @@ mod tests {
         let v1 = Deployment::Composefs("beef".into());
         assert_eq!(add_tries_in(&t, &v1, &t, 3).unwrap(), Some(entries.join("bootc_x-2+3.conf")));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn blessed_list() {
+        let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(with(vec![], "b", |_| true), "b\n");
+        assert_eq!(with(list(&["a", "b", "c"]), "b", |id| id != "a"), "c\nb\n", "a is gone; b the latest");
     }
 
     #[test]
