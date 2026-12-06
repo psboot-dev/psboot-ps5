@@ -9,6 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become psboot.*
 /// for that start; None for `ps5`, a firmware reboot.
@@ -28,9 +29,23 @@ fn with_param(args: &str, param: &str) -> Option<String> {
     Some(args)
 }
 
+/// Whether systemd's queued jobs (`systemctl list-jobs --no-legend`) shut down to a poweroff or halt, not a reboot.
+fn powering_off(jobs: &str) -> bool {
+    let started = |names: &[&str]| {
+        jobs.lines()
+            .any(|l| matches!(l.split_whitespace().collect::<Vec<_>>()[..], [_, u, "start", ..] if names.contains(&u)))
+    };
+    started(&["poweroff.target", "halt.target"]) && !started(&["reboot.target", "kexec.target"])
+}
+
 /// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a
-/// firmware reboot, back to the PS5 OS.
+/// firmware reboot, back to the PS5 OS. A poweroff loads nothing.
 pub fn load() -> Result<(), String> {
+    let jobs = Command::new("systemctl").args(["list-jobs", "--no-legend", "--no-pager"]).output();
+    if jobs.is_ok_and(|o| powering_off(&String::from_utf8_lossy(&o.stdout))) {
+        log!("powering off: no kernel to load");
+        return Ok(());
+    }
     let param = fs::read_to_string("/run/systemd/reboot-param").unwrap_or_default();
     if with_param("", &param).is_none() {
         log!("reboot ps5: firmware reboot");
@@ -126,6 +141,18 @@ mod tests {
         assert_eq!(with_param("a psboot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a", " ps5\n"), None);
+    }
+
+    #[test]
+    fn poweroff() {
+        let off = "1203 poweroff.target         start waiting\n1250 systemd-poweroff.service start waiting\n";
+        assert!(powering_off(off));
+        assert!(powering_off("7 halt.target start waiting\n"));
+        assert!(!powering_off("1180 reboot.target start waiting\n1181 ps5-warm-reboot.service stop running\n"));
+        assert!(!powering_off("90 kexec.target start waiting\n"));
+        // `systemctl stop` by hand, or no systemd: loaded as before.
+        assert!(!powering_off(""));
+        assert!(!powering_off("5 poweroff.target stop waiting\n"));
     }
 
     #[test]
