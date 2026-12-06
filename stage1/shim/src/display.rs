@@ -4,6 +4,7 @@
 //! the PS5's transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
+//! psboot.ps5.shim_mode= picks another mode than the recipe's from display-modes.txt.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::{TSC_KHZ, bar, bgrt, led, ms, pci32, send, take};
@@ -13,6 +14,7 @@ use core::ptr;
 use uboot_shim::{bda, rd, wr};
 
 const TRACE: &str = include_str!("../display-replay.txt");
+const MODES: &str = include_str!("../display-modes.txt");
 /// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen. logo.svg 1000 px high, black below to put
 /// the power button in the middle: `rsvg-convert -h 1000 -b black logo.svg | convert - -gravity north
 /// -background black -extent 672x1298 -dither None -colors 64 -compress RLE BMP3:logo.bmp`.
@@ -157,6 +159,86 @@ fn hex8(s: &[u8], k: usize) -> u8 {
 
 fn hex32(s: Option<&str>) -> Option<u32> {
     u32::from_str_radix(s?, 16).ok()
+}
+
+/// psboot.ps5.shim_mode=<mode>: display-modes.txt's values in place of the data's last writes to their
+/// registers, and its video messages; the data as it is without one.
+struct Mode {
+    name: &'static str,
+    /// Register, value, the step of the data's last write to it.
+    regs: [(u32, u32, u64); 128],
+    n: usize,
+    video: Video,
+}
+
+/// The messages in place of the data's `video` ones, in turn.
+#[derive(Clone, Copy)]
+struct Video([&'static str; 2]);
+
+impl Video {
+    /// What an `i` step sends; `k` counts the video ones gone by.
+    fn message(
+        &self,
+        m: &'static str,
+        mut tags: core::str::SplitAsciiWhitespace<'static>,
+        k: &mut usize,
+    ) -> &'static str {
+        if !tags.any(|t| t == "video") {
+            return m;
+        }
+        *k += 1;
+        self.0.get(*k - 1).copied().filter(|v| !v.is_empty()).unwrap_or(m)
+    }
+}
+
+impl Mode {
+    unsafe fn new(bp: u64) -> Mode {
+        let mut m = Mode { name: "", regs: [(0, 0, 0); 128], n: 0, video: Video([""; 2]) };
+        let mut k = 0;
+        let key = b"psboot.ps5.shim_mode=";
+        let Some(want) = cmdline(bp).split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back() else {
+            return m;
+        };
+        for l in MODES.lines() {
+            let mut f = l.split('#').next().unwrap_or("").split_ascii_whitespace();
+            let (Some(name), Some(op)) = (f.next(), f.next()) else { continue };
+            if name.as_bytes() != want {
+                continue;
+            }
+            m.name = name;
+            match op {
+                "w" => {
+                    if let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next()))
+                        && let Some(e) = m.regs.get_mut(m.n)
+                    {
+                        *e = (a, v, 0);
+                        m.n += 1;
+                    }
+                }
+                "i" => {
+                    if let Some(v) = m.video.0.get_mut(k) {
+                        *v = f.next().unwrap_or("");
+                        k += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (i, (_, op, mut f)) in steps().enumerate() {
+            if op == "w"
+                && let Some(a) = hex32(f.next())
+                && let Some(e) = m.regs.iter_mut().take(m.n).find(|e| e.0 == a)
+            {
+                e.2 = i as u64 + 1;
+            }
+        }
+        m
+    }
+
+    /// What step `step`, a write of `v` to `a`, writes.
+    fn value(&self, step: u64, a: u32, v: u32) -> u32 {
+        self.regs.iter().take(self.n).find(|e| e.0 == a && e.2 == step).map_or(v, |e| e.1)
+    }
 }
 
 unsafe fn us(n: u64) {
@@ -353,31 +435,33 @@ unsafe fn psp(m: u64, g: &mut [u32; 5]) -> u64 {
     exit
 }
 
-/// HUBP0's buffer as the trace left it: address, pitch in pixels, lines; and the steps.
-fn surface() -> (u64, u64, u64, u64) {
-    let (mut lo, mut hi, mut pitch, mut vp, mut n) = (0, 0, 0, 0, 0);
+/// HUBP0's buffer as the steps leave it: address, pitch in pixels; the picture's width and height (DPG's); and
+/// the steps.
+fn surface(mode: &Mode) -> (u64, u64, u64, u64, u64) {
+    let (mut lo, mut hi, mut pitch, mut dim, mut n) = (0, 0, 0, 0, 0);
     for (_, op, mut f) in steps() {
         n += 1;
         if op != "w" {
             continue;
         }
         let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next())) else { continue };
-        match a {
-            0x3aca => lo = v as u64,
-            0x3acb => hi = v as u64,
-            0x3ac7 => pitch = v as u64 + 1,
-            0x3aaa => vp = (v >> 16 & 0x3fff) as u64,
+        match (a, mode.value(n, a, v)) {
+            (0x3aca, v) => lo = v as u64,
+            (0x3acb, v) => hi = v as u64,
+            (0x3ac7, v) => pitch = v as u64 + 1,
+            (0x4d16, v) => dim = v as u64,
             _ => {}
         }
     }
-    (hi << 32 | lo, pitch, vp, n)
+    (hi << 32 | lo, pitch, dim >> 16 & 0x3fff, dim & 0x3fff, n)
 }
 
 fn le(b: &[u8], at: usize, n: usize) -> u64 {
     (0..n).rev().fold(0, |v, i| v << 8 | *b.get(at + i).unwrap_or(&0) as u64)
 }
 
-/// Black with LOGO in the middle. Returns where it went.
+/// Black with LOGO in the middle, every s-th pixel of it where it is too big for the screen (1080p). Returns
+/// where it went.
 unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<(u64, u64, u64, u64)> {
     for p in 0..h * pitch {
         _mm_stream_si32((fb + p * 4) as *mut i32, 0);
@@ -385,15 +469,17 @@ unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<(u64, u64, u64, u6
     let b = LOGO;
     let (data, lw, lh) = (le(b, 10, 4) as usize, le(b, 18, 4), le(b, 22, 4));
     let (bpp, rle) = (le(b, 28, 2), le(b, 30, 4));
-    if &b[..2] != b"BM" || bpp != 8 || rle > 1 || lw > w || lh > h {
+    let s = (1..9).find(|s| lw.div_ceil(*s) <= w && lh.div_ceil(*s) <= h);
+    let (Some(s), true) = (s, &b[..2] == b"BM" && bpp == 8 && rle <= 1) else {
         _mm_sfence();
         return None;
-    }
-    let (x0, y0) = ((w - lw) / 2, (h - lh) / 2);
+    };
+    let (sw, sh) = (lw.div_ceil(s), lh.div_ceil(s));
+    let (x0, y0) = ((w - sw) / 2, (h - sh) / 2);
     // Bottom-up rows; the palette's B, G, R is the buffer's 0x00RRGGBB.
     let put = |x: u64, y: u64, i: u8| {
-        if x < lw && y < lh {
-            let at = fb + ((y0 + lh - 1 - y) * pitch + x0 + x) * 4;
+        if x < lw && y < lh && x.is_multiple_of(s) && y.is_multiple_of(s) {
+            let at = fb + ((y0 + sh - 1 - y / s) * pitch + x0 + x / s) * 4;
             unsafe { _mm_stream_si32(at as *mut i32, le(b, 54 + i as usize * 4, 3) as i32) };
         }
     };
@@ -434,7 +520,7 @@ unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<(u64, u64, u64, u6
         }
     }
     _mm_sfence();
-    Some((x0, y0, lw, lh))
+    Some((x0, y0, sw, sh))
 }
 
 const DENTIST_DISPCLK_CNTL: u32 = 0x124;
@@ -529,6 +615,8 @@ struct Icc {
     muted: bool,
     replugged: bool,
     rejected: u64,
+    /// The mode's video messages, for the replug steps.
+    video: Video,
     buf: [u8; 0x7f0],
 }
 
@@ -605,10 +693,12 @@ impl Icc {
         if edid && self.muted && !self.replugged {
             log.at().s("EDID after HDCP failure: the replug steps again");
             (self.muted, self.replugged) = (false, true);
+            let mut k = 0;
             for (i, (_, op, mut f)) in steps().enumerate() {
                 if let (Some(m), Some("replug")) = (f.next(), f.next())
                     && op == "i"
                 {
+                    let m = self.video.message(m, f, &mut k);
                     self.send(log, i as u64 + 1, m);
                 }
             }
@@ -637,18 +727,24 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         log.at().s("BAR5 not mapped");
         return 0;
     }
-    let mut icc = Icc { db, mb, id: 0x7100, up: true, muted: false, replugged: false, rejected: 0, buf: [0; 0x7f0] };
+    let mode = Mode::new(bp);
+    if !mode.name.is_empty() {
+        log.at().s("mode ").s(mode.name).s(": ").dec(mode.n as u64).s(" registers");
+    }
+    let video = mode.video;
+    let mut icc =
+        Icc { db, mb, id: 0x7100, up: true, muted: false, replugged: false, rejected: 0, video, buf: [0; 0x7f0] };
     for _ in 0..5 {
         icc.notes(&mut log);
         ms(1);
     }
     led(db, mb, 2);
-    let (fb, pitch, h, total) = surface();
-    log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(" lines ").dec(h).s(" steps ").dec(total);
+    let (fb, pitch, w, h, total) = surface(&mode);
+    log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(", ").dec(w).s("x").dec(h).s(", steps ").dec(total);
     // head.s maps the buffer only with 1 GiB pages, write-back: logo() goes around the caches.
     let mut drawn = None;
-    if fb != 0 && pitch != 0 && __cpuid(0x8000_0001).edx & 1 << 26 != 0 {
-        drawn = logo(fb, pitch, pitch, h);
+    if fb != 0 && pitch != 0 && w <= pitch && __cpuid(0x8000_0001).edx & 1 << 26 != 0 {
+        drawn = logo(fb, pitch, w, h);
         match drawn {
             Some((x, y, _, _)) => log.at().s("logo at ").dec(x).s(",").dec(y),
             None => log.at().s("no logo"),
@@ -657,6 +753,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
 
     let regs = m as *mut u32;
     let (start, mut at, mut last) = (_rdtsc(), 0u64, None);
+    let mut videos = 0;
     let mut i = 0u64;
     let (mut ok, mut differ) = (true, 0u64);
     for (t, op, mut f) in steps() {
@@ -677,6 +774,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                 if let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next()))
                     && (a as usize) < REGS
                 {
+                    let v = mode.value(i, a, v);
                     let r = regs.add(a as usize);
                     if a == DENTIST_DISPCLK_CNTL {
                         // Its toggle and done bits as they are now, as REG_UPDATE writes them: the
@@ -746,7 +844,8 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
             }
             "i" => {
                 icc.notes(&mut log);
-                icc.send(&mut log, i, f.next().unwrap_or(""));
+                let m = f.next().unwrap_or("");
+                icc.send(&mut log, i, mode.video.message(m, f, &mut videos));
             }
             _ => {}
         }
@@ -759,7 +858,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     log.at().s("replayed ").dec(i).s(" steps, ").dec(differ).s(" AUX replies unlike the trace, ");
     log.dec(icc.rejected).s(" ICC messages rejected");
     // The bridge relinks after stopHdcpHw: its events handled until 0.5 s after the EDID is back, at most 10 s.
-    if ok && fb != 0 && pitch != 0 && h != 0 {
+    if ok && fb != 0 && pitch != 0 && w != 0 && h != 0 {
         let (hold, mut end) = (_rdtsc(), 10_000);
         while _rdtsc() - hold < end * TSC_KHZ as u64 {
             if icc.notes(&mut log) {
@@ -771,12 +870,12 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     // spcie's probe turned the bridge's events on (sceControlHdmiEvent(1)); until Linux takes them, off.
     log.at().s("HDMI events off");
     icc.send(&mut log, 0, EVENTS_OFF);
-    if !ok || fb == 0 || pitch == 0 || h == 0 {
+    if !ok || fb == 0 || pitch == 0 || w == 0 || w > pitch || h == 0 {
         return 0;
     }
     // screen_info: a linear framebuffer, 32-bit ARGB, at a 64-bit address.
     wr(bp + 0x0f, 0x23u8);
-    wr(bp + 0x12, pitch as u16);
+    wr(bp + 0x12, w as u16);
     wr(bp + 0x14, h as u16);
     wr(bp + 0x16, 32u16);
     wr(bp + 0x18, fb as u32);
