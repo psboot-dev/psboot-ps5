@@ -79,8 +79,11 @@ struct Log {
 
 impl Log {
     unsafe fn new() -> Self {
+        // RAM keeps an earlier boot's text: none of it past the length.
+        for a in (LOG..LOG + LOG_SIZE).step_by(8) {
+            wr(a, 0u64);
+        }
         wr(LOG, *b"PS5SHIM1");
-        wr(LOG + 8, 0u64);
         Log { n: 0, t0: _rdtsc() }
     }
 
@@ -167,7 +170,7 @@ fn hex32(s: Option<&str>) -> Option<u32> {
 struct Mode {
     name: &'static str,
     /// Register, value, the step of the data's last write to it.
-    regs: [(u32, u32, u64); 128],
+    regs: &'static mut [(u32, u32, u64); 128],
     n: usize,
     video: Video,
 }
@@ -211,9 +214,19 @@ fn table() -> impl Iterator<Item = (&'static str, [u64; 5])> {
     })
 }
 
+/// Mode's registers, out of the shim's 16 KB stack.
+static mut MODE_REGS: [(u32, u32, u64); 128] = [(0, 0, 0); 128];
+
 impl Mode {
-    fn named(want: &[u8]) -> Mode {
-        let mut m = Mode { name: "", regs: [(0, 0, 0); 128], n: 0, video: Video([""; 2]) };
+    /// The one Mode, on MODE_REGS.
+    unsafe fn new() -> Mode {
+        Mode { name: "", regs: &mut *(&raw mut MODE_REGS), n: 0, video: Video([""; 2]) }
+    }
+
+    /// Becomes the mode named `want`; the recipe's when the table has none.
+    fn load(&mut self, want: &[u8]) {
+        let m = self;
+        (m.name, m.n, m.video) = ("", 0, Video([""; 2]));
         let mut k = 0;
         for (name, op, mut f) in mode_lines() {
             if name.as_bytes() != want {
@@ -246,7 +259,6 @@ impl Mode {
                 e.2 = i as u64 + 1;
             }
         }
-        m
     }
 
     /// What step `step`, a write of `v` to `a`, writes.
@@ -274,6 +286,21 @@ fn dtd(d: &[u8]) -> Option<(u64, u64, u64, u64)> {
     (total != 0).then(|| (w, h, (clk * 10_000 + total / 2) / total, clk * 10))
 }
 
+/// How much of what the bridge sent is EDID: the base block if its header and checksum hold (byte 0 is the
+/// bridge's flags, read as the header's 00), then the extensions it counts while theirs hold; 0 for none.
+fn edid_len(e: &[u8]) -> usize {
+    let sum = |b: &[u8]| b.iter().fold(0u8, |s, &x| s.wrapping_add(x));
+    let Some(base) = e.get(..128) else { return 0 };
+    if base[1..8] != [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] || sum(&base[1..]) != 0 {
+        return 0;
+    }
+    let mut n = 128;
+    while n < 128 * (1 + base[126] as usize) && e.get(n..n + 128).is_some_and(|b| sum(b) == 0) {
+        n += 128;
+    }
+    n
+}
+
 /// The CTA-861 data blocks of the EDID's extensions: tag (the extended tag + 8 for tag 7) and payload.
 fn cta_blocks(edid: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
     edid.chunks_exact(128).skip(1).filter(|x| x[0] == 2).flat_map(|x| {
@@ -281,7 +308,8 @@ fn cta_blocks(edid: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
         let mut at = 4;
         core::iter::from_fn(move || {
             let h = *x.get(at)?;
-            let p = x.get(at + 1..at + 1 + (h & 31) as usize).filter(|_| at < end)?;
+            // Not past the data blocks, where the timings start.
+            let p = x.get(at + 1..at + 1 + (h & 31) as usize).filter(|p| at + 1 + p.len() <= end)?;
             at += 1 + p.len();
             match h >> 5 {
                 7 => Some((p.first().map_or(0, |&e| e.saturating_add(8)), p.get(1..).unwrap_or(&[]))),
@@ -297,8 +325,9 @@ fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64, u64)> {
     let ext = edid
         .chunks_exact(128)
         .skip(1)
-        .filter(|x| x[0] == 2)
-        .flat_map(|x| x.get((x[2] as usize).max(4)..127).unwrap_or(&[]).chunks_exact(18));
+        // Offset 0: no timings.
+        .filter(|x| x[0] == 2 && x[2] >= 4)
+        .flat_map(|x| x.get(x[2] as usize..127).unwrap_or(&[]).chunks_exact(18));
     base.chain(ext).filter_map(dtd)
 }
 
@@ -744,10 +773,14 @@ struct Icc {
     unplugged: bool,
     last: u64,
     /// The last EDID, its byte 0 (the bridge's) put back.
-    edid: [u8; 512],
+    edid: &'static mut [u8; 512],
     edid_n: usize,
-    buf: [u8; 0x7f0],
+    buf: &'static mut [u8; 0x7f0],
 }
+
+/// Icc's buffers, out of the stack.
+static mut EDID: [u8; 512] = [0; 512];
+static mut BUF: [u8; 0x7f0] = [0; 0x7f0];
 
 /// What take() reads of what the bridge sent: a header and a 512-byte EDID.
 const TAKEN: usize = 16 + 512;
@@ -778,6 +811,10 @@ impl Icc {
             match take(self.db, self.mb, &mut self.buf[..TAKEN]) {
                 0 => ms(1),
                 1 => self.noted(log, false),
+                // One whose message timed out (none are sent after that) or the LED hook's: not this one's.
+                _ if self.buf[6..8] != self.id.to_le_bytes() => {
+                    log.at().s("a reply to another message");
+                }
                 _ => {
                     reply.copy_from_slice(&self.buf[..16]);
                     got = true;
@@ -797,9 +834,6 @@ impl Icc {
         if reply[12..14] != [0, 0] {
             self.rejected += 1;
             log.s(" rejected");
-        }
-        if reply[6..8] != self.id.to_le_bytes() {
-            log.s(" (another id)");
         }
         self.id = self.id.wrapping_add(1);
     }
@@ -863,13 +897,18 @@ impl Icc {
             4 => self.hdcp |= act,
             1 => self.unplugged = true,
             2 => {
-                let n = (u16::from_le_bytes([self.buf[14], self.buf[15]]) as usize).min(self.edid.len());
-                if n >= 128 {
-                    self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
-                    // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00.
-                    self.edid[0] = 0;
-                    (self.edid_n, self.new_edid) = (n, self.new_edid || act);
+                // As much as it says it has, of what the message holds and take() read.
+                let len = (u16::from_le_bytes([self.buf[8], self.buf[9]]) as usize).min(TAKEN);
+                let n = (u16::from_le_bytes([self.buf[14], self.buf[15]]) as usize).min(len.saturating_sub(16));
+                let n = edid_len(&self.buf[16..16 + n]);
+                if n == 0 {
+                    log.at().s("not an EDID");
+                    return;
                 }
+                self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
+                // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00.
+                self.edid[0] = 0;
+                (self.edid_n, self.new_edid) = (n, self.new_edid || act);
             }
             _ => {}
         }
@@ -897,7 +936,8 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         return 0;
     }
     let asked = asked(bp);
-    let mut mode = Mode::named(asked.unwrap_or(b""));
+    let mut mode = Mode::new();
+    mode.load(asked.unwrap_or(b""));
     let mut icc = Icc {
         db,
         mb,
@@ -911,9 +951,9 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         new_edid: false,
         unplugged: false,
         last: 0,
-        edid: [0; 512],
+        edid: &mut *(&raw mut EDID),
         edid_n: 0,
-        buf: [0; 0x7f0],
+        buf: &mut *(&raw mut BUF),
     };
     for _ in 0..5 {
         icc.notes(&mut log);
@@ -962,7 +1002,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                         let edid = &icc.edid[..icc.edid_n];
                         edid_log(&mut log, edid);
                         if let Some(name) = pick(edid) {
-                            mode = Mode::named(name.as_bytes());
+                            mode.load(name.as_bytes());
                             icc.video = mode.video;
                         }
                         log.at().s("from the EDID:");

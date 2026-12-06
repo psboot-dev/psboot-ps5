@@ -134,7 +134,7 @@ unsafe fn take(db: u64, mb: u64, out: &mut [u8]) -> u8 {
 
 /// Sends m (service, type, length and data in place, at least 0x20 bytes as Linux pads them) as
 /// Linux's icc_send does and waits up to `wait` ms for the reply, its first bytes into out; false
-/// without one.
+/// without one. With 8 bytes of out, only a reply with m's id counts.
 #[inline(always)]
 unsafe fn send(db: u64, mb: u64, id: u16, m: &mut [u8], out: &mut [u8], wait: u32) -> bool {
     let n = (u16::from_le_bytes([m[8], m[9]]) as usize).min(m.len());
@@ -151,7 +151,7 @@ unsafe fn send(db: u64, mb: u64, id: u16, m: &mut [u8], out: &mut [u8], wait: u3
     w(mb + 0x7f0, 1u16);
     w(db + 4, 1u32);
     for _ in 0..wait {
-        if take(db, mb, out) == 2 {
+        if take(db, mb, out) == 2 && out.get(6..8).is_none_or(|i| *i == id.to_le_bytes()) {
             return true;
         }
         ms(1);
@@ -181,7 +181,7 @@ unsafe fn led(db: u64, mb: u64, c: u8) {
             0,
         ]);
     }
-    send(db, mb, 0x7010 + c as u16, &mut m, &mut [], 2000);
+    send(db, mb, 0x7010 + c as u16, &mut m, &mut [0; 8], 2000);
 }
 
 #[unsafe(link_section = ".text.hook")]

@@ -27,7 +27,8 @@ unsafe fn take(bp: u64) -> u64 {
         let e = bp + 0x2d0 + i * 20;
         (rd::<u32>(e + 16) == 1 && rd::<u64>(e) < 1 << 32).then(|| (rd::<u64>(e), rd::<u64>(e + 8)))
     };
-    let n = rd::<u8>(bp + 0x1e8) as u64;
+    // boot_params holds 128 entries.
+    let n = (rd::<u8>(bp + 0x1e8) as u64).min(128);
     let uboot = (0..n).filter_map(ram).map(|(a, s)| (a + s).min(1 << 32)).max().unwrap_or(0);
     let mut best = 0;
     for i in 0..n {
