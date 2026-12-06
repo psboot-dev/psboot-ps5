@@ -31,8 +31,13 @@ pub fn start() -> io::Result<()> {
     set("trace", "")?;
     // The whole message, up to ICC_MSG_MAX_SIZE, and its length (struct icc_msg).
     let words: String = (0..4).map(|i| format!(" b{i}=+{}(%di):x64[64]", i * 512)).collect();
-    set("kprobe_events", &format!("p:ps5/icc icc_query len=+8(%di):x16{words}"))?;
-    set("set_event", "amdgpu:amdgpu_device_wreg:mod:amdgpu amdgpu:amdgpu_device_rreg:mod:amdgpu ps5:icc")?;
+    let events = "amdgpu:amdgpu_device_wreg:mod:amdgpu amdgpu:amdgpu_device_rreg:mod:amdgpu";
+    // The registers without the messages when the kernel cannot probe icc_query.
+    let icc = set("kprobe_events", &format!("p:ps5/icc icc_query len=+8(%di):x16{words}"));
+    if let Err(e) = &icc {
+        psboot::log!("regtrace: no ICC messages: {e}");
+    }
+    set("set_event", &if icc.is_ok() { format!("{events} ps5:icc") } else { events.into() })?;
     set("tracing_on", "1")
 }
 
