@@ -10,6 +10,9 @@ pub const M2_ESP: &str = "ps5esp-m2";
 /// The FAT partition's GPT name on a USB drive.
 pub const USB_FAT: &str = "ps5boot";
 
+/// What the payload leaves at the start of a USB drive's root for the installer in stage-1: no file system.
+pub const PENDING: &[u8] = b"ps5-bootc: Linux installs the root here at its next start\n";
+
 /// Paths relative to a root.
 pub const STAGE1: &str = "usr/lib/ps5-boot/stage1.img";
 pub const INSTALLER: &str = "usr/bin/ps5-bootc-install";
