@@ -51,7 +51,7 @@ pub fn add_tries(next: &Next) {
     match add_tries_in(Path::new("/"), &next.deployment, Path::new("/sysroot"), tries()) {
         Ok(Some(to)) => log!("{}: counting its boots", to.display()),
         Ok(None) => {}
-        Err(e) => log!("no tries for the next deployment: {e}"),
+        Err(e) => log!("the next deployment's boots are not counted: {e}"),
     }
 }
 
@@ -64,8 +64,8 @@ fn add_tries_in(top: &Path, d: &Deployment, sysroot: &Path, tries: u32) -> std::
     };
     let (Some(stem), None, true) = (file.file_stem(), e.tries, tries > 0) else { return Ok(None) };
     let to = file.with_file_name(format!("{}+{tries}.conf", stem.to_string_lossy()));
-    fs::rename(file, &to)?;
-    File::open(to.parent().unwrap())?.sync_all()?;
+    fs::rename(file, &to).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
+    let _ = File::open(to.parent().unwrap()).and_then(|d| d.sync_all());
     Ok(Some(to))
 }
 
@@ -231,6 +231,16 @@ mod tests {
         entry("bootc_x-2.conf", "options rw composefs.digest=v1-sha512-12:beef\n");
         let v1 = Deployment::Composefs("beef".into());
         assert_eq!(add_tries_in(&t, &v1, &t, 3).unwrap(), Some(entries.join("bootc_x-2+3.conf")));
+        // A /boot that cannot be written (read-only): the file named, nothing renamed.
+        entry("bootc_x-3.conf", "options rw composefs=f00d\n");
+        let mode = |m| fs::set_permissions(&entries, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        let f00d = Deployment::Composefs("f00d".into());
+        if fs::write(entries.join("probe"), "").is_err() {
+            let e = add_tries_in(&t, &f00d, &t, 3).unwrap_err().to_string();
+            assert!(e.contains("bootc_x-3.conf") && entries.join("bootc_x-3.conf").is_file(), "{e}");
+        }
+        mode(0o755);
         fs::remove_dir_all(&t).unwrap();
     }
 
