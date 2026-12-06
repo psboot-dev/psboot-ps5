@@ -286,12 +286,13 @@ fn dtd(d: &[u8]) -> Option<(u64, u64, u64, u64)> {
     (total != 0).then(|| (w, h, (clk * 10_000 + total / 2) / total, clk * 10))
 }
 
-/// How much of what the bridge sent is EDID: the base block if its header and checksum hold (byte 0 is the
-/// bridge's flags, read as the header's 00), then the extensions it counts while theirs hold; 0 for none.
+/// How much of what the bridge sent is EDID: the base block if its header holds (byte 0 is the bridge's flags,
+/// and the bridge leaves the checksum wrong: spcie's fix_edid sets it again), then the extensions it counts
+/// while their checksums hold; 0 for none.
 fn edid_len(e: &[u8]) -> usize {
     let sum = |b: &[u8]| b.iter().fold(0u8, |s, &x| s.wrapping_add(x));
     let Some(base) = e.get(..128) else { return 0 };
-    if base[1..8] != [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] || sum(&base[1..]) != 0 {
+    if base[1..8] != [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] {
         return 0;
     }
     let mut n = 128;
@@ -906,8 +907,10 @@ impl Icc {
                     return;
                 }
                 self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
-                // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00.
+                // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00, and the checksum, as
+                // spcie's fix_edid.
                 self.edid[0] = 0;
+                self.edid[127] = 0u8.wrapping_sub(self.edid[..127].iter().fold(0u8, |s, &x| s.wrapping_add(x)));
                 (self.edid_n, self.new_edid) = (n, self.new_edid || act);
             }
             _ => {}
