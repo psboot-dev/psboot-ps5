@@ -11,10 +11,13 @@ use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 const TRIES: u32 = 3;
 /// Where `ps5boot bless` mounts the file system psboot.counted= names.
 const MNT: &str = "/run/ps5boot-bless";
+/// How long a health check may take: systemd's default for a unit's start.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5-bootc-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
 const BLESSED: &str = "/var/lib/ps5-bootc/blessed";
@@ -171,26 +174,48 @@ fn boot_files(was: Option<&Next>) -> bool {
     ok
 }
 
+/// Runs one check: an error when it fails, or has not ended after `limit` (it is killed).
+fn check(file: &Path, limit: Duration) -> Result<(), String> {
+    let mut child = Command::new(file).spawn().map_err(|e| e.to_string())?;
+    let end = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(()),
+            Ok(Some(s)) => return Err(s.to_string()),
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
+            r => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(r.map_or_else(|e| e.to_string(), |_| format!("not done after {} s", limit.as_secs())));
+            }
+        }
+    }
+}
+
 /// `ps5boot health`: what /usr/lib/ps5-bootc/health.d and /etc/ps5-bootc/health.d hold (/etc's in place of
 /// one of the same name) runs before boot-complete.target; one that fails keeps the boot from counting as good.
 pub fn health() -> Result<(), String> {
+    health_in(&["/usr/lib/ps5-bootc/health.d", "/etc/ps5-bootc/health.d"].map(Path::new), CHECK_TIMEOUT)
+}
+
+fn health_in(dirs: &[&Path], limit: Duration) -> Result<(), String> {
     let mut checks = std::collections::BTreeMap::new();
-    for dir in ["/usr/lib/ps5-bootc/health.d", "/etc/ps5-bootc/health.d"] {
+    for dir in dirs {
         for f in fs::read_dir(dir).into_iter().flatten().flatten() {
             checks.insert(f.file_name(), f.path());
         }
     }
     let mut failed = vec![];
-    for check in checks.values() {
-        let ok = fs::metadata(check).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+    for file in checks.values() {
+        let ok = fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
         if !ok {
             continue;
         }
-        match Command::new(check).status() {
-            Ok(s) if s.success() => log!("{}: good", check.display()),
-            r => {
-                log!("{}: failed: {r:?}", check.display());
-                failed.push(check.display().to_string());
+        match check(file, limit) {
+            Ok(()) => log!("{}: good", file.display()),
+            Err(e) => {
+                log!("{}: failed: {e}", file.display());
+                failed.push(file.display().to_string());
             }
         }
     }
@@ -254,6 +279,30 @@ mod tests {
         assert!(counts(Some("default/cd.0"), &blessed, &t));
         assert!(!counts(Some("default/ab.0"), &blessed, &t), "a rollback");
         assert!(!counts(None, &blessed, &t));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn health_checks() {
+        let t = tmp("health");
+        let (lib, etc) = (t.join("lib"), t.join("etc"));
+        let script = |dir: &Path, name: &str, body: &str| {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let run = || health_in(&[&lib, &etc], Duration::from_millis(300));
+        assert_eq!(run(), Ok(()), "no checks");
+        script(&lib, "10-ok", "true");
+        script(&lib, "20-net", "exit 3");
+        fs::write(lib.join("notes"), "not a check").unwrap();
+        assert!(run().unwrap_err().ends_with("lib/20-net"));
+        script(&etc, "20-net", "true");
+        assert_eq!(run(), Ok(()), "/etc's in its place");
+        script(&etc, "30-hangs", "sleep 30");
+        let start = Instant::now();
+        assert!(run().unwrap_err().ends_with("etc/30-hangs"));
+        assert!(start.elapsed() < Duration::from_secs(5));
         fs::remove_dir_all(&t).unwrap();
     }
 
