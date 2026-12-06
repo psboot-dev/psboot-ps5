@@ -1,5 +1,6 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
+use ps5_bootc_common::root::STAGE1;
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
 use std::fs::{self, File};
@@ -24,11 +25,13 @@ pub fn var(options: &[String]) -> Option<PathBuf> {
     VAR.get_or_init(|| find_var(options)).clone()
 }
 
+/// Only a ps5-bootc root's: ostree's deployment, which `ostree=` links to, has stage-1. composefs' is in an
+/// EROFS image, not looked into.
 fn find_var(options: &[String]) -> Option<PathBuf> {
-    if let Some(s) =
-        options.iter().find_map(|a| a.strip_prefix("ostree=/ostree/boot.")).and_then(|r| r.split('/').nth(1))
-    {
-        return Some(Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var")).filter(|v| v.is_dir());
+    if let Some(o) = options.iter().find_map(|a| a.strip_prefix("ostree=/")).filter(|o| o.starts_with("ostree/boot.")) {
+        let s = o.split('/').nth(2)?;
+        let ours = Path::new(psboot::MNT).join(o).join(STAGE1).is_file();
+        return Some(Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var")).filter(|v| ours && v.is_dir());
     }
     if !options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest=")) {
         return None;
@@ -47,9 +50,24 @@ fn writable(v: &Path) -> bool {
     !v.starts_with(psboot::MNT) || remount_rw_at(c"/mnt")
 }
 
-fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
-    fs::create_dir_all(to.parent().unwrap())?;
-    let mut out = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(to)?;
+/// dir, symlinks resolved, is in var: the OS's users can put symlinks in /var.
+fn inside(var: &Path, dir: &Path) -> io::Result<()> {
+    let existing = dir.ancestors().find(|d| d.exists()).unwrap_or(dir);
+    match fs::canonicalize(existing)?.starts_with(fs::canonicalize(var)?) {
+        true => Ok(()),
+        false => Err(io::Error::other(format!("{} is not in {}", dir.display(), var.display()))),
+    }
+}
+
+/// from to the file to under var, neither through a symlink nor out of var.
+fn copy(var: &Path, from: &Path, to: &Path, mode: u32) -> io::Result<()> {
+    let dir = to.parent().unwrap();
+    inside(var, dir)?;
+    fs::create_dir_all(dir)?;
+    inside(var, dir)?;
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true).mode(mode).custom_flags(libc::O_NOFOLLOW);
+    let mut out = o.open(to)?;
     io::copy(&mut File::open(from)?, &mut out)?;
     out.set_permissions(fs::Permissions::from_mode(mode))?;
     out.sync_all()?;
@@ -61,7 +79,7 @@ pub fn same(a: &Path, b: &Path) -> bool {
 }
 
 pub fn keep(var: Option<&Path>, what: &str, from: &Path, to: &str, mode: u32) {
-    let ok = var.is_some_and(|v| writable(v) && copy(from, &v.join(to), mode).is_ok());
+    let ok = var.is_some_and(|v| writable(v) && copy(v, from, &v.join(to), mode).is_ok());
     log!("{} {what} in /var", if ok { "kept" } else { "could not keep" });
 }
 
@@ -105,18 +123,18 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
         return None;
     }
     let fw = Path::new("/lib/firmware/amdgpu");
-    let kept = var.map(|v| v.join("lib/ps5-bootc/firmware/amdgpu"));
+    let kept = var.map(|v| (v, v.join("lib/ps5-bootc/firmware/amdgpu")));
     let src = if has_viola(fw, None) {
-        if let Some(k) = kept.as_ref().filter(|k| !has_viola(k, Some(fw))) {
+        if let Some((v, k)) = kept.as_ref().filter(|(_, k)| !has_viola(k, Some(fw))) {
             let ok = writable(k)
                 && VIOLA.iter().all(|n| {
-                    copy(&fw.join(format!("viola_{n}.bin")), &k.join(format!("viola_{n}.bin")), 0o644).is_ok()
+                    copy(v, &fw.join(format!("viola_{n}.bin")), &k.join(format!("viola_{n}.bin")), 0o644).is_ok()
                 });
             log!("{} the Viola GPU firmware in /var", if ok { "kept" } else { "could not keep" });
         }
         Some(fw.to_path_buf())
     } else {
-        kept.filter(|k| has_viola(k, None))
+        kept.map(|(_, k)| k).filter(|k| has_viola(k, None))
     };
     let Some(fw) = src else {
         log!("PS5 Pro without the Viola GPU firmware; amdgpu uses the Cyan Skillfish one");
@@ -169,5 +187,30 @@ impl Plugin for Handed {
         if var.is_some_and(|v| v.starts_with(ROOT)) {
             umount(ROOT_C);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn copy_stays_in_var() {
+        let t = std::env::temp_dir().join(format!("ps5boot-copy-{}", std::process::id()));
+        let (var, out) = (t.join("var"), t.join("out"));
+        fs::create_dir_all(var.join("lib")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::write(t.join("from"), "x").unwrap();
+        let from = t.join("from");
+        copy(&var, &from, &var.join("lib/ps5-bootc/a/kept"), 0o600).unwrap();
+        assert_eq!(fs::read_to_string(var.join("lib/ps5-bootc/a/kept")).unwrap(), "x");
+        symlink(&out, var.join("lib/out")).unwrap();
+        assert!(copy(&var, &from, &var.join("lib/out/new/kept"), 0o600).is_err());
+        assert!(!out.join("new").exists());
+        symlink(out.join("target"), var.join("lib/link")).unwrap();
+        assert!(copy(&var, &from, &var.join("lib/link"), 0o600).is_err());
+        assert!(!out.join("target").exists());
+        fs::remove_dir_all(&t).unwrap();
     }
 }
