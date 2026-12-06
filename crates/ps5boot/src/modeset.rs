@@ -145,8 +145,8 @@ pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<
     let f = OpenOptions::new().read(true).write(true).open(format!("/dev/dri/{card}"))?;
     // Mode setting takes DRM master, which psboot's own screen may hold.
     let mut none = 0u32;
-    let master = unsafe { libc::ioctl(f.as_raw_fd(), (b'd' as u64) << 8 | 0x1e, &mut none) };
-    note(format!("DRM master: {}", if master < 0 { io::Error::last_os_error().to_string() } else { "yes".into() }));
+    let master = ioctl(&f, (b'd' as u64) << 8 | 0x1e, &mut none);
+    note(format!("DRM master: {}", master.map_or_else(|e| e.to_string(), |_| "yes".into())));
     let mut res = CardRes::default();
     ioctl(&f, iowr::<CardRes>(0xa0), &mut res)?;
     let (mut crtcs, mut conns) = (vec![0u32; res.n[1] as usize], vec![0u32; res.n[2] as usize]);
