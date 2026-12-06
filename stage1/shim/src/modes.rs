@@ -276,6 +276,9 @@ mod tests {
         let p1440 = timing(24150, 2560, 160, 1440, 41);
         assert_eq!(pick(&edid(timing(8550, 1366, 426, 768, 30), &[(2, &[16, 4])], &[])), Some("1080p60"));
         assert_eq!(pick(&edid(p1440, &[(2, &[16]), (3, HDMI)], &[])), Some("1440p60"));
+        // An SVD of 0 does not make it a 1440p TV.
+        assert_eq!(pick(&edid(P1080, &[(2, &[16, 0, 4]), (3, HDMI)], &[])), Some("1080p60"));
+        assert_eq!(pick(&edid(timing(8550, 1366, 426, 768, 30), &[(2, &[0, 4]), (3, HDMI)], &[])), Some("1080p60"));
         // None it takes: the smallest.
         assert_eq!(pick(&edid(timing(2520, 640, 160, 480, 45), &[], &[])), Some("1080p60"));
         assert_eq!(pick(&[]), Some("1080p60"));

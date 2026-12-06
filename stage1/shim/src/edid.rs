@@ -76,7 +76,10 @@ pub fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
     let mut vic = false;
     for (tag, p) in cta_blocks(edid) {
         match (tag, p) {
-            (2, _) => vic |= p.iter().any(|&s| (if (129..=192).contains(&s) { s & 0x7f } else { s }) as u64 == v[3]),
+            // An SVD of 0 is no VIC: not the table's modes without one.
+            (2, _) if v[3] != 0 => {
+                vic |= p.iter().any(|&s| (if (129..=192).contains(&s) { s & 0x7f } else { s }) as u64 == v[3])
+            }
             (3, [0x03, 0x0c, 0x00, _, _, _, t, ..]) | (3, [0xd8, 0x5d, 0xc4, _, t, ..]) => {
                 tmds = tmds.max(*t as u64 * 5000)
             }
@@ -209,6 +212,8 @@ pub mod tests {
 
     #[test]
     fn a_mode_without_a_vic_only_by_its_timing() {
+        // An SVD of 0 is not the mode's "no VIC".
+        assert!(!takes(&edid(P1080, &[(2, &[16, 0, 4]), (3, HDMI)], &[]), &M1440));
         for (clk, taken) in [(24150, true), (24170, true), (24100, false), (31225, false)] {
             let e = edid(P1080, &[(2, &[16]), (3, HDMI)], &[timing(clk, 2560, 160, 1440, 41)]);
             assert_eq!(takes(&e, &M1440), taken, "{clk}");
