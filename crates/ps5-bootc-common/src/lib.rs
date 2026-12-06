@@ -1,7 +1,9 @@
 //! What stage-1, the installer and the payload agree on.
+pub mod backend;
 pub mod cmdline;
 pub mod conf;
 pub mod entries;
+pub mod filesystem;
 pub mod gpt;
 pub mod kmod;
 pub mod mounts;
