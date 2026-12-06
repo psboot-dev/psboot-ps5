@@ -138,14 +138,12 @@ fn unload() -> io::Result<()> {
 /// PS5 OS's Wi-Fi and knows its pairings after a warm reboot too. In memory only.
 fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
     let Ok(json) = fs::read(kept) else { return initrd.into() };
-    let archive = cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)]);
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(out)
-        .and_then(|mut f| f.write_all(&archive).and_then(|_| io::copy(&mut File::open(initrd)?, &mut f)));
+    let written = cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)])
+        .and_then(|archive| {
+            let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
+            f.write_all(&archive)?;
+            io::copy(&mut File::open(initrd)?, &mut f)
+        });
     match written {
         Ok(_) => out.into(),
         Err(e) => {

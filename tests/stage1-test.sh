@@ -114,18 +114,18 @@ expect "default entry initrd"  "--initrd=/mnt/boot/ostree/default-new/initramfs-
 expect "default entry options" "ostree=/ostree/boot.1/default/new/0"
 expect "kexec -e after -l"     "^-e"
 
-run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=2"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1"
 expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
 expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
 
 # A cmdline.txt from before the options were psboot.<key>.
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 quiet"
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1 quiet"
 expect "ps5boot.<key> read as psboot.<key>, not passed on" \
     "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 quiet\$"
-grep -q "^ps5boot: ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=2 read as psboot.<key>\$" "$W/init.log" ||
+grep -q "^ps5boot: ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1 read as psboot.<key>\$" "$W/init.log" ||
     { echo "FAIL ps5boot.<key>: no line that says so"; fail=1; }
 # In both spellings, as a reboot gives them.
-run "ps5boot.root=LABEL=$LABEL psboot.root=LABEL=$LABEL ps5boot.entry=2 psboot.entry=2 psboot.wait=3"
+run "ps5boot.root=LABEL=$LABEL psboot.root=LABEL=$LABEL ps5boot.entry=ostree-1 psboot.entry=ostree-1 psboot.wait=3"
 expect "both spellings" "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0\$"
 ! grep -q "read as psboot" "$W/init.log" || { echo "FAIL both spellings: a line about ps5boot.<key>"; fail=1; }
 
@@ -162,7 +162,7 @@ losetup -d "$FATDEV"
 FATDEV=
 run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1"
 expect "entry by its file name" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
-run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=2 psboot.entry=c0ffee.0"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1 psboot.entry=c0ffee.0"
 expect "entry by its deployment, the last one given" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=gone.0"
 expect "an entry that is gone: the default one" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
@@ -261,15 +261,21 @@ run "psboot.root=PARTUUID=${PUUID^^} psboot.wait=3"
 expect "PARTUUID=, any case" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "psboot.root=LABEL=ps5gpt$$ psboot.wait=3"
 expect "LABEL= falls back to PARTLABEL=" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "psboot.wait=1"
+expect "no root named, none by label: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "psboot.root=LABEL=missing$$ psboot.wait=1"
-expect "no root by name: one by its partition type" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+if [ -e "$W/kexec.log" ]; then
+    echo "FAIL a named root that is missing: another booted"; fail=1
+else
+    echo "ok   a named root that is missing has no stand-in"
+fi
 # /boot on its own goes first.
 mkdir -p "$W/xboot/loader/entries"
 echo kernel-boot > "$W/xboot/vmlinuz-boot"
 echo initrd-boot > "$W/xboot/initramfs-boot.img"
 printf 'title boot\nversion 9\noptions root=PARTUUID=%s rw\nlinux /vmlinuz-boot\ninitrd /initramfs-boot.img\n' "$PUUID" > "$W/xboot/loader/entries/a.conf"
 mkfs.ext4 -q -d "$W/xboot" "${GPT}p2"
-run "psboot.root=LABEL=missing$$ psboot.wait=1"
+run "psboot.wait=1"
 expect "XBOOTLDR before root partitions" "/mnt/vmlinuz-boot"
 wipefs -q -a "${GPT}p2"
 wipefs -q -a "${GPT}p1"

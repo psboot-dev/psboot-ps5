@@ -2,7 +2,7 @@
 //! loads it for warm reboots.
 use ps5_bootc_common::cmdline;
 use psboot::disk::Root;
-use psboot::{Boot, Picked, Place, Plugin, fail, log, ui};
+use psboot::{Boot, Plugin, fail, log, ui};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -33,7 +33,8 @@ select Create
 start Options
 ";
 
-/// The PS5 itself: its driver lists, the FAT with the boot files, the display handoff, the power menu.
+/// The PS5 itself: its driver lists, the FAT with the boot files, the display handoff. Restart (the kernel's) starts
+/// the PS5 OS.
 struct Ps5 {
     /// How Linux names the FAT with the boot files, once found.
     efi: OnceLock<Option<String>>,
@@ -64,8 +65,7 @@ fn main() {
     // Handed unmounts what they kept files on.
     let mut plugins: Vec<&'static dyn Plugin> =
         vec![&display_debug::DisplayDebug, &PS5, &installer::Installer, &firmware::Handed];
-    // The power items are the PS5's own.
-    plugins.extend(psboot::builtin().into_iter().filter(|p| p.name() != "power"));
+    plugins.extend(psboot::builtin());
     psboot::run("ps5-bootc", plugins)
 }
 
@@ -77,16 +77,6 @@ fn list(group: &str) -> String {
         g => g,
     };
     format!("{name}.list")
-}
-
-/// A firmware reboot: the PS5 OS starts.
-fn firmware_reboot() -> ! {
-    psboot::stop();
-    unsafe {
-        libc::sync();
-        libc::reboot(libc::LINUX_REBOOT_CMD_RESTART);
-    }
-    fail("reboot failed")
 }
 
 impl Plugin for Ps5 {
@@ -134,19 +124,6 @@ impl Plugin for Ps5 {
         {
             log!("keep_display={n}: {}: {e}", p.display());
         }
-    }
-
-    fn items(&self, place: Place) -> Vec<ui::Item> {
-        if place != Place::Power {
-            return vec![];
-        }
-        let title = "Restart into the PS5 OS";
-        vec![ui::Item { title: title.into(), look: ui::Look::system("restart", title, 0x6b7280), ..Default::default() }]
-    }
-
-    fn picked(&self, _place: Place, _n: usize) -> Picked {
-        log!("rebooting into the PS5 OS");
-        firmware_reboot()
     }
 }
 

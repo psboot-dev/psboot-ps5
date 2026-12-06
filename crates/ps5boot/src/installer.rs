@@ -35,7 +35,7 @@ fn run(root: &str) -> bool {
         Ok(Some(OFFLINE)) => {
             log!("rebooting in {} s", PAUSE.as_secs());
             sleep(PAUSE);
-            crate::firmware_reboot()
+            fail(psboot::power(psboot::Power::Restart))
         }
         _ => false,
     }
@@ -69,20 +69,27 @@ fn find_root(o: &Opts) -> PathBuf {
             install = false;
         }
     }
-    for i in 0..wait {
-        if let Some(dev) = psboot::disk::find(&root) {
-            return dev;
-        }
-        if let Some(f) = fallback.as_ref().filter(|_| i >= M2_AFTER)
-            && let Some(dev) = psboot::disk::find(f)
-        {
-            log!("no psboot.root= and no {root}; booting {f}");
-            return dev;
-        }
-        sleep(Duration::from_secs(1));
+    let named = o.root.is_some();
+    let (wait, m2_after) = (Duration::from_secs(wait), Duration::from_secs(M2_AFTER));
+    let dev = match &fallback {
+        Some(f) => psboot::find_root(&[&root], m2_after.min(wait)).or_else(|| {
+            let dev = psboot::find_root(&[&root, f], wait.saturating_sub(m2_after))?;
+            if psboot::disk::find(&root).is_none() {
+                log!("no psboot.root= and no {root}; booting {f}");
+            }
+            Some(dev)
+        }),
+        None => psboot::find_root(&[&root], wait),
+    };
+    if let Some(dev) = dev {
+        return dev;
     }
-    // The installer puts the root where it was asked to.
-    if !install && let Some(dev) = psboot::disk::by_type() {
+    let wait = wait.as_secs();
+    // The installer puts the root where it was asked to; a named root has no stand-in.
+    if !install
+        && !named
+        && let Some(dev) = psboot::disk::by_type()
+    {
         log!("no {root}; booting {} by its partition type", dev.display());
         return dev;
     }
