@@ -15,6 +15,7 @@ use std::process::Command;
 const TRIES: u32 = 3;
 /// Where `ps5boot bless` mounts the file system psboot.counted= names.
 const MNT: &str = "/run/ps5boot-bless";
+const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5-bootc-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
 const BLESSED: &str = "/var/lib/ps5-bootc/blessed";
 
@@ -36,8 +37,17 @@ fn boots(options: &str, d: &Deployment, sysroot: &Path) -> bool {
     }
 }
 
+/// Whether a deployment's boots are counted: one that had no good boot as the default yet (not one rolled back
+/// to, or the default again after another was picked in the menu), with the unit that takes the counter off.
+fn counts(id: Option<&str>, blessed: &[String], root: &Path) -> bool {
+    id.is_some_and(|id| !blessed.iter().any(|b| b == id)) && root.join(BLESS_UNIT).is_file()
+}
+
 /// The entry of `next` gets its tries, unless it has a counter (it is being counted, or failed) or counting is off.
 pub fn add_tries(next: &Next) {
+    if !counts(next.deployment.id().as_deref(), &blessed(), &next.root) {
+        return;
+    }
     match add_tries_in(Path::new("/"), &next.deployment, Path::new("/sysroot"), tries()) {
         Ok(Some(to)) => log!("{}: counting its boots", to.display()),
         Ok(None) => {}
@@ -221,6 +231,19 @@ mod tests {
         entry("bootc_x-2.conf", "options rw composefs.digest=v1-sha512-12:beef\n");
         let v1 = Deployment::Composefs("beef".into());
         assert_eq!(add_tries_in(&t, &v1, &t, 3).unwrap(), Some(entries.join("bootc_x-2+3.conf")));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn counted_deployments() {
+        let t = tmp("counts");
+        let blessed = ["default/ab.0".to_string()];
+        assert!(!counts(Some("default/cd.0"), &blessed, &t), "an image without the unit");
+        fs::create_dir_all(t.join(BLESS_UNIT).parent().unwrap()).unwrap();
+        fs::write(t.join(BLESS_UNIT), "").unwrap();
+        assert!(counts(Some("default/cd.0"), &blessed, &t));
+        assert!(!counts(Some("default/ab.0"), &blessed, &t), "a rollback");
+        assert!(!counts(None, &blessed, &t));
         fs::remove_dir_all(&t).unwrap();
     }
 
