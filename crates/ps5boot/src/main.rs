@@ -35,7 +35,7 @@ start Options
 
 /// The PS5 itself: its driver lists, the FAT with the boot files, the display handoff, the power menu.
 struct Ps5 {
-    /// psboot.efi=<the FAT with the boot files>, once found.
+    /// How Linux names the FAT with the boot files, once found.
     efi: OnceLock<Option<String>>,
 }
 
@@ -115,15 +115,16 @@ impl Plugin for Ps5 {
         fat::home()
     }
 
-    /// ps5boot-entries.txt on the FAT for the payload, and the FAT for /boot/efi (prepare may name the ESP instead).
+    /// ps5boot-entries.txt on the FAT for the payload.
     fn arguments(&self, roots: &[Root]) -> Vec<String> {
-        self.efi.get_or_init(|| fat::write_entries(roots)).iter().flat_map(|s| fat::efi_args(s)).collect()
+        self.efi.get_or_init(|| fat::write_entries(roots));
+        vec![]
     }
 
     /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
-        fat::esp_for(b);
+        fat::esp_mount(b, self.efi.get().cloned().flatten().as_deref());
         let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
         let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
         let n = psboot_core::option("ps5.keep_display").or_else(entry).unwrap_or_else(|| "1".into());

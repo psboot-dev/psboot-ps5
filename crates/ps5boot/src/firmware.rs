@@ -33,7 +33,7 @@ fn find_var(options: &[String]) -> Option<PathBuf> {
         let ours = Path::new(psboot::MNT).join(o).join(STAGE1).is_file();
         return Some(Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var")).filter(|v| ours && v.is_dir());
     }
-    if !options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest=")) {
+    if !composefs(options) {
         return None;
     }
     let state = |root: &Path| Some(root.join("state/os/default/var")).filter(|v| v.is_dir());
@@ -43,6 +43,11 @@ fn find_var(options: &[String]) -> Option<PathBuf> {
         mount_at(&dev, ROOT, 0).map_err(|e| log!("{}: {e}", dev.display())).ok()?;
         state(Path::new(ROOT))
     })
+}
+
+/// An entry of bootc's composefs backend.
+pub fn composefs(options: &[String]) -> bool {
+    options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="))
 }
 
 /// `v` writable: /mnt is mounted read-only, the root on its own read-write.

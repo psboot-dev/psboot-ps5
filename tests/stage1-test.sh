@@ -146,7 +146,9 @@ echo i > "$W/mnt/initrd.img"
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-expect "the FAT for /boot/efi" "psboot.efi=UUID=$(blkid -o value -s UUID "$FATDEV")"
+expect "the FAT on /boot/efi" \
+    "systemd.mount-extra=UUID=$(blkid -o value -s UUID "$FATDEV"):/boot/efi:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
+! grep -q "\.efi=" "$W/kexec.log" || { echo "FAIL psboot.efi= passed too"; fail=1; }
 mount -o ro "$FATDEV" "$W/mnt"
 uuid="$(blkid -o value -s UUID "$LOOP")"
 want="$(printf 'UUID=%s\t%s\tc0ffee.0\tFedora Linux 44 (ostree:0)\nUUID=%s\t%s\tostree-1\tFedora Linux 44 (ostree:1)' "$uuid" "$LABEL" "$uuid" "$LABEL")"

@@ -1,4 +1,5 @@
-//! The FAT with the boot files: every root's entries there, for the payload.
+//! The FAT with the boot files: every root's entries there, for the payload; the ESP for Linux.
+use crate::firmware;
 use ps5_bootc_common::entries;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{Disks, Sysfs};
@@ -34,8 +35,7 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
     None
 }
 
-/// Every root's BLS entries into ps5boot-entries.txt on the FAT.
-/// Returns how psboot.efi= names the FAT, for Linux to mount it on /boot/efi.
+/// Every root's BLS entries into ps5boot-entries.txt on the FAT. Returns how Linux names the FAT to mount it.
 pub fn write_entries(roots: &[Root]) -> Option<String> {
     let (_, dir, efi) = mount_fat()?;
     let fat = Path::new(FAT).join(dir);
@@ -81,23 +81,23 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
     HOME.get().cloned()
 }
 
-/// psboot.efi=<spec>, the FAT or ESP Linux mounts on /boot/efi; also as ps5boot.efi= for deployments whose
-/// mount generator predates psboot.efi= (images from before 2026-12-06), until none are left to roll back to.
-pub fn efi_args(spec: &str) -> [String; 2] {
-    [format!("psboot.efi={spec}"), format!("ps5boot.efi={spec}")]
-}
-
-/// /boot/efi is the ESP on the disk of the root `b` boots (where bootc's composefs backend keeps the entries),
-/// in place of the loader's FAT that write_entries names; that stays where the disk has none.
-pub fn esp_for(b: &mut Boot) {
+/// systemd.mount-extra= for a ps5-bootc or composefs deployment: the ESP of the root's disk (bootc's composefs
+/// backend keeps the entries there), else `fat`, on /boot/efi or on composefs' empty /boot. psboot.efi= and
+/// ps5boot.efi= go: older images' generator would mount it again.
+pub fn esp_mount(b: &mut Boot, fat: Option<&str>) {
     let vfat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
-    let Some(f) = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty()) else {
+    let esp = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty());
+    let Some(what) = esp.map(|f| format!("UUID={}", f.uuid)).or(fat.map(String::from)) else { return };
+    let composefs = firmware::composefs(&b.options);
+    if !composefs && firmware::var(&b.options).is_none() {
         return;
-    };
-    let new = efi_args(&format!("UUID={}", f.uuid));
+    }
+    let at = if composefs { "/boot" } else { "/boot/efi" };
+    let arg =
+        format!("systemd.mount-extra={what}:{at}:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s");
     for args in [&mut b.options, &mut b.extra] {
         args.retain(|a| !a.starts_with("psboot.efi=") && !a.starts_with("ps5boot.efi="));
-        let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
-        args.splice(at..at, new.iter().cloned());
+        let i = args.iter().position(|a| a == "--").unwrap_or(args.len());
+        args.insert(i, arg.clone());
     }
 }

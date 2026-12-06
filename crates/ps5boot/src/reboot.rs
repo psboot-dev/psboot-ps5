@@ -51,7 +51,7 @@ pub fn load() -> Result<(), String> {
         log!("reboot ps5: firmware reboot");
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
-    // Where ps5-boot-efi mounts the ESP: /boot on composefs.
+    // Where the ESP is mounted: /boot on composefs.
     let b = match std::env::var("PS5BOOT_EFI") {
         Ok(b) => PathBuf::from(b),
         Err(_) => ["/boot/efi", "/boot"]
