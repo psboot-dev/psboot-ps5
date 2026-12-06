@@ -7,7 +7,7 @@ use ps5_bootc_common::{UKI, initrd_in};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,28 +79,38 @@ pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) 
     r.is_ok_and(|s| s.success())
 }
 
-/// psboot's UKI of `new` where a PC's UEFI and bootctl look, on an ESP the loader does not boot from (an M.2
-/// SSD's: it starts /data's files): over systemd-boot that bootc put there, or over `was`'s UKI.
-pub fn update_esp(new: &(PathBuf, PathBuf), was: Option<&(PathBuf, PathBuf)>) {
+/// psboot's UKI of `new` where a PC's UEFI and bootctl look, on a PS5's ESP that the loader does not boot from
+/// (an M.2 SSD's: it starts /data's files): over the systemd-boot that bootc put there, or an earlier psboot.
+pub fn update_esp(new: &(PathBuf, PathBuf)) {
     let esp = ["/boot/efi", "/boot"].into_iter().map(Path::new).find(|d| d.join("EFI").is_dir());
-    let Some(esp) = esp.filter(|d| !d.join("bzImage").exists()) else { return };
-    let Some(ours) = uki(new) else { return };
+    let Some(esp) = esp.filter(|d| !d.join("bzImage").exists() && ps5_bootc_common::is_ps5()) else { return };
     let to = esp.join(UKI);
-    let held = fs::read(&to).ok();
-    let over = match &held {
-        Some(h) if *h == ours => return,
-        Some(h) => {
-            loader_info(h).is_some_and(|i| i.starts_with("systemd-boot ")) || was.and_then(uki).as_ref() == Some(h)
-        }
-        None => true,
-    };
-    if !over {
+    match head(&to) {
+        Ok(h) if !replaceable(&h) => return,
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return log!("{}: {e}", to.display()),
+        _ => {}
+    }
+    let Some(ours) = uki(new) else { return };
+    if fs::metadata(&to).is_ok_and(|m| m.len() == ours.len() as u64) && fs::read(&to).is_ok_and(|h| h == ours) {
         return;
     }
-    match ps5_bootc_common::replace(&to, &ours) {
+    let dir = || File::open(to.parent().unwrap())?.sync_all();
+    match ps5_bootc_common::replace(&to, &ours).and_then(|()| dir()) {
         Ok(()) => log!("{}: psboot of this deployment", to.display()),
         Err(e) => log!("{}: {e}", to.display()),
     }
+}
+
+/// The start of an EFI binary, where its own sections are: a UKI's kernel and initrd come after the stub's.
+fn head(file: &Path) -> io::Result<Vec<u8>> {
+    let mut h = vec![];
+    File::open(file)?.take(1 << 20).read_to_end(&mut h)?;
+    Ok(h)
+}
+
+/// Whether an EFI binary is one to put psboot over: bootc's systemd-boot, or psboot.
+fn replaceable(head: &[u8]) -> bool {
+    loader_info(head).is_some_and(|i| i.starts_with("systemd-boot ") || i.starts_with("psboot-stub "))
 }
 
 /// The UKI of a kernel and stage-1, on the psboot-stub beside stage-1.
@@ -211,6 +221,9 @@ mod tests {
         assert_eq!(loader_info(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####\0.."), Some("systemd-boot 258.2"));
         assert_eq!(loader_info(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"), Some("psboot-stub 0.1.0"));
         assert_eq!(loader_info(b"MZ no marker"), None);
+        assert!(replaceable(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####"));
+        assert!(replaceable(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"));
+        assert!(!replaceable(b"MZ #### LoaderInfo: rEFInd 0.14 ####") && !replaceable(b"MZ no marker"));
     }
 
     #[test]

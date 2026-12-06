@@ -167,7 +167,7 @@ fn boot_files(was: Option<&Next>) -> bool {
     let new = reboot::running();
     let was = was.and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_bootc_common::root::STAGE1))));
     let ok = was.as_ref().is_none_or(|was| reboot::update_fat(&reboot::fat_dir(), &new, was));
-    reboot::update_esp(&new, was.as_ref());
+    reboot::update_esp(&new);
     ok
 }
 
