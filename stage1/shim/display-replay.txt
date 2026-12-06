@@ -8,6 +8,7 @@
 #   g <arg> <cmd>            the PSP message transmitter_control sends
 #   p <reg> <mask> <value>   a wait until reg & mask is value; mask 0 only logs reg
 #   s <ms>                   a longer wait than the trace's gap, which is cut at 100 ms
+#   e <ms>                   up to ms for the TV's EDID (the bridge's events are on), which picks the mode
 # amdgpu's register reads are left out.
 
 # spcie's probe
@@ -25,6 +26,7 @@
 8.000000 i 0010000000000000200000000412000205050101030209030101702100f00000
 8.001617 i 0010000000000000200000000409000105050401010000000000000000000000
 8.003359 i 0010000000000000200000000412000205050101030209030101702100f00000
+8.003360 e 2000
 
 # amdgpu: DC init, then the bridge's DPCD
 8.878597 w 03846 00000056  # AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX

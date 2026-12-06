@@ -4,7 +4,8 @@
 //! the PS5's transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
-//! psboot.ps5.shim_mode= picks another mode than the recipe's from display-modes.txt.
+//! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
+//! psboot.ps5.shim_mode=<mode>; without an EDID, the recipe's.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::{TSC_KHZ, bar, bgrt, led, ms, pci32, send, take};
@@ -161,8 +162,8 @@ fn hex32(s: Option<&str>) -> Option<u32> {
     u32::from_str_radix(s?, 16).ok()
 }
 
-/// psboot.ps5.shim_mode=<mode>: display-modes.txt's values in place of the data's last writes to their
-/// registers, and its video messages; the data as it is without one.
+/// A mode from display-modes.txt: its values in place of the data's last writes to their registers, and its
+/// video messages. The recipe's own (2160p60) has neither.
 struct Mode {
     name: &'static str,
     /// Register, value, the step of the data's last write to it.
@@ -191,17 +192,30 @@ impl Video {
     }
 }
 
+/// display-modes.txt's lines without comments: the mode's name, the op and its fields.
+fn mode_lines() -> impl Iterator<Item = (&'static str, &'static str, core::str::SplitAsciiWhitespace<'static>)> {
+    MODES.lines().filter_map(|l| {
+        let mut f = l.split('#').next()?.split_ascii_whitespace();
+        Some((f.next()?, f.next()?, f))
+    })
+}
+
+/// The modes' `m` lines: name, then width, height, Hz, VIC and pixel clock in kHz.
+fn table() -> impl Iterator<Item = (&'static str, [u64; 5])> {
+    mode_lines().filter(|l| l.1 == "m").map(|(name, _, mut f)| {
+        let mut v = [0; 5];
+        for e in &mut v {
+            *e = f.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        }
+        (name, v)
+    })
+}
+
 impl Mode {
-    unsafe fn new(bp: u64) -> Mode {
+    fn named(want: &[u8]) -> Mode {
         let mut m = Mode { name: "", regs: [(0, 0, 0); 128], n: 0, video: Video([""; 2]) };
         let mut k = 0;
-        let key = b"psboot.ps5.shim_mode=";
-        let Some(want) = cmdline(bp).split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back() else {
-            return m;
-        };
-        for l in MODES.lines() {
-            let mut f = l.split('#').next().unwrap_or("").split_ascii_whitespace();
-            let (Some(name), Some(op)) = (f.next(), f.next()) else { continue };
+        for (name, op, mut f) in mode_lines() {
             if name.as_bytes() != want {
                 continue;
             }
@@ -239,6 +253,109 @@ impl Mode {
     fn value(&self, step: u64, a: u32, v: u32) -> u32 {
         self.regs.iter().take(self.n).find(|e| e.0 == a && e.2 == step).map_or(v, |e| e.1)
     }
+}
+
+/// psboot.ps5.shim_mode=<mode> on the loader's command line, the last one; `edid` is none.
+unsafe fn asked(bp: u64) -> Option<&'static [u8]> {
+    let key = b"psboot.ps5.shim_mode=";
+    cmdline(bp).split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back().filter(|&m| m != b"edid")
+}
+
+/// A detailed timing descriptor's width, height and Hz; none for an interlaced one or another descriptor.
+fn dtd(d: &[u8]) -> Option<(u64, u64, u64)> {
+    let b = |i: usize| *d.get(i).unwrap_or(&0) as u64;
+    let clk = b(0) | b(1) << 8;
+    if clk == 0 || d.len() < 18 || b(17) & 0x80 != 0 {
+        return None;
+    }
+    let (w, h) = (b(2) | b(4) >> 4 << 8, b(5) | b(7) >> 4 << 8);
+    let total = (w + (b(3) | (b(4) & 15) << 8)) * (h + (b(6) | (b(7) & 15) << 8));
+    (total != 0).then(|| (w, h, (clk * 10_000 + total / 2) / total))
+}
+
+/// The CTA-861 data blocks of the EDID's extensions: tag (the extended tag + 8 for tag 7) and payload.
+fn cta_blocks(edid: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
+    edid.chunks_exact(128).skip(1).filter(|x| x[0] == 2).flat_map(|x| {
+        let end = (x[2] as usize).clamp(4, 127);
+        let mut at = 4;
+        core::iter::from_fn(move || {
+            let h = *x.get(at)?;
+            let p = x.get(at + 1..at + 1 + (h & 31) as usize).filter(|_| at < end)?;
+            at += 1 + p.len();
+            match h >> 5 {
+                7 => Some((p.first().map_or(0, |&e| e.saturating_add(8)), p.get(1..).unwrap_or(&[]))),
+                t => Some((t, p)),
+            }
+        })
+    })
+}
+
+/// The EDID's timings as descriptors: the base block's, then the extensions'.
+fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64)> {
+    let base = edid.get(54..126).unwrap_or(&[]).chunks_exact(18);
+    let ext = edid
+        .chunks_exact(128)
+        .skip(1)
+        .filter(|x| x[0] == 2)
+        .flat_map(|x| x.get((x[2] as usize).max(4)..127).unwrap_or(&[]).chunks_exact(18));
+    base.chain(ext).filter_map(dtd)
+}
+
+/// Whether the TV takes the mode: as a VIC or a timing, within its TMDS rate (an HDMI 1.x TV says it in its
+/// HDMI block, 2.x in its HDMI Forum one; 165 MHz without either, as Linux).
+fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
+    let mut tmds = 165_000;
+    let mut vic = false;
+    for (tag, p) in cta_blocks(edid) {
+        match (tag, p) {
+            (2, _) => vic |= p.iter().any(|&s| (if (129..=192).contains(&s) { s & 0x7f } else { s }) as u64 == v[3]),
+            (3, [0x03, 0x0c, 0x00, _, _, _, t, ..]) | (3, [0xd8, 0x5d, 0xc4, _, t, ..]) => {
+                tmds = tmds.max(*t as u64 * 5000)
+            }
+            _ => {}
+        }
+    }
+    (vic || dtds(edid).any(|d| d == (v[0], v[1], v[2]))) && v[4] <= tmds
+}
+
+/// The EDID's maker, product, preferred timing, and the table's modes it takes, into the log.
+unsafe fn edid_log(log: &mut Log, edid: &[u8]) {
+    let maker = (le(edid, 8, 1) << 8 | le(edid, 9, 1)) as u16;
+    log.at().s("EDID ").dec(edid.len() as u64).s(" bytes, ");
+    for k in [10, 5, 0] {
+        log.b(b'@' + (maker >> k & 31) as u8);
+    }
+    log.s(" ").hex(le(edid, 10, 2), 4);
+    if let Some((w, h, hz)) = edid.get(54..72).and_then(dtd) {
+        log.s(", preferred ").dec(w).s("x").dec(h).s(" ").dec(hz).s(" Hz");
+    }
+    log.s(", takes");
+    for (name, _) in table().filter(|(_, v)| takes(edid, v)) {
+        log.s(" ").s(name);
+    }
+}
+
+/// The TV's preferred mode if the table has it, else the biggest it takes, then the fastest; the smallest
+/// when it takes none.
+fn pick(edid: &[u8]) -> Option<&'static str> {
+    let preferred = edid.get(54..72).and_then(dtd);
+    let size = |v: &[u64; 5]| (v[0] * v[1], v[2]);
+    let (mut best, mut least) = (None::<(&'static str, [u64; 5])>, None::<(&'static str, [u64; 5])>);
+    for (name, v) in table() {
+        if least.is_none_or(|(_, l)| size(&v) < size(&l)) {
+            least = Some((name, v));
+        }
+        if !takes(edid, &v) {
+            continue;
+        }
+        if preferred == Some((v[0], v[1], v[2])) {
+            return Some(name);
+        }
+        if best.is_none_or(|(_, b)| size(&v) > size(&b)) {
+            best = Some((name, v));
+        }
+    }
+    best.or(least).map(|b| b.0)
 }
 
 unsafe fn us(n: u64) {
@@ -617,8 +734,17 @@ struct Icc {
     rejected: u64,
     /// The mode's video messages, for the replug steps.
     video: Video,
+    /// Seen and not yet handled: event 4 (HDCP failed), event 2 (the EDID).
+    hdcp: bool,
+    new_edid: bool,
+    /// The last EDID, its byte 0 (the bridge's) put back.
+    edid: [u8; 512],
+    edid_n: usize,
     buf: [u8; 0x7f0],
 }
+
+/// What take() reads of what the bridge sent: a header and a 512-byte EDID.
+const TAKEN: usize = 16 + 512;
 
 impl Icc {
     /// Sends a message given in hex as the trace's `i` lines (send() fills magic, id and checksum),
@@ -638,8 +764,21 @@ impl Icc {
         [self.buf[8], self.buf[9]] = (len as u16).to_le_bytes();
         let mut reply = [0u8; 16];
         let sent = _rdtsc();
-        let got = send(self.db, self.mb, self.id, &mut self.buf[..len], &mut reply, 12_000);
-        log.at().s("step ").dec(step).s(": icc ").hex(self.buf[1] as u64, 2).s(" len ").dec(n as u64);
+        let service = self.buf[1];
+        send(self.db, self.mb, self.id, &mut self.buf[..len], &mut reply, 0);
+        // The reply, keeping what the bridge sends meanwhile.
+        let mut got = false;
+        while !got && _rdtsc() - sent < 12_000 * TSC_KHZ as u64 {
+            match take(self.db, self.mb, &mut self.buf[..TAKEN]) {
+                0 => ms(1),
+                1 => self.noted(log),
+                _ => {
+                    reply.copy_from_slice(&self.buf[..16]);
+                    got = true;
+                }
+            }
+        }
+        log.at().s("step ").dec(step).s(": icc ").hex(service as u64, 2).s(" len ").dec(n as u64);
         if !got {
             log.s(": no reply in 12 s, no more messages");
             self.up = false;
@@ -665,24 +804,17 @@ impl Icc {
     /// (the `i` steps marked replug), once.
     /// True when the EDID came (the TV's link up again after a replug).
     unsafe fn notes(&mut self, log: &mut Log) -> bool {
-        let mut n = [0u8; 24];
-        let (mut hdcp, mut edid) = (false, false);
         for _ in 0..8 {
-            match take(self.db, self.mb, &mut n) {
+            match take(self.db, self.mb, &mut self.buf[..TAKEN]) {
                 0 => break,
-                1 => {
-                    log.at().s("notification ");
-                    for &b in &n {
-                        log.hex(b as u64, 2);
-                    }
-                    hdcp |= n[1] == 0x10 && n[13] == 4;
-                    edid |= n[1] == 0x10 && n[13] == 2;
-                }
+                1 => self.noted(log),
                 _ => {
                     log.at().s("a late reply");
                 }
             };
         }
+        let (hdcp, edid) = (self.hdcp, self.new_edid);
+        (self.hdcp, self.new_edid) = (false, false);
         if hdcp {
             log.at().s("HDCP failed: unmute");
             for m in [UNMUTE_VIDEO, UNMUTE_AUDIO] {
@@ -704,6 +836,30 @@ impl Icc {
             }
         }
         edid
+    }
+
+    /// A notification in buf: logged, its event kept for notes(), an EDID (event 2: its size, then it) kept.
+    unsafe fn noted(&mut self, log: &mut Log) {
+        log.at().s("notification ");
+        for &b in &self.buf[..24] {
+            log.hex(b as u64, 2);
+        }
+        if self.buf[1] != 0x10 {
+            return;
+        }
+        match self.buf[13] {
+            4 => self.hdcp = true,
+            2 => {
+                let n = (u16::from_le_bytes([self.buf[14], self.buf[15]]) as usize).min(self.edid.len());
+                if n >= 128 {
+                    self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
+                    // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00.
+                    self.edid[0] = 0;
+                    (self.edid_n, self.new_edid) = (n, true);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -727,32 +883,34 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         log.at().s("BAR5 not mapped");
         return 0;
     }
-    let mode = Mode::new(bp);
-    if !mode.name.is_empty() {
-        log.at().s("mode ").s(mode.name).s(": ").dec(mode.n as u64).s(" registers");
-    }
-    let video = mode.video;
-    let mut icc =
-        Icc { db, mb, id: 0x7100, up: true, muted: false, replugged: false, rejected: 0, video, buf: [0; 0x7f0] };
+    let asked = asked(bp);
+    let mut mode = Mode::named(asked.unwrap_or(b""));
+    let mut icc = Icc {
+        db,
+        mb,
+        id: 0x7100,
+        up: true,
+        muted: false,
+        replugged: false,
+        rejected: 0,
+        video: mode.video,
+        hdcp: false,
+        new_edid: false,
+        edid: [0; 512],
+        edid_n: 0,
+        buf: [0; 0x7f0],
+    };
     for _ in 0..5 {
         icc.notes(&mut log);
         ms(1);
     }
     led(db, mb, 2);
-    let (fb, pitch, w, h, total) = surface(&mode);
-    log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(", ").dec(w).s("x").dec(h).s(", steps ").dec(total);
-    // head.s maps the buffer only with 1 GiB pages, write-back: logo() goes around the caches.
+    let (mut fb, mut pitch, mut w, mut h) = (0, 0, 0, 0);
     let mut drawn = None;
-    if fb != 0 && pitch != 0 && w <= pitch && __cpuid(0x8000_0001).edx & 1 << 26 != 0 {
-        drawn = logo(fb, pitch, w, h);
-        match drawn {
-            Some((x, y, _, _)) => log.at().s("logo at ").dec(x).s(",").dec(y),
-            None => log.at().s("no logo"),
-        };
-    }
+    let mut chosen = false;
 
     let regs = m as *mut u32;
-    let (start, mut at, mut last) = (_rdtsc(), 0u64, None);
+    let (mut start, mut at, mut last) = (_rdtsc(), 0u64, None);
     let mut videos = 0;
     let mut i = 0u64;
     let (mut ok, mut differ) = (true, 0u64);
@@ -768,6 +926,54 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         let until = start + at * TSC_KHZ as u64 / 1000;
         while _rdtsc() < until {
             core::hint::spin_loop();
+        }
+        // The mode, before the first register write: then the buffer and the logo. The trace's pace goes on after.
+        if !chosen && (op == "e" || op == "w") {
+            chosen = true;
+            let paused = _rdtsc();
+            match asked {
+                Some(_) => {
+                    log.at().s("psboot.ps5.shim_mode=");
+                }
+                None if op == "e" => {
+                    let wait = f.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                    while icc.edid_n == 0 && _rdtsc() - paused < wait * TSC_KHZ as u64 {
+                        icc.notes(&mut log);
+                        ms(1);
+                    }
+                    if icc.edid_n == 0 {
+                        log.at().s("no EDID in ").dec(wait).s(" ms:");
+                    } else {
+                        let edid = &icc.edid[..icc.edid_n];
+                        edid_log(&mut log, edid);
+                        if let Some(name) = pick(edid) {
+                            mode = Mode::named(name.as_bytes());
+                            icc.video = mode.video;
+                        }
+                        log.at().s("from the EDID:");
+                    }
+                }
+                None => {
+                    log.at().s("no EDID step:");
+                }
+            }
+            match mode.name {
+                "" => log.s(" the recipe's mode"),
+                name => log.s(" mode ").s(name).s(", ").dec(mode.n as u64).s(" registers"),
+            };
+            let total;
+            (fb, pitch, w, h, total) = surface(&mode);
+            log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(", ").dec(w).s("x").dec(h);
+            log.s(", steps ").dec(total);
+            // head.s maps the buffer only with 1 GiB pages, write-back: logo() goes around the caches.
+            if fb != 0 && pitch != 0 && w <= pitch && __cpuid(0x8000_0001).edx & 1 << 26 != 0 {
+                drawn = logo(fb, pitch, w, h);
+                match drawn {
+                    Some((x, y, _, _)) => log.at().s("logo at ").dec(x).s(",").dec(y),
+                    None => log.at().s("no logo"),
+                };
+            }
+            start += _rdtsc() - paused;
         }
         match op {
             "w" => {
