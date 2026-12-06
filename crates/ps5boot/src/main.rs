@@ -14,6 +14,7 @@ use std::time::Duration;
 mod fat;
 mod firmware;
 mod modeset;
+mod next;
 mod reboot;
 mod regdump;
 mod regtrace;

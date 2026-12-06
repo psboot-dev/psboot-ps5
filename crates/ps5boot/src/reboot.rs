@@ -1,5 +1,5 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
-use crate::CONNECTION;
+use crate::{CONNECTION, next};
 use ps5_bootc_common::cmdline::{old, set};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
@@ -45,12 +45,25 @@ pub fn load() -> Result<(), String> {
     };
     let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
+    // Kept until the kernel is loaded.
+    let mut _next = None;
     let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
         None => {
             let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
             kernel = format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into();
             initrd = "/usr/lib/ps5-boot/stage1.img".into();
+            // The image the next boot starts: its menu, not the running one's.
+            if let Some(n) = next::find() {
+                let stage1 = n.root.join("usr/lib/ps5-boot/stage1.img");
+                match next::kernel(&n.root).filter(|_| stage1.is_file()) {
+                    Some(k) => {
+                        log!("the next deployment's stage-1: {}", n.root.display());
+                        (kernel, initrd, _next) = (k, stage1, Some(n));
+                    }
+                    None => log!("{}: no kernel or stage-1; the running one's", n.root.display()),
+                }
+            }
             let cmdline = cmdline();
             let root = cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back();
             let Some(root) = root.filter(|_| kernel.is_file() && initrd.is_file()) else {

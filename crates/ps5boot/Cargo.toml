@@ -10,5 +10,6 @@ publish.workspace = true
 cpio = "0.4.2"
 psboot.workspace = true
 psboot-core.workspace = true
+serde_json.workspace = true
 libc.workspace = true
 ps5-bootc-common.workspace = true
