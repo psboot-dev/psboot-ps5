@@ -1,11 +1,12 @@
 #!/bin/busybox sh
-/bin/busybox mkdir -p /proc /sys /dev /mnt /tmp /usr/bin /usr/sbin /sbin
+/bin/busybox mkdir -p /proc /sys /dev /mnt /tmp /etc /usr/bin /usr/sbin /sbin
 /bin/busybox --install -s
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
+[ -e /etc/mtab ] || ln -s /proc/mounts /etc/mtab
 # No /dev/console node in the initramfs, so no stdio until now.
 exec </dev/console >/dev/console 2>&1
 # The shell's terminal: the console's own (/dev/console cannot control a
@@ -24,7 +25,7 @@ locked() {
 }
 # Leaving the shell goes back to the menu.
 while :; do
-    /bin/ps5boot
+    /bin/psboot
     if locked; then
         echo "ps5boot: Secure Boot: no shell; the menu again in 5 s"
         sleep 5

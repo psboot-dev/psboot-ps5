@@ -1,5 +1,5 @@
 #!/bin/bash
-# stage1/init and the initramfs' ps5boot in an Alpine container with a stub
+# stage1/init and the initramfs' ps5boot (/bin/psboot) in an Alpine container with a stub
 # kexec (no CAP_SYS_BOOT).
 # Usage: sudo tests/stage1-test.sh <initrd.img from stage1/build.sh>
 set -euo pipefail
@@ -23,7 +23,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$W/initrd"
-zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet '*bin/ps5boot')
+zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet '*bin/psboot')
 
 # ostree layout with /boot on the root filesystem. Two deployments: the
 # default one has the higher version. Paths carry the /boot prefix, as
@@ -89,7 +89,7 @@ run() { # <cmdline> [podman args]
     shift
     "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
         -e PSBOOT_CMDLINE="$cmdline" -e PSBOOT_KEXEC=/bin/kexec "$@" \
-        -v "$W/init:/init:ro" -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" \
+        -v "$W/init:/init:ro" -v "$W/initrd/bin/psboot:/bin/psboot:ro" \
         -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.25 \
         /bin/busybox sh /init < /dev/null > "$W/init.log" 2>&1 || true
@@ -377,7 +377,7 @@ printf 'a=1  b\r\nc\n' > "$W/efi/cmdline.txt"
 load() { # [podman args]
     rm -f "$W/kexec.log"
     "$PODMAN" run --rm --platform linux/amd64 -e PSBOOT_KEXEC=/bin/kexec "$@" \
-        -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
+        -v "$W/initrd/bin/psboot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
         docker.io/library/alpine:3.25 /bin/ps5boot load
 }
 load -v "$W/efi:/boot/efi:ro"

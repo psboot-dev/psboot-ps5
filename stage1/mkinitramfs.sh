@@ -4,7 +4,7 @@ set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
 
-apk add --no-cache busybox-static cpio zstd >/dev/null
+apk add --no-cache busybox-static zstd >/dev/null
 
 copy_bin() { # <root> <binary>...
     r="$1"
@@ -25,10 +25,6 @@ unpack() { # <file>
         *) cat ;;
     esac < "$1"
 }
-pack() { # <root> <out>
-    (cd "$1" && find . | sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -19 -o "$2" -f
-    echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
-}
 
 # clang: ring, under rustls, has C in it.
 apk add --no-cache cargo clang musl-dev >/dev/null
@@ -45,15 +41,27 @@ build() { # <binary>
 }
 build ps5boot
 PS5BOOT="$T/ps5boot"
+# psboot's, at the rev Cargo.lock pins: it packs the initramfs.
+CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}/psboot" \
+    cargo build --quiet --release --locked --manifest-path /shim/p/Cargo.toml -p psboot-build
+PSBOOT_BUILD="${CARGO_TARGET_DIR:-/tmp/target}/psboot/release/psboot-build"
 
+# What goes in besides busybox, ps5boot (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
+# with which psboot gives the OS UEFI (psboot.uefi=0: not), and its keymaps.
 R="$(mktemp -d)"
-mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt" "$R/modules"
-cp /bin/busybox.static "$R/bin/busybox"
-install -m 0755 "$PS5BOOT" "$R/bin/ps5boot"
+mkdir -p "$R/modules"
 install -m 0755 /src/stage1/init "$R/init"
-# psboot boots entries through it: UEFI for the OS (psboot.uefi=0: not).
-install -D -m 0644 /shim/uboot-shim "$R/usr/lib/psboot/uboot-shim"
-install -m 0644 /shim/efivars "$R/usr/lib/psboot/efivars"
+pack() { # <root> <out>
+    sets="$(mktemp -d)" o="$(mktemp -d)" tree="$(mktemp -d)"
+    mkdir -p "$sets/base"
+    : > "$sets/base/set"
+    cp -a "$1" "$sets/base/files"
+    SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
+        UBOOT_SHIM=/shim/uboot-shim "$PSBOOT_BUILD" "$PS5BOOT" "$tree" "$o" | grep -v "^base\|: 0 modules"
+    mv "$o/stage1.initrd" "$2"
+    rm -rf "$sets" "$o" "$tree"
+    echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
+}
 
 # Uncompressed for busybox insmod, in load order, into /modules/<list>.
 : > "$R/modules/modprobe.conf"
@@ -121,8 +129,7 @@ for b in e2fsck tune2fs resize2fs; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
-mkdir -p "$R/etc" "$R/usr/bin" "$R/tmp"
-ln -s /proc/mounts "$R/etc/mtab"
+mkdir -p "$R/usr/bin"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "$T/ps5-bootc-install" "$d/"
 done

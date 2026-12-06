@@ -25,9 +25,9 @@ if [ -n "${2:-}" ]; then
     fi
 fi
 
-# From the psboot that Cargo.lock pins: its uefi plugin, U-Boot behind a bzImage
-# header (with shim/, the PS5's part) and the script that saves the EFI variables,
-# and psboot-stub, on which ps5-bootc-install makes the UKI U-Boot starts.
+# From the psboot that Cargo.lock pins: psboot-build, which packs stage-1, U-Boot
+# behind a bzImage header (with shim/, the PS5's part), and psboot-stub, on which
+# ps5-bootc-install makes the UKI U-Boot starts.
 # UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built. STAGE1_CACHE=<dir> keeps
 # them (by psboot rev and shim/) and cargo's downloads and builds between runs.
 SHIM="$(mktemp -d)"
@@ -35,7 +35,6 @@ trap 'rm -rf "$SHIM"' EXIT
 read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
 grep -q "psboot#$rev\"" "$HERE/shim/Cargo.lock" || { echo "stage1/shim/Cargo.lock is not at psboot $rev" >&2; exit 1; }
 git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
-cp "$SHIM/p/crates/psboot-build/sets/uefi/files/usr/lib/psboot/efivars" "$SHIM/efivars"
 C="${STAGE1_CACHE:-}"
 if [ -n "$C" ]; then
     # shellcheck disable=SC2046 # one path per word
