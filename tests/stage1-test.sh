@@ -88,7 +88,7 @@ run() { # <cmdline> [podman args]
         -e PSBOOT_CMDLINE="$cmdline" -e PSBOOT_KEXEC=/bin/kexec "$@" \
         -v "$W/init:/init:ro" -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" \
         -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
-        docker.io/library/alpine:3.24 \
+        docker.io/library/alpine:3.25 \
         /bin/busybox sh /init < /dev/null > "$W/init.log" 2>&1 || true
     cat "$W/init.log"
     # Every command init runs is in Alpine's busybox (it has no cttyhack).
@@ -350,7 +350,7 @@ load() { # [podman args]
     rm -f "$W/kexec.log"
     "$PODMAN" run --rm --platform linux/amd64 -e PSBOOT_KEXEC=/bin/kexec "$@" \
         -v "$W/initrd/bin/ps5boot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
-        docker.io/library/alpine:3.24 /bin/ps5boot load
+        docker.io/library/alpine:3.25 /bin/ps5boot load
 }
 load -v "$W/efi:/boot/efi:ro"
 expect "load: the FAT's kernel, stage-1 and arguments" \

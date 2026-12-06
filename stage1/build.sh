@@ -67,7 +67,7 @@ fi
 args+=(-v "$SHIM:/shim:ro")
 
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
-    docker.io/library/alpine:3.24 \
+    docker.io/library/alpine:3.25 \
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
 # Beside stage-1: with them, ps5-bootc-install boot-files gives the loader U-Boot
 # and a UKI of the kernel and stage-1, which U-Boot starts, so the OS gets UEFI.
