@@ -1,7 +1,7 @@
 //! Lights the TV before U-Boot, unless psboot.ps5.shim_display=0, on the GPU the recipe came from: what
-//! spcie's probe and amdgpu did in psboot's stage, recorded in display-replay.txt. Its register writes and reads
-//! at their pace, the HDMI bridge's ICC messages, and the PSP message from an SVM guest, as the PS5's
-//! transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
+//! spcie's probe and amdgpu did in psboot's stage, recorded in display-replay.txt. Its register writes at their
+//! pace, its DP AUX transactions and ICC messages with the HDMI bridge, and the PSP message from an SVM guest, as
+//! the PS5's transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
@@ -140,6 +140,19 @@ fn micros(t: &str) -> Option<u64> {
         scale /= 10;
     }
     Some(us)
+}
+
+/// The trace's steps: when in microseconds, the op, and its fields, without the comments.
+fn steps() -> impl Iterator<Item = (u64, &'static str, core::str::SplitAsciiWhitespace<'static>)> {
+    TRACE.lines().filter_map(|l| {
+        let mut f = l.split('#').next()?.split_ascii_whitespace();
+        Some((micros(f.next()?)?, f.next()?, f))
+    })
+}
+
+fn hex8(s: &[u8], k: usize) -> u8 {
+    let d = |c: Option<&u8>| c.and_then(|&c| (c as char).to_digit(16)).unwrap_or(0) as u8;
+    d(s.get(2 * k)) << 4 | d(s.get(2 * k + 1))
 }
 
 fn hex32(s: Option<&str>) -> Option<u32> {
@@ -343,9 +356,7 @@ unsafe fn psp(m: u64, g: &mut [u32; 5]) -> u64 {
 /// HUBP0's buffer as the trace left it: address, pitch in pixels, lines; and the steps.
 fn surface() -> (u64, u64, u64, u64) {
     let (mut lo, mut hi, mut pitch, mut vp, mut n) = (0, 0, 0, 0, 0);
-    for l in TRACE.lines() {
-        let mut f = l.split_ascii_whitespace();
-        let (Some(_), Some(op)) = (f.next(), f.next()) else { continue };
+    for (_, op, mut f) in steps() {
         n += 1;
         if op != "w" {
             continue;
@@ -428,6 +439,79 @@ unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<(u64, u64, u64, u6
 
 const DENTIST_DISPCLK_CNTL: u32 = 0x124;
 
+/// DP_AUX0_AUX_CONTROL, then SW_CONTROL, ARB_CONTROL, INTERRUPT_CONTROL, SW_STATUS, _, SW_DATA.
+const AUX: usize = 0x5410;
+const SW_CONTROL: usize = AUX + 1;
+const ARB_CONTROL: usize = AUX + 2;
+const INTERRUPT_CONTROL: usize = AUX + 3;
+const SW_STATUS: usize = AUX + 4;
+const SW_DATA: usize = AUX + 6;
+
+/// A DP AUX transaction with the HDMI bridge, as dce_aux.c does it: the request out, the reply in, again
+/// while the bridge defers. False, and the reply logged, when it is unlike the trace's.
+unsafe fn aux(log: &mut Log, regs: *mut u32, step: u64, req: &[u8], want: &[u8]) -> bool {
+    let r = |a: usize| ptr::read_volatile(regs.add(a));
+    let w = |a: usize, v: u32| ptr::write_volatile(regs.add(a), v);
+    let n = req.len() / 2;
+    let (mut reply, mut got) = ([0u8; 20], None);
+    for _ in 0..7 {
+        w(ARB_CONTROL, r(ARB_CONTROL) | 0x1_0000);
+        let since = _rdtsc();
+        while r(ARB_CONTROL) & 0xc != 4 && _rdtsc() - since < 10 * TSC_KHZ as u64 {
+            us(10);
+        }
+        w(INTERRUPT_CONTROL, r(INTERRUPT_CONTROL) | 2);
+        r(SW_STATUS);
+        w(SW_CONTROL, r(SW_CONTROL) & !0x1f_0000 | (n as u32) << 16);
+        r(SW_DATA);
+        for k in 0..n {
+            w(SW_DATA, if k == 0 { 1 << 31 } else { 0 } | (hex8(req, k) as u32) << 8);
+        }
+        w(SW_CONTROL, r(SW_CONTROL) | 1);
+        let since = _rdtsc();
+        let mut st = r(SW_STATUS);
+        while st & 1 == 0 && _rdtsc() - since < 50 * TSC_KHZ as u64 {
+            us(10);
+            st = r(SW_STATUS);
+        }
+        got = None;
+        if st & 1 != 0 {
+            let mut v = r(SW_DATA) & !0xff_0000;
+            w(SW_DATA, v);
+            v |= 1 << 31;
+            w(SW_DATA, v);
+            v |= 1;
+            w(SW_DATA, v);
+            let len = (st >> 24 & 0x1f) as usize;
+            for k in 0..len {
+                let b = (r(SW_DATA) >> 8) as u8;
+                if let Some(x) = reply.get_mut(k) {
+                    *x = b;
+                }
+            }
+            got = Some(len.min(reply.len()));
+        }
+        w(ARB_CONTROL, r(ARB_CONTROL) | 0x2_0000);
+        // AUX_DEFER, I2C_DEFER
+        if got.is_none_or(|g| g == 0 || reply[0] & 0x30 != 0x20 && reply[0] & 0xc0 != 0x80) {
+            break;
+        }
+        ms(1);
+    }
+    let Some(len) = got else {
+        log.at().s("step ").dec(step).s(": AUX, no reply");
+        return false;
+    };
+    if want.len() == 2 * len && (0..len).all(|k| hex8(want, k) == reply[k]) {
+        return true;
+    }
+    log.at().s("step ").dec(step).s(": AUX reply ");
+    for &b in &reply[..len] {
+        log.hex(b as u64, 2);
+    }
+    false
+}
+
 // As spcie's sceHdmiDeviceSetVideoMute(0) and sceHdmiSetAudioMute(0) send them; the bridge's events off.
 // stopHdcpHw and both unmutes right after the replay, as spcie's keep path: else the bridge's own
 // HDCP attempt fails 2.6 s later, mutes and replugs (alone, stopHdcpHw left the screen dark).
@@ -459,8 +543,7 @@ impl Icc {
             return;
         }
         for (k, b) in self.buf[..n].iter_mut().enumerate() {
-            let d = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
-            *b = d(a[2 * k]) << 4 | d(a[2 * k + 1]);
+            *b = hex8(a, k);
         }
         let len = n.max(0x20);
         self.buf[n..len].fill(0);
@@ -491,7 +574,7 @@ impl Icc {
     /// What the bridge sent unasked (service 0x10, the event in data[1]), into the log. After event
     /// 4 (HDCP failed, the video muted) both unmute, as hdmi_notification_handler. The bridge then
     /// unplugs and replugs the TV; on the EDID back Linux sets the mode again, here its bridge part
-    /// (steps 7758-7772), once.
+    /// (the `i` steps marked replug), once.
     /// True when the EDID came (the TV's link up again after a replug).
     unsafe fn notes(&mut self, log: &mut Log) -> bool {
         let mut n = [0u8; 24];
@@ -520,15 +603,13 @@ impl Icc {
             self.muted = true;
         }
         if edid && self.muted && !self.replugged {
-            log.at().s("EDID after HDCP failure: steps 7758-7772 again");
+            log.at().s("EDID after HDCP failure: the replug steps again");
             (self.muted, self.replugged) = (false, true);
-            let mut i = 0;
-            for l in TRACE.lines() {
-                let mut f = l.split_ascii_whitespace();
-                let (Some(_), Some(op)) = (f.next().and_then(micros), f.next()) else { continue };
-                i += 1;
-                if op == "i" && (7758..=7772).contains(&i) {
-                    self.send(log, i, f.next().unwrap_or(""));
+            for (i, (_, op, mut f)) in steps().enumerate() {
+                if let (Some(m), Some("replug")) = (f.next(), f.next())
+                    && op == "i"
+                {
+                    self.send(log, i as u64 + 1, m);
                 }
             }
         }
@@ -578,9 +659,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     let (start, mut at, mut last) = (_rdtsc(), 0u64, None);
     let mut i = 0u64;
     let (mut ok, mut differ) = (true, 0u64);
-    for l in TRACE.lines() {
-        let mut f = l.split_ascii_whitespace();
-        let (Some(t), Some(op)) = (f.next().and_then(micros), f.next()) else { continue };
+    for (t, op, mut f) in steps() {
         i += 1;
         if i.is_multiple_of(1000) {
             log.at().s("step ").dec(i);
@@ -617,14 +696,11 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
             }
             // A wait the trace had and the 100 ms cap would cut: spcie's probe, before amdgpu.
             "s" => at += f.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1000,
-            "r" => {
-                if let Some(a) = hex32(f.next())
-                    && (a as usize) < REGS
+            "a" => {
+                if let Some(req) = f.next()
+                    && !aux(&mut log, regs, i, req.as_bytes(), f.next().unwrap_or("").as_bytes())
                 {
-                    let got = ptr::read_volatile(regs.add(a as usize));
-                    if hex32(f.next()).is_some_and(|want| got != want) {
-                        differ += 1;
-                    }
+                    differ += 1;
                 }
             }
             // Until the bits under the mask are the value (all ones: nothing answered); a mask of 0 only logs.
@@ -680,7 +756,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     for m in [STOP_HDCP, UNMUTE_VIDEO, UNMUTE_AUDIO] {
         icc.send(&mut log, 0, m);
     }
-    log.at().s("replayed ").dec(i).s(" steps, ").dec(differ).s(" reads unlike the trace, ");
+    log.at().s("replayed ").dec(i).s(" steps, ").dec(differ).s(" AUX replies unlike the trace, ");
     log.dec(icc.rejected).s(" ICC messages rejected");
     // The bridge relinks after stopHdcpHw: its events handled until 0.5 s after the EDID is back, at most 10 s.
     if ok && fb != 0 && pitch != 0 && h != 0 {
