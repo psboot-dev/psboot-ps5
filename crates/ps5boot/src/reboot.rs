@@ -2,8 +2,8 @@
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
 use ps5_bootc_common::cmdline::{old, set};
-use ps5_bootc_common::initrd_in;
 use ps5_bootc_common::root::{CONNECTION, INSTALLER, STAGE1};
+use ps5_bootc_common::{UKI, initrd_in};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
@@ -75,6 +75,45 @@ pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) 
         Ok(s) if s.success() => {}
         r => log!("{}: boot files not updated: {r:?}", b.display()),
     }
+}
+
+/// psboot's UKI of `new` where a PC's UEFI and bootctl look, on an ESP the loader does not boot from (an M.2
+/// SSD's: it starts /data's files): over systemd-boot that bootc put there, or over `was`'s UKI.
+pub fn update_esp(new: &(PathBuf, PathBuf), was: Option<&(PathBuf, PathBuf)>) {
+    let esp = ["/boot/efi", "/boot"].into_iter().map(Path::new).find(|d| d.join("EFI").is_dir());
+    let Some(esp) = esp.filter(|d| !d.join("bzImage").exists()) else { return };
+    let Some(ours) = uki(new) else { return };
+    let to = esp.join(UKI);
+    let held = fs::read(&to).ok();
+    let over = match &held {
+        Some(h) if *h == ours => return,
+        Some(h) => {
+            loader_info(h).is_some_and(|i| i.starts_with("systemd-boot ")) || was.and_then(uki).as_ref() == Some(h)
+        }
+        None => true,
+    };
+    if !over {
+        return;
+    }
+    match ps5_bootc_common::replace(&to, &ours) {
+        Ok(()) => log!("{}: psboot of this deployment", to.display()),
+        Err(e) => log!("{}: {e}", to.display()),
+    }
+}
+
+/// The UKI of a kernel and stage-1, on the psboot-stub beside stage-1.
+fn uki((kernel, stage1): &(PathBuf, PathBuf)) -> Option<Vec<u8>> {
+    let stub = fs::read(stage1.with_file_name("psboot-stub.efi")).ok()?;
+    let (linux, initrd) = (fs::read(kernel).ok()?, fs::read(stage1).ok()?);
+    psboot_core::uki::build(&stub, &[(".initrd", &initrd), (".linux", &linux)]).ok()
+}
+
+/// What an EFI binary's `#### LoaderInfo: … ####` marker says, as bootctl reads it.
+fn loader_info(b: &[u8]) -> Option<&str> {
+    const MARK: &[u8] = b"#### LoaderInfo: ";
+    let at = b.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
+    let len = b[at..].windows(5).take(256).position(|w| w == b" ####")?;
+    std::str::from_utf8(&b[at..at + len]).ok()
 }
 
 /// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
@@ -164,6 +203,13 @@ fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker() {
+        assert_eq!(loader_info(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####\0.."), Some("systemd-boot 258.2"));
+        assert_eq!(loader_info(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"), Some("psboot-stub 0.1.0"));
+        assert_eq!(loader_info(b"MZ no marker"), None);
+    }
 
     #[test]
     fn param() {

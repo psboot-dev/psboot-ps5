@@ -130,12 +130,14 @@ fn mark(uuid: &str, path: &Path) -> Result<(), String> {
 }
 
 /// The FAT's boot files follow this deployment once it is good, as a bootloader update would; only over the
-/// previous one's, so a test build placed there stays.
+/// previous one's, so a test build placed there stays. So does psboot on an ESP without them.
 fn fat() {
-    let Some(prev) = next::previous() else { return };
-    let Some(kernel) = next::kernel(&prev.root) else { return };
-    let was = (kernel, prev.root.join(ps5_bootc_common::root::STAGE1));
-    reboot::update_fat(&reboot::fat_dir(), &reboot::running(), &was);
+    let prev = next::previous();
+    let was = prev.as_ref().and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_bootc_common::root::STAGE1))));
+    if let Some(was) = &was {
+        reboot::update_fat(&reboot::fat_dir(), &reboot::running(), was);
+    }
+    reboot::update_esp(&reboot::running(), was.as_ref());
 }
 
 /// `ps5boot health`: what /usr/lib/ps5-bootc/health.d and /etc/ps5-bootc/health.d hold (/etc's in place of
