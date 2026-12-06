@@ -45,7 +45,7 @@ start Options
 ";
 
 struct Ps5 {
-    /// ps5boot.efi=<the FAT with the boot files>, once found.
+    /// psboot.efi=<the FAT with the boot files>, once found.
     efi: OnceLock<Option<String>>,
 }
 
@@ -206,8 +206,7 @@ impl Plugin for Ps5 {
 
     /// ps5boot-entries.txt on the FAT for the payload, and the FAT for /boot/efi (prepare may name the ESP instead).
     fn arguments(&self, roots: &[Root]) -> Vec<String> {
-        let efi = self.efi.get_or_init(|| fat::write_entries(roots).map(|s| format!("ps5boot.efi={s}")));
-        efi.iter().cloned().collect()
+        self.efi.get_or_init(|| fat::write_entries(roots)).iter().flat_map(|s| fat::efi_args(s)).collect()
     }
 
     /// What the loader put into the initramfs, kept in the deployment's /var (ostree's, or composefs'

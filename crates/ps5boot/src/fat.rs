@@ -35,7 +35,7 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
 }
 
 /// Every root's BLS entries into ps5boot-entries.txt on the FAT.
-/// Returns how ps5boot.efi= names the FAT, for Linux to mount it on /boot/efi.
+/// Returns how psboot.efi= names the FAT, for Linux to mount it on /boot/efi.
 pub fn write_entries(roots: &[Root]) -> Option<String> {
     let (_, dir, efi) = mount_fat()?;
     let fat = Path::new(FAT).join(dir);
@@ -81,6 +81,12 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
     HOME.get().cloned()
 }
 
+/// psboot.efi=<spec>, the FAT or ESP Linux mounts on /boot/efi; also as ps5boot.efi= for deployments whose
+/// mount generator predates psboot.efi= (images from before 2026-12-06), until none are left to roll back to.
+pub fn efi_args(spec: &str) -> [String; 2] {
+    [format!("psboot.efi={spec}"), format!("ps5boot.efi={spec}")]
+}
+
 /// /boot/efi is the ESP on the disk of the root `b` boots (where bootc's composefs backend keeps the entries),
 /// in place of the loader's FAT that write_entries names; that stays where the disk has none.
 pub fn esp_for(b: &mut Boot) {
@@ -88,10 +94,10 @@ pub fn esp_for(b: &mut Boot) {
     let Some(f) = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty()) else {
         return;
     };
-    let arg = format!("ps5boot.efi=UUID={}", f.uuid);
+    let new = efi_args(&format!("UUID={}", f.uuid));
     for args in [&mut b.options, &mut b.extra] {
-        args.retain(|a| !a.starts_with("ps5boot.efi="));
+        args.retain(|a| !a.starts_with("psboot.efi=") && !a.starts_with("ps5boot.efi="));
         let at = args.iter().position(|a| a == "--").unwrap_or(args.len());
-        args.insert(at, arg.clone());
+        args.splice(at..at, new.iter().cloned());
     }
 }
