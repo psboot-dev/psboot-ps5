@@ -30,13 +30,21 @@ fn with_param(args: &str, param: &str) -> Option<String> {
     Some(args)
 }
 
-/// Whether systemd's queued jobs (`systemctl list-jobs --no-legend`) shut down to a poweroff or halt, not a reboot.
-fn powering_off(jobs: &str) -> bool {
-    let started = |names: &[&str]| {
-        jobs.lines()
-            .any(|l| matches!(l.split_whitespace().collect::<Vec<_>>()[..], [_, u, "start", ..] if names.contains(&u)))
+/// The targets a shutdown ends in.
+const OFF: [&str; 2] = ["poweroff.target", "halt.target"];
+const AGAIN: [&str; 2] = ["reboot.target", "kexec.target"];
+
+/// Whether systemd is going down to a poweroff or halt, not a reboot, from `systemctl show -p Id -p Job` of
+/// those targets: a unit's properties on a line each, an empty line between units, Job= a number when one is
+/// queued for it.
+fn powering_off(show: &str) -> bool {
+    let queued = |names: &[&str]| {
+        show.split("\n\n").any(|unit| {
+            let value = |key: &str| unit.lines().find_map(|l| l.strip_prefix(key));
+            value("Job=").is_some_and(|j| !j.is_empty()) && value("Id=").is_some_and(|id| names.contains(&id))
+        })
     };
-    started(&["poweroff.target", "halt.target"]) && !started(&["reboot.target", "kexec.target"])
+    queued(&OFF) && !queued(&AGAIN)
 }
 
 /// The running deployment's kernel and stage-1.
@@ -149,8 +157,8 @@ pub fn load() -> Result<(), String> {
     if let Some(n) = &next {
         count::add_tries(n);
     }
-    let jobs = Command::new("systemctl").args(["list-jobs", "--no-legend", "--no-pager"]).output();
-    if jobs.is_ok_and(|o| powering_off(&String::from_utf8_lossy(&o.stdout))) {
+    let targets = Command::new("systemctl").args(["show", "-p", "Id", "-p", "Job"]).args(OFF).args(AGAIN).output();
+    if targets.is_ok_and(|o| powering_off(&String::from_utf8_lossy(&o.stdout))) {
         log!("powering off: no kernel to load");
         return Ok(());
     }
@@ -237,14 +245,19 @@ mod tests {
 
     #[test]
     fn poweroff() {
-        let off = "1203 poweroff.target         start waiting\n1250 systemd-poweroff.service start waiting\n";
-        assert!(powering_off(off));
-        assert!(powering_off("7 halt.target start waiting\n"));
-        assert!(!powering_off("1180 reboot.target start waiting\n1181 ps5-warm-reboot.service stop running\n"));
-        assert!(!powering_off("90 kexec.target start waiting\n"));
+        let show = |jobs: [&str; 4]| {
+            let unit = |(id, job): (&&str, &str)| format!("Id={id}\nJob={job}\n");
+            OFF.iter().chain(&AGAIN).zip(jobs).map(unit).collect::<Vec<_>>().join("\n")
+        };
+        assert!(powering_off(&show(["1203", "", "", ""])));
+        assert!(powering_off(&show(["", "7", "", ""])));
+        assert!(!powering_off(&show(["", "", "1180", ""])));
+        assert!(!powering_off(&show(["", "", "", "90"])));
+        assert!(!powering_off(&show(["12", "", "13", ""])));
         // `systemctl stop` by hand, or no systemd: loaded as before.
+        assert!(!powering_off(&show(["", "", "", ""])));
         assert!(!powering_off(""));
-        assert!(!powering_off("5 poweroff.target stop waiting\n"));
+        assert!(powering_off("Job=5\nId=halt.target\n\nId=reboot.target\n"), "no Job= line for none");
     }
 
     #[test]
