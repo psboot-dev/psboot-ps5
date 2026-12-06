@@ -2,7 +2,7 @@
 use crate::firmware::KEPT_CONNECTION;
 use crate::next;
 use ps5_bootc_common::cmdline::{old, set};
-use ps5_bootc_common::root::{CONNECTION, STAGE1};
+use ps5_bootc_common::root::{CONNECTION, INSTALLER, STAGE1};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
@@ -38,9 +38,58 @@ fn powering_off(jobs: &str) -> bool {
     started(&["poweroff.target", "halt.target"]) && !started(&["reboot.target", "kexec.target"])
 }
 
+/// The kernel and stage-1 of the deployment the next boot starts: the staged or queued rollback one's, else
+/// the running one's. The returned Next keeps a composefs one mounted.
+fn running() -> (PathBuf, PathBuf) {
+    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    (format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into(), Path::new("/").join(STAGE1))
+}
+
+fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
+    let running = running();
+    let Some(n) = next::find() else { return (running.0, running.1, None) };
+    let stage1 = n.root.join(STAGE1);
+    match next::kernel(&n.root).filter(|_| stage1.is_file()) {
+        Some(k) => {
+            log!("the next deployment's stage-1: {}", n.root.display());
+            (k, stage1, Some(n))
+        }
+        None => {
+            log!("{}: no kernel or stage-1; the running one's", n.root.display());
+            (running.0, running.1, None)
+        }
+    }
+}
+
+/// The FAT's boot files follow the deployment the next boot starts, as a bootloader update would, when they are
+/// the running one's: the next cold boot starts the same stage-1 as a warm reboot. Others (a test build) stay.
+fn update_fat(b: &Path, kernel: &Path, stage1: &Path, running: &(PathBuf, PathBuf)) {
+    if !(b.join("bzImage").is_file() && b.join("initrd.img").is_file() && kernel.is_file() && stage1.is_file()) {
+        return;
+    }
+    let installer = Path::new("/").join(INSTALLER);
+    let args = [b, kernel, stage1, &running.0, &running.1];
+    match Command::new(&installer).arg("boot-files").args(args).status() {
+        Ok(s) if s.success() => {}
+        r => log!("{}: boot files not updated: {r:?}", b.display()),
+    }
+}
+
 /// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a
-/// firmware reboot, back to the PS5 OS. A poweroff loads nothing.
+/// firmware reboot, back to the PS5 OS. A poweroff loads nothing. Either way the FAT's boot files are updated.
 pub fn load() -> Result<(), String> {
+    // Where ps5-boot-efi mounts the ESP: /boot on composefs.
+    let b = match std::env::var("PS5BOOT_EFI") {
+        Ok(b) => PathBuf::from(b),
+        Err(_) => ["/boot/efi", "/boot"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|b| b.join("bzImage").is_file())
+            .unwrap_or("/boot/efi".into()),
+    };
+    // _next keeps the next deployment mounted until the kernel is loaded.
+    let (next_kernel, next_stage1, _next) = next_boot();
+    update_fat(&b, &next_kernel, &next_stage1, &running());
     let jobs = Command::new("systemctl").args(["list-jobs", "--no-legend", "--no-pager"]).output();
     if jobs.is_ok_and(|o| powering_off(&String::from_utf8_lossy(&o.stdout))) {
         log!("powering off: no kernel to load");
@@ -51,36 +100,12 @@ pub fn load() -> Result<(), String> {
         log!("reboot ps5: firmware reboot");
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
-    // Where the ESP is mounted: /boot on composefs.
-    let b = match std::env::var("PS5BOOT_EFI") {
-        Ok(b) => PathBuf::from(b),
-        Err(_) => ["/boot/efi", "/boot"]
-            .into_iter()
-            .map(PathBuf::from)
-            .find(|b| b.join("bzImage").is_file())
-            .unwrap_or("/boot/efi".into()),
-    };
     let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
-    // Kept until the kernel is loaded.
-    let mut _next = None;
     let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
         None => {
-            let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-            kernel = format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into();
-            initrd = Path::new("/").join(STAGE1);
-            // The image the next boot starts: its menu, not the running one's.
-            if let Some(n) = next::find() {
-                let stage1 = n.root.join(STAGE1);
-                match next::kernel(&n.root).filter(|_| stage1.is_file()) {
-                    Some(k) => {
-                        log!("the next deployment's stage-1: {}", n.root.display());
-                        (kernel, initrd, _next) = (k, stage1, Some(n));
-                    }
-                    None => log!("{}: no kernel or stage-1; the running one's", n.root.display()),
-                }
-            }
+            (kernel, initrd) = (next_kernel, next_stage1);
             let cmdline = cmdline();
             let root = cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back();
             let Some(root) = root.filter(|_| kernel.is_file() && initrd.is_file()) else {
@@ -92,7 +117,7 @@ pub fn load() -> Result<(), String> {
                 );
                 return Ok(());
             };
-            log!("no {}/bzImage, using {}", b.display(), kernel.display());
+            log!("no {}/cmdline.txt, using {}", b.display(), kernel.display());
             format!("psboot.root={root}")
         }
     };
