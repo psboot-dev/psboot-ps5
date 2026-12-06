@@ -28,13 +28,24 @@ fi
 # From the psboot that Cargo.lock pins: its uefi plugin, U-Boot behind a bzImage
 # header (with shim/, the PS5's part) and the script that saves the EFI variables,
 # and psboot-stub, on which ps5-bootc-install makes the UKI U-Boot starts.
-# UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built.
+# UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built. STAGE1_CACHE=<dir> keeps
+# them (by psboot rev and shim/) and cargo's downloads and builds between runs.
 SHIM="$(mktemp -d)"
 trap 'rm -rf "$SHIM"' EXIT
 read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
 grep -q "psboot#$rev\"" "$HERE/shim/Cargo.lock" || { echo "stage1/shim/Cargo.lock is not at psboot $rev" >&2; exit 1; }
 git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
 cp "$SHIM/p/crates/psboot-build/sets/uefi/files/usr/lib/psboot/efivars" "$SHIM/efivars"
+C="${STAGE1_CACHE:-}"
+if [ -n "$C" ]; then
+    # shellcheck disable=SC2046 # one path per word
+    shim="$C/shim-$rev-$(cat $(find "$HERE/shim" -type f | sort) | sha256sum | cut -c1-12)"
+    stub="$C/stub-$rev"
+    mkdir -p "$C/cargo"
+    [ -e "$shim/uboot-shim" ] && : "${UBOOT_SHIM:=$shim/uboot-shim}"
+    [ -e "$stub/psboot-stub.efi" ] && : "${PSBOOT_STUB:=$stub/psboot-stub.efi}"
+    args+=(-v "$C/cargo:/cache" -e CARGO_HOME=/cache/home -e CARGO_TARGET_DIR=/cache/target)
+fi
 [ -z "${UBOOT_SHIM:-}" ] || cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
 [ -z "${PSBOOT_STUB:-}" ] || cp "$PSBOOT_STUB" "$SHIM/psboot-stub.efi"
 if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
@@ -46,6 +57,12 @@ if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
         { [ -e /out/uboot-shim ] || SHIM=/shim sh /out/p/uefi/build.sh /out/uboot-shim; } &&
         { [ -e /out/psboot-stub.efi ] || { cargo build -q --release --locked --manifest-path /out/p/stub/Cargo.toml \
             --target x86_64-unknown-uefi --target-dir /tmp/stub && cp /tmp/stub/x86_64-unknown-uefi/release/psboot-stub.efi /out/; }; }'
+    if [ -n "$C" ]; then
+        rm -rf "$C"/shim-* "$C"/stub-*
+        mkdir -p "$shim" "$stub"
+        cp "$SHIM/uboot-shim" "$shim/"
+        cp "$SHIM/psboot-stub.efi" "$stub/"
+    fi
 fi
 args+=(-v "$SHIM:/shim:ro")
 

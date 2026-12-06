@@ -34,16 +34,17 @@ pack() { # <root> <out>
 apk add --no-cache cargo clang musl-dev >/dev/null
 # With --target, RUSTFLAGS leave out the build scripts.
 target="$(rustc -vV | sed -n 's/^host: //p')"
+T="${CARGO_TARGET_DIR:-/tmp/target}/$target/release"
 build() { # <binary>
-    CARGO_TARGET_DIR=/tmp/target RUSTFLAGS="-C target-feature=+crt-static" \
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}" RUSTFLAGS="-C target-feature=+crt-static" \
         cargo build --quiet --release --locked --target "$target" --manifest-path /src/Cargo.toml -p "$1"
-    if readelf -d "/tmp/target/$target/release/$1" | grep NEEDED; then
+    if readelf -d "$T/$1" | grep NEEDED; then
         echo "$1 is not static" >&2
         exit 1
     fi
 }
 build ps5boot
-PS5BOOT="/tmp/target/$target/release/ps5boot"
+PS5BOOT="$T/ps5boot"
 
 R="$(mktemp -d)"
 mkdir -p "$R/bin" "$R/lib" "$R/dev" "$R/proc" "$R/sys" "$R/mnt" "$R/modules"
@@ -117,7 +118,7 @@ done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 ln -s /proc/mounts "$R/etc/mtab"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
-    install -m 0755 "/tmp/target/$target/release/ps5-bootc-install" "$d/"
+    install -m 0755 "$T/ps5-bootc-install" "$d/"
 done
 install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
 add_modules /src/stage1/installer/modules installer.list "$3"
