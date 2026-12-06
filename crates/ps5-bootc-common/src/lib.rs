@@ -7,6 +7,7 @@ pub mod filesystem;
 pub mod gpt;
 pub mod kmod;
 pub mod mounts;
+pub mod origin;
 pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
