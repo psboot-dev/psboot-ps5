@@ -15,17 +15,24 @@ unsafe fn sum(a: u64, n: u64) -> u8 {
     0u8.wrapping_sub((0..n).fold(0u8, |s, i| s.wrapping_add(rd::<u8>(a + i))))
 }
 
-/// SIZE bytes of RAM below 4 GiB, as high as it goes, clear of boot_params, the command line and the initrd.
+/// SIZE bytes of RAM below 4 GiB, as high as it goes, clear of boot_params, the command line and the initrd,
+/// and not in the RAM that ends highest below 4 GiB: U-Boot moves itself, its heap and its stack to the top
+/// of that and makes all of it boot services memory.
 unsafe fn take(bp: u64) -> u64 {
     let hi = |lo: u64, hi: u64| rd::<u32>(bp + lo) as u64 | (rd::<u32>(bp + hi) as u64) << 32;
     let (rda, rdsz, cl) = (hi(0x218, 0xc0), hi(0x21c, 0xc4), hi(0x228, 0xc8));
     let busy = [(bp, 0x1000), (cl, 0x1000), (rda, rdsz)];
     let free = |at: u64| busy.iter().all(|&(a, s)| s == 0 || a + s <= at || a >= at + SIZE);
-    let mut best = 0;
-    for i in 0..rd::<u8>(bp + 0x1e8) as u64 {
+    let ram = |i: u64| {
         let e = bp + 0x2d0 + i * 20;
-        let (a, s) = (rd::<u64>(e), rd::<u64>(e + 8));
-        if rd::<u32>(e + 16) != 1 {
+        (rd::<u32>(e + 16) == 1 && rd::<u64>(e) < 1 << 32).then(|| (rd::<u64>(e), rd::<u64>(e + 8)))
+    };
+    let n = rd::<u8>(bp + 0x1e8) as u64;
+    let uboot = (0..n).filter_map(ram).map(|(a, s)| (a + s).min(1 << 32)).max().unwrap_or(0);
+    let mut best = 0;
+    for i in 0..n {
+        let Some((a, s)) = ram(i) else { continue };
+        if (a + s).min(1 << 32) == uboot {
             continue;
         }
         let mut at = ((a + s).min(1 << 32) & !(SIZE - 1)).saturating_sub(SIZE);
