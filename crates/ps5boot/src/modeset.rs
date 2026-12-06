@@ -9,7 +9,36 @@ use std::thread::sleep;
 use std::time::Duration;
 
 /// Width, height, refresh; the last one is the mode the screen had, so its trace is a mode set too.
-const MODES: [(u16, u16, u32); 4] = [(1920, 1080, 60), (1280, 720, 60), (1920, 1080, 120), (3840, 2160, 60)];
+const MODES: [(u16, u16, u32); 7] = [
+    (1920, 1080, 60),
+    (1280, 720, 60),
+    (1920, 1080, 120),
+    (2560, 1440, 60),
+    (3440, 1440, 60),
+    (2560, 1080, 60),
+    (3840, 2160, 60),
+];
+
+/// Set even when the screen does not list them (it may show nothing), for the bridge's settings without a VIC:
+/// kHz, h display/sync start/sync end/total, v the same, DRM_MODE_FLAG_*. CTA-861's 720p60, CVT-RB's 1440p60 and
+/// 3440x1440p60, CTA-861's 2560x1080p60.
+const MADE: [(u32, [u16; 4], [u16; 4], u32); 4] = [
+    (74250, [1280, 1390, 1430, 1650], [720, 725, 730, 750], 0x5),
+    (241500, [2560, 2608, 2640, 2720], [1440, 1443, 1448, 1481], 0x9),
+    (319750, [3440, 3488, 3520, 3600], [1440, 1443, 1453, 1481], 0x9),
+    (198000, [2560, 3008, 3052, 3300], [1080, 1084, 1089, 1125], 0x5),
+];
+
+/// MADE's mode of that size and rate, as DRM takes it.
+fn made(w: u16, h: u16, r: u32) -> Option<ModeInfo> {
+    let (clock, hs, vs, flags) = *MADE.iter().find(|m| m.1[0] == w && m.2[0] == h)?;
+    let mut m = ModeInfo { clock, vrefresh: r, flags, kind: 0x20, ..Default::default() };
+    m.h[..4].copy_from_slice(&hs);
+    m.v[..4].copy_from_slice(&vs);
+    let name = format!("{w}x{h}");
+    m.name[..name.len()].copy_from_slice(name.as_bytes());
+    Some(m)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -188,11 +217,14 @@ pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<
         ioctl(&f, iowr::<Dumb>(0xb2), &mut dumb)?;
         for (w, h, r) in MODES {
             // Progressive only.
-            let Some(m) = modes.iter().find(|m| m.h[0] == w && m.v[0] == h && m.vrefresh == r && m.flags & 0x10 == 0)
-            else {
+            let listed = modes.iter().find(|m| m.h[0] == w && m.v[0] == h && m.vrefresh == r && m.flags & 0x10 == 0);
+            let Some(m) = listed.copied().or_else(|| made(w, h, r)) else {
                 note(format!("no {w}x{h}@{r}"));
                 continue;
             };
+            if listed.is_none() {
+                note(format!("{w}x{h}@{r}: not the screen's, set anyway"));
+            }
             let mut fb = Fb {
                 width: w as u32,
                 height: h as u32,
@@ -212,7 +244,7 @@ pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<
                 crtc_id: crtc,
                 fb_id: fb.fb_id,
                 mode_valid: 1,
-                mode: *m,
+                mode: m,
                 ..Default::default()
             };
             let name = format!("{w}x{h}@{r}");
