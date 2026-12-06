@@ -54,10 +54,14 @@ fn by_entries(top: &Path, sysroot: &Path, root: &Path, cmdline: &str) -> Option<
     Some((d, running))
 }
 
-/// [`by_entries`] of this system: bootc's entries are in ostree's /boot, or on composefs' ESP mounted there.
+/// [`by_entries`] of this system: bootc's entries are in ostree's /boot, or on composefs' ESP mounted there. An
+/// ostree root may be a composefs mount, not the checkout itself: bootc status then says which one is booted.
 pub fn default_entry() -> Option<(Deployment, bool)> {
     let cmdline = fs::read_to_string("/proc/cmdline").unwrap_or_default();
-    by_entries(Path::new("/"), Path::new("/sysroot"), Path::new("/"), &cmdline)
+    let (d, running) = by_entries(Path::new("/"), Path::new("/sysroot"), Path::new("/"), &cmdline)?;
+    let booted = || status().and_then(|s| deployment(&s["status"]["booted"]));
+    let running = running || matches!(d, Deployment::Ostree(_)) && booted().as_ref() == Some(&d);
+    Some((d, running))
 }
 
 fn composefs(verity: &str) -> Option<Deployment> {
