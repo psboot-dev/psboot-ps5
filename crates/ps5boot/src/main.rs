@@ -215,18 +215,7 @@ impl Plugin for Ps5 {
         {
             log!("keep_display={n}: {p}: {e}");
         }
-        let var = b
-            .options
-            .iter()
-            .find_map(|a| a.strip_prefix("ostree=/ostree/boot."))
-            .and_then(|r| r.split('/').nth(1))
-            .map(|s| Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var"))
-            .or_else(|| {
-                let composefs =
-                    b.options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="));
-                composefs.then(|| Path::new(psboot::MNT).join("state/os/default/var"))
-            })
-            .filter(|v| v.is_dir());
+        let var = firmware::var(&b.options);
         let var = var.as_deref();
         if psboot_core::option("ps5.trace_display").as_deref() == Some("1") {
             match regtrace::stop(Path::new(TRACE)) {

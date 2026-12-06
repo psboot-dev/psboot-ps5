@@ -1,6 +1,6 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
-use psboot::disk::remount_rw_at;
+use psboot::disk::{mount_at, node, remount_rw_at};
 use psboot::log;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -10,16 +10,40 @@ use std::path::{Path, PathBuf};
 const VIOLA: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
 const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 
-/// The root, where /var is.
-fn remount_rw() -> bool {
-    remount_rw_at(c"/mnt")
+/// Where the root is mounted when the entries came from another file system (composefs: the ESP).
+const ROOT: &str = "/run/ps5boot-root";
+
+/// The deployment's /var: in ostree's tree, or in composefs' state on the root, which `root=` names.
+pub fn var(options: &[String]) -> Option<PathBuf> {
+    if let Some(s) =
+        options.iter().find_map(|a| a.strip_prefix("ostree=/ostree/boot.")).and_then(|r| r.split('/').nth(1))
+    {
+        return Some(Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var")).filter(|v| v.is_dir());
+    }
+    if !options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest=")) {
+        return None;
+    }
+    let state = |root: &Path| Some(root.join("state/os/default/var")).filter(|v| v.is_dir());
+    state(Path::new(psboot::MNT)).or_else(|| {
+        let dev = options.iter().find_map(|a| a.strip_prefix("root=")).and_then(node)?;
+        fs::create_dir_all(ROOT).ok()?;
+        mount_at(&dev, ROOT, 0).map_err(|e| log!("{}: {e}", dev.display())).ok()?;
+        state(Path::new(ROOT))
+    })
+}
+
+/// `v` writable: /mnt is mounted read-only, the root on its own read-write.
+fn writable(v: &Path) -> bool {
+    !v.starts_with(psboot::MNT) || remount_rw_at(c"/mnt")
 }
 
 fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     fs::create_dir_all(to.parent().unwrap())?;
     let mut out = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(to)?;
     io::copy(&mut File::open(from)?, &mut out)?;
-    out.set_permissions(fs::Permissions::from_mode(mode))
+    out.set_permissions(fs::Permissions::from_mode(mode))?;
+    // kexec unmounts only /mnt.
+    out.sync_all()
 }
 
 fn same(a: &Path, b: &Path) -> bool {
@@ -27,7 +51,7 @@ fn same(a: &Path, b: &Path) -> bool {
 }
 
 pub fn keep(var: Option<&Path>, what: &str, from: &Path, to: &str, mode: u32) {
-    let ok = var.is_some_and(|v| remount_rw() && copy(from, &v.join(to), mode).is_ok());
+    let ok = var.is_some_and(|v| writable(v) && copy(from, &v.join(to), mode).is_ok());
     log!("{} {what} in /var", if ok { "kept" } else { "could not keep" });
 }
 
@@ -74,7 +98,7 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
     let kept = var.map(|v| v.join("lib/ps5-bootc/firmware/amdgpu"));
     let src = if has_viola(fw, None) {
         if let Some(k) = kept.as_ref().filter(|k| !has_viola(k, Some(fw))) {
-            let ok = remount_rw()
+            let ok = writable(k)
                 && VIOLA.iter().all(|n| {
                     copy(&fw.join(format!("viola_{n}.bin")), &k.join(format!("viola_{n}.bin")), 0o644).is_ok()
                 });
