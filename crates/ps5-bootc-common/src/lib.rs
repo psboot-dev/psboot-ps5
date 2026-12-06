@@ -1,5 +1,6 @@
 //! What stage-1, the installer and the payload agree on.
 pub mod backend;
+pub mod bls;
 pub mod cmdline;
 pub mod conf;
 pub mod entries;
