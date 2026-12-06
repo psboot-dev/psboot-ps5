@@ -30,7 +30,15 @@ pub fn load() -> Result<(), String> {
         log!("reboot ps5: firmware reboot");
         return Ok(());
     }
-    let b = PathBuf::from(std::env::var("PS5BOOT_EFI").unwrap_or_else(|_| "/boot/efi".into()));
+    // Where ps5-boot-efi mounts the ESP: /boot on composefs.
+    let b = match std::env::var("PS5BOOT_EFI") {
+        Ok(b) => PathBuf::from(b),
+        Err(_) => ["/boot/efi", "/boot"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|b| b.join("bzImage").is_file())
+            .unwrap_or("/boot/efi".into()),
+    };
     let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
     let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
