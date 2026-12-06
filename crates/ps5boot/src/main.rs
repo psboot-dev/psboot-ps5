@@ -230,11 +230,22 @@ impl Plugin for Ps5 {
             }
         }
         if psboot_core::option("ps5.trace_modes").as_deref() == Some("1") {
+            let mut notes = vec![format!("/var: {}", var.map_or("not found".into(), |v| v.display().to_string()))];
             let keep = |tmp: &Path, name: &str| {
                 let to = format!("lib/ps5-bootc/amdgpu-{name}.txt");
                 firmware::keep(var, &format!("the {name} trace"), tmp, &to, 0o644);
             };
-            modeset::trace(keep).unwrap_or_else(|e| log!("trace_modes: {e}"));
+            if let Err(e) = modeset::trace(&mut notes, keep) {
+                notes.push(e.to_string());
+            }
+            // Where it went, or why not; on the FAT with the boot files when there is no /var.
+            let text = notes.iter().map(|n| format!("trace_modes: {n}\n")).collect::<String>();
+            let tmp = Path::new("/tmp/trace-modes.log");
+            if fs::write(tmp, &text).is_ok() && var.is_some() {
+                firmware::keep(var, "the trace_modes log", tmp, "lib/ps5-bootc/trace-modes.log", 0o644);
+            } else {
+                fat::write("trace-modes.log", &text);
+            }
         }
         if Path::new(DUMP).exists() {
             firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5-bootc/display-psboot.txt", 0o644);

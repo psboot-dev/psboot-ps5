@@ -61,6 +61,15 @@ pub fn write_entries(roots: &[Root]) -> Option<String> {
     Some(efi)
 }
 
+/// `text` as `name` next to the boot files.
+pub fn write(name: &str, text: &str) {
+    let Some((_, dir, _)) = mount_fat() else { return };
+    let ok = remount_rw_at(c"/fat") && fs::write(Path::new(FAT).join(dir).join(name), text).is_ok();
+    log!("{} {name} next to the boot files", if ok { "wrote" } else { "could not write" });
+    unsafe { libc::sync() };
+    umount(c"/fat");
+}
+
 /// psboot's directory: the boot files' folder, or `psboot` when they are at the top of the FAT.
 pub fn home() -> Option<(PathBuf, PathBuf)> {
     static HOME: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();

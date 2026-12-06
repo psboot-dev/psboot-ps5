@@ -118,8 +118,17 @@ fn ioctl<T>(f: &File, req: u64, arg: &mut T) -> io::Result<()> {
 }
 
 /// Each mode the connected screen has, with its trace kept as amdgpu-<w>x<h>@<r>.txt by keep.
-pub fn trace(keep: impl Fn(&Path, &str)) -> io::Result<()> {
+/// What happened goes into `notes`.
+pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<()> {
+    let mut note = |s: String| {
+        psboot::log!("trace_modes: {s}");
+        notes.push(s);
+    };
     let f = OpenOptions::new().read(true).write(true).open("/dev/dri/card0")?;
+    // Mode setting takes DRM master, which psboot's own screen may hold.
+    let mut none = 0u32;
+    let master = unsafe { libc::ioctl(f.as_raw_fd(), (b'd' as u64) << 8 | 0x1e, &mut none) };
+    note(format!("DRM master: {}", if master < 0 { io::Error::last_os_error().to_string() } else { "yes".into() }));
     let mut res = CardRes::default();
     ioctl(&f, iowr::<CardRes>(0xa0), &mut res)?;
     let (mut crtcs, mut conns) = (vec![0u32; res.n[1] as usize], vec![0u32; res.n[2] as usize]);
@@ -144,19 +153,26 @@ pub fn trace(keep: impl Fn(&Path, &str)) -> io::Result<()> {
             ..Default::default()
         };
         ioctl(&f, iowr::<Connector>(0xa7), &mut c)?;
-        let mut e = Encoder { id: c.encoder_id, ..Default::default() };
-        ioctl(&f, iowr::<Encoder>(0xa6), &mut e)?;
+        // None attached when the screen is off.
+        let mut e = Encoder {
+            id: if c.encoder_id != 0 { c.encoder_id } else { encs.first().copied().unwrap_or(0) },
+            ..Default::default()
+        };
+        if let Err(err) = ioctl(&f, iowr::<Encoder>(0xa6), &mut e) {
+            note(format!("encoder {}: {err}", e.id));
+        }
         let crtc = match e.crtc_id {
             0 => crtcs.iter().enumerate().find(|(i, _)| e.possible_crtcs & 1 << i != 0).map(|(_, &c)| c).unwrap_or(0),
             c => c,
         };
+        note(format!("connector {id}, encoder {}, CRTC {crtc}, {} modes", e.id, modes.len()));
         let mut dumb = Dumb { width: 3840, height: 2160, bpp: 32, ..Default::default() };
         ioctl(&f, iowr::<Dumb>(0xb2), &mut dumb)?;
         for (w, h, r) in MODES {
             // Progressive only.
             let Some(m) = modes.iter().find(|m| m.h[0] == w && m.v[0] == h && m.vrefresh == r && m.flags & 0x10 == 0)
             else {
-                psboot::log!("trace_modes: no {w}x{h}@{r}");
+                note(format!("no {w}x{h}@{r}"));
                 continue;
             };
             let mut fb = Fb {
@@ -168,7 +184,10 @@ pub fn trace(keep: impl Fn(&Path, &str)) -> io::Result<()> {
                 handle: dumb.handle,
                 ..Default::default()
             };
-            ioctl(&f, iowr::<Fb>(0xae), &mut fb)?;
+            if let Err(e) = ioctl(&f, iowr::<Fb>(0xae), &mut fb) {
+                note(format!("{w}x{h}@{r}: framebuffer: {e}"));
+                continue;
+            }
             let mut set = Crtc {
                 connectors: &id as *const u32 as u64,
                 count_connectors: 1,
@@ -178,15 +197,20 @@ pub fn trace(keep: impl Fn(&Path, &str)) -> io::Result<()> {
                 mode: *m,
                 ..Default::default()
             };
-            regtrace::start()?;
+            let name = format!("{w}x{h}@{r}");
+            if let Err(e) = regtrace::start() {
+                note(format!("{name}: trace: {e}"));
+            }
             let r2 = ioctl(&f, iowr::<Crtc>(0xa2), &mut set);
             // The bridge's events (HDCP, relink) come over the next seconds.
             sleep(Duration::from_secs(5));
-            let name = format!("{w}x{h}@{r}");
             let tmp = PathBuf::from(format!("/tmp/amdgpu-{name}.txt"));
-            regtrace::stop(&tmp)?;
-            psboot::log!("trace_modes: {name}: {}", r2.as_ref().map_or_else(|e| e.to_string(), |_| "set".into()));
-            keep(&tmp, &name);
+            let stopped = regtrace::stop(&tmp);
+            note(format!("{name}: {}", r2.as_ref().map_or_else(|e| e.to_string(), |_| "set".into())));
+            match stopped {
+                Ok(()) => keep(&tmp, &name),
+                Err(e) => note(format!("{name}: trace: {e}")),
+            }
             let mut id = fb.fb_id;
             let _ = ioctl(&f, iowr::<u32>(0xaf), &mut id);
         }
