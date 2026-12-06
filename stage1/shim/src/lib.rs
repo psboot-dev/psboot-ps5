@@ -2,12 +2,16 @@
 //! before the OS's amdgpu, so U-Boot and psboot-stub show their steps on the
 //! power LED. Their hook is icc_led, which sends the Salina (104d:9107) the
 //! ICC message of Linux's ps5_led_set_raw.
+//! It lights the screen first: display.rs.
 #![no_std]
 #![allow(unsafe_op_in_unsafe_fn)]
 
 use core::arch::asm;
 use core::ptr;
 use uboot_shim::{Platform, bda, hook, rd, wr};
+
+mod bgrt;
+mod display;
 
 uboot_shim::shim!(platform);
 
@@ -25,12 +29,22 @@ unsafe fn platform(bp: u64) -> Platform {
         return Platform::default();
     }
     let salina = salina();
+    let mut acpi = [0, 0];
+    if let Some([db, mb]) = salina
+        && display::wanted(bp)
+    {
+        acpi = match display::light(bp, db, mb) {
+            0 => [0, 0],
+            r => [r, bgrt::SIZE],
+        };
+    }
     Platform {
         env: ENV,
         hook: if salina.is_some() { hook(icc_led) } else { 0 },
         ram_uart: true,
         tsc_khz: TSC_KHZ,
         uncached: salina.unwrap_or_default(),
+        acpi,
     }
 }
 
@@ -92,67 +106,70 @@ unsafe fn ms(n: u64) {
     }
 }
 
-/// Takes what the controller sent; true for a reply.
+/// Takes what the controller sent, its first bytes into out: 2 for a reply, 1 for a notification, else 0.
 #[inline(always)]
-unsafe fn take(db: u64, mb: u64) -> bool {
+unsafe fn take(db: u64, mb: u64, out: &mut [u8]) -> u8 {
     let mut st = r::<u32>(db + 0x14);
     if st == 0 && r::<u16>(mb + 0xff0) != 0 {
         st = 1;
     }
     if st == 0 {
-        return false;
+        return 0;
     }
     w(db + 0x14, st);
     if st & 1 == 0 {
-        return false;
+        return 0;
     }
     let ty = r::<u16>(mb + 0x800 + 2);
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = r(mb + 0x800 + i as u64);
+    }
     w(mb + 0xff0, 0u16);
     w(mb + 0xff4, 1u16);
     w(db + 4, 2u32);
-    ty & 0x4000 != 0
+    if ty & 0x4000 != 0 { 2 } else { 1 }
 }
 
-/// A query: service, type, then the data; waits up to 2 s for the reply.
+/// Sends m (service, type, length and data in place, at least 0x20 bytes as Linux pads them) as
+/// Linux's icc_send does and waits up to `wait` ms for the reply, its first bytes into out; false
+/// without one.
 #[inline(always)]
-unsafe fn send(db: u64, mb: u64, id: u16, svc: u8, ty: u16, d: &[u8; 25]) {
-    const L: usize = 12 + 25;
-    let mut m = [0u8; L];
+unsafe fn send(db: u64, mb: u64, id: u16, m: &mut [u8], out: &mut [u8], wait: u32) -> bool {
+    let n = (u16::from_le_bytes([m[8], m[9]]) as usize).min(m.len());
     m[0] = 0x42;
-    m[1] = svc;
-    [m[2], m[3]] = ty.to_le_bytes();
-    m[4] = 3;
+    [m[4], m[5]] = [3, 0];
     [m[6], m[7]] = id.to_le_bytes();
-    m[8] = L as u8;
-    m[12..].copy_from_slice(d);
-    let sum = m.iter().fold(0u16, |s, &b| s.wrapping_add(b as u16));
+    [m[10], m[11]] = [0, 0];
+    let sum = m[..n].iter().fold(0u16, |s, &b| s.wrapping_add(b as u16));
     [m[10], m[11]] = sum.to_le_bytes();
     w(mb + 0x7f4, 0u16);
-    for (i, &b) in m.iter().enumerate() {
+    for (i, &b) in m[..n].iter().enumerate() {
         w(mb + i as u64, b);
     }
     w(mb + 0x7f0, 1u16);
     w(db + 4, 1u32);
-    for _ in 0..2000 {
-        if take(db, mb) {
-            break;
+    for _ in 0..wait {
+        if take(db, mb, out) == 2 {
+            return true;
         }
         ms(1);
     }
+    false
 }
 
 /// The step's number as the power LED's blue (1), white (2) and orange (4),
 /// on or off, as Linux's ps5_led_set_raw.
-#[unsafe(link_section = ".text.hook")]
-#[inline(never)]
-unsafe extern "C" fn icc_led(argc: i32, argv: *const *const u8) -> i64 {
-    let (db, mb) = (r::<u64>(DB), r::<u64>(MB));
-    let c = if argc > 1 { (**argv.add(1)).wrapping_sub(b'0') } else { 0 };
-    let mut d = [0u8; 25];
-    d[0] = 3;
+#[inline(always)]
+unsafe fn led(db: u64, mb: u64, c: u8) {
+    const L: usize = 12 + 25;
+    let mut m = [0u8; L];
+    m[1] = 9;
+    m[2] = 0x20;
+    m[8] = L as u8;
+    m[12] = 3;
     for i in 0..3 {
         let on = c & 1 << i != 0;
-        d[4 + 7 * i..11 + 7 * i].copy_from_slice(&[
+        m[16 + 7 * i..23 + 7 * i].copy_from_slice(&[
             0x10 + i as u8,
             1,
             2,
@@ -162,10 +179,18 @@ unsafe extern "C" fn icc_led(argc: i32, argv: *const *const u8) -> i64 {
             0,
         ]);
     }
+    send(db, mb, 0x7010 + c as u16, &mut m, &mut [], 2000);
+}
+
+#[unsafe(link_section = ".text.hook")]
+#[inline(never)]
+unsafe extern "C" fn icc_led(argc: i32, argv: *const *const u8) -> i64 {
+    let (db, mb) = (r::<u64>(DB), r::<u64>(MB));
+    let c = if argc > 1 { (**argv.add(1)).wrapping_sub(b'0') } else { 0 };
     for _ in 0..5 {
-        take(db, mb);
+        take(db, mb, &mut []);
         ms(1);
     }
-    send(db, mb, 0x7010 + c as u16, 9, 0x20, &d);
+    led(db, mb, c);
     0
 }

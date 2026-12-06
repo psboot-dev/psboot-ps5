@@ -1,0 +1,721 @@
+//! Lights the TV before U-Boot, unless psboot.ps5.shim_display=0, on the GPU the recipe came from: what
+//! spcie's probe and amdgpu did in psboot's stage, recorded in display-replay.txt. Its register writes and reads
+//! at their pace, the HDMI bridge's ICC messages, and the PSP message from an SVM guest, as the PS5's
+//! transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
+//! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
+//! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
+//! What happened goes to LOG, readable from Linux in /dev/mem.
+
+use crate::{TSC_KHZ, bar, bgrt, led, ms, pci32, send, take};
+use core::arch::x86_64::{__cpuid, _mm_sfence, _mm_stream_si32, _rdtsc};
+use core::arch::{asm, global_asm};
+use core::ptr;
+use uboot_shim::{bda, rd, wr};
+
+const TRACE: &str = include_str!("../display-replay.txt");
+/// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen. logo.svg 1000 px high, black below to put
+/// the power button in the middle: `rsvg-convert -h 1000 -b black logo.svg | convert - -gravity north
+/// -background black -extent 672x1298 -dither None -colors 64 -compress RLE BMP3:logo.bmp`.
+const LOGO: &[u8] = include_bytes!("../logo.bmp");
+
+/// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
+const LOG: u64 = 0x8d_0000;
+const LOG_SIZE: u64 = 0x1_0000;
+/// BAR5's size, in dwords.
+const REGS: usize = 0x2_0000;
+
+/// The loader's command line.
+unsafe fn cmdline(bp: u64) -> &'static [u8] {
+    let cl = rd::<u32>(bp + 0x228) as u64 | (rd::<u32>(bp + 0xc8) as u64) << 32;
+    if cl == 0 {
+        return &[];
+    }
+    let mut n = 0;
+    while n < 4096 && rd::<u8>(cl + n) != 0 {
+        n += 1;
+    }
+    core::slice::from_raw_parts(cl as *const u8, n as usize)
+}
+
+/// Not psboot.ps5.shim_display=0 on the loader's command line.
+pub unsafe fn wanted(bp: u64) -> bool {
+    // A log from before a rest-mode resume is not this boot's.
+    wr(LOG, 0u64);
+    !cmdline(bp).split(|&c| c == b' ').any(|a| a == b"psboot.ps5.shim_display=0")
+}
+
+/// Adds the words to the kernel's command line, as uboot-shim hands it to U-Boot, unless their keys are there.
+unsafe fn kernel_args(words: &[&[u8]]) {
+    let (cl, mut n) = (rd::<u64>(bda::CMDLINE), rd::<u64>(bda::CMDLINE + 8));
+    for w in words {
+        let key = w.split(|&c| c == b'=').next().unwrap_or(w);
+        let have = core::slice::from_raw_parts(cl as *const u8, n as usize)
+            .split(|&c| c == b' ')
+            .any(|a| a.split(|&c| c == b'=').next() == Some(key));
+        if have || n + 1 + w.len() as u64 > 2047 {
+            continue;
+        }
+        if n != 0 {
+            wr(cl + n, b' ');
+            n += 1;
+        }
+        for (i, &c) in w.iter().enumerate() {
+            wr(cl + n + i as u64, c);
+        }
+        n += w.len() as u64;
+    }
+    wr(cl + n, 0u8);
+    wr(bda::CMDLINE + 8, n);
+}
+
+/// "PS5SHIM1", the text's length (u32), then the text from LOG + 16.
+struct Log {
+    n: u64,
+    t0: u64,
+}
+
+impl Log {
+    unsafe fn new() -> Self {
+        wr(LOG, *b"PS5SHIM1");
+        wr(LOG + 8, 0u64);
+        Log { n: 0, t0: _rdtsc() }
+    }
+
+    unsafe fn b(&mut self, b: u8) {
+        if 16 + self.n < LOG_SIZE {
+            wr(LOG + 16 + self.n, b);
+            self.n += 1;
+            wr(LOG + 8, self.n as u32);
+        }
+    }
+
+    unsafe fn s(&mut self, s: &str) -> &mut Self {
+        for &b in s.as_bytes() {
+            self.b(b);
+        }
+        self
+    }
+
+    unsafe fn hex(&mut self, v: u64, digits: u32) -> &mut Self {
+        for i in (0..digits).rev() {
+            self.b(b"0123456789abcdef"[(v >> (i * 4) & 15) as usize]);
+        }
+        self
+    }
+
+    unsafe fn dec(&mut self, mut v: u64) -> &mut Self {
+        let mut d = [0u8; 20];
+        let mut i = 20;
+        loop {
+            i -= 1;
+            d[i] = b'0' + (v % 10) as u8;
+            v /= 10;
+            if v == 0 || i == 0 {
+                break;
+            }
+        }
+        for &c in &d[i..] {
+            self.b(c);
+        }
+        self
+    }
+
+    /// A new line, from the milliseconds since the start.
+    unsafe fn at(&mut self) -> &mut Self {
+        if self.n != 0 {
+            self.b(b'\n');
+        }
+        let ms = (_rdtsc() - self.t0) / TSC_KHZ as u64;
+        self.dec(ms).s(" ")
+    }
+}
+
+/// `<seconds>.<fraction>` in microseconds.
+fn micros(t: &str) -> Option<u64> {
+    let (s, f) = t.split_once('.')?;
+    let mut us = s.parse::<u64>().ok()? * 1_000_000;
+    let mut scale = 100_000;
+    for c in f.bytes().take(6) {
+        us += (c as char).to_digit(10)? as u64 * scale;
+        scale /= 10;
+    }
+    Some(us)
+}
+
+fn hex32(s: Option<&str>) -> Option<u32> {
+    u32::from_str_radix(s?, 16).ok()
+}
+
+unsafe fn us(n: u64) {
+    let t = _rdtsc();
+    while _rdtsc() - t < n * TSC_KHZ as u64 / 1000 {
+        core::hint::spin_loop();
+    }
+}
+
+unsafe fn pci_write(bdf: u32, reg: u32, v: u32) {
+    asm!("out dx, eax", in("dx") 0xcf8u16, in("eax") 0x8000_0000 | bdf << 8 | reg, options(nomem, nostack));
+    asm!("out dx, eax", in("dx") 0xcfcu16, in("eax") v, options(nomem, nostack));
+}
+
+/// The GPU display-replay.txt comes from: the PS5 Slim's (1002:13db).
+unsafe fn gpu() -> Option<u32> {
+    (0..0x10000u32).step_by(8).flat_map(|d| d..d + 8).find(|&bdf| pci32(bdf, 0) == 0x13db_1002)
+}
+
+/// Uncached from now on in the page tables in use (head.s's: 1 GiB pages).
+unsafe fn uncached_now(a: u64) -> bool {
+    let (cr3, cr4): (u64, u64);
+    asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack));
+    asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack));
+    const ADDR: u64 = 0x000f_ffff_ffff_f000;
+    let mut t = cr3 & ADDR;
+    if cr4 & 1 << 12 != 0 {
+        t = rd::<u64>(t) & ADDR;
+    }
+    let e = rd::<u64>(t + (a >> 39 & 511) * 8);
+    if e & 1 == 0 {
+        return false;
+    }
+    let at = (e & ADDR) + (a >> 30 & 511) * 8;
+    let e = rd::<u64>(at);
+    if e & 0x81 != 0x81 {
+        return false;
+    }
+    wr(at, e | 0x18);
+    asm!("mov cr3, {}", in(reg) cr3, options(nostack));
+    true
+}
+
+unsafe fn rdmsr(r: u32) -> u64 {
+    let (lo, hi): (u32, u32);
+    asm!("rdmsr", in("ecx") r, out("eax") lo, out("edx") hi, options(nomem, nostack));
+    (hi as u64) << 32 | lo as u64
+}
+
+unsafe fn wrmsr(r: u32, v: u64) {
+    asm!("wrmsr", in("ecx") r, in("eax") v as u32, in("edx") (v >> 32) as u32, options(nostack));
+}
+
+#[repr(C, align(4096))]
+struct Page([u8; 4096]);
+
+static mut VMCB: Page = Page([0; 4096]);
+static mut HSAVE: Page = Page([0; 4096]);
+static mut STACK: Page = Page([0; 4096]);
+
+// ps5_svm_run(a0, a1, vmcb) runs the guest set up in vmcb, which gets a0 and a1 as rdi and rsi
+// (VMRUN leaves them), as drivers/ps5/vmenter.S does. ps5_svm_guest calls rax, then exits.
+global_asm!(
+    ".globl ps5_svm_run",
+    "ps5_svm_run:",
+    "push rbp",
+    "push rbx",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "mov rax, rdx",
+    "clgi",
+    "vmload rax",
+    "vmrun rax",
+    "vmsave rax",
+    "stgi",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rbx",
+    "pop rbp",
+    "ret",
+    ".globl ps5_svm_guest",
+    "ps5_svm_guest:",
+    "call rax",
+    "vmmcall",
+    "ud2",
+);
+
+unsafe extern "C" {
+    fn ps5_svm_run(a0: u64, a1: u64, vmcb: u64);
+    fn ps5_svm_guest();
+}
+
+/// A segment register's descriptor in the GDT, as the VMCB has it (svm_set_segment).
+unsafe fn seg(at: u64, sel: u16, gdt: u64) {
+    wr(at, sel);
+    if sel & !3 == 0 || sel & 4 != 0 {
+        return;
+    }
+    let d = rd::<u64>(gdt + (sel & !7) as u64);
+    let mut limit = (d & 0xffff | d >> 32 & 0xf_0000) as u32;
+    if d >> 55 & 1 != 0 {
+        limit = limit << 12 | 0xfff;
+    }
+    wr(at + 2, (d >> 40 & 0xff | d >> 44 & 0xf00) as u16);
+    wr(at + 4, limit);
+    wr(at + 8, d >> 16 & 0xff_ffff | d >> 32 & 0xff00_0000);
+}
+
+/// The VBIOS's PSP message through MM_INDEX and MM_DATA (MP0_SMN_C2PMSG_33/34), and its wait for
+/// bit 31: g is argument, command, then what came before, after, and the polls.
+unsafe extern "C" fn psp_guest(m: u64, g: *mut [u32; 5]) -> u64 {
+    let g = &mut *g;
+    let (idx, data) = (m as *mut u32, (m + 4) as *mut u32);
+    ptr::write_volatile(idx, 0x58184);
+    g[2] = ptr::read_volatile(data);
+    ptr::write_volatile(idx, 0x58188);
+    ptr::write_volatile(data, g[0]);
+    ptr::write_volatile(idx, 0x58184);
+    ptr::write_volatile(data, g[1]);
+    ptr::write_volatile(idx, 0x58184);
+    let mut v = 0;
+    g[4] = 0;
+    while g[4] < 100_000 {
+        v = ptr::read_volatile(data);
+        if v != u32::MAX && v & 1 << 31 != 0 {
+            break;
+        }
+        us(5);
+        g[4] += 1;
+    }
+    g[3] = v;
+    0
+}
+
+/// svm_execute_guest's run of psp_guest; the guest's exit code (0x81: its VMMCALL).
+unsafe fn psp(m: u64, g: &mut [u32; 5]) -> u64 {
+    let (vmcb, hsave, stack) = (&raw mut VMCB as u64, &raw mut HSAVE as u64, &raw mut STACK as u64);
+    let efer = rdmsr(0xc000_0080);
+    wrmsr(0xc000_0080, efer | 1 << 12);
+    let hsave_pa = rdmsr(0xc001_0117);
+    wrmsr(0xc001_0117, hsave);
+    ptr::write_bytes(vmcb as *mut u8, 0, 4096);
+    asm!("vmsave rax", in("rax") vmcb, options(nostack));
+    let (mut gdt, mut idt) = ([0u8; 10], [0u8; 10]);
+    asm!("sgdt [{}]", in(reg) gdt.as_mut_ptr(), options(nostack));
+    asm!("sidt [{}]", in(reg) idt.as_mut_ptr(), options(nostack));
+    let base = |d: &[u8; 10]| u64::from_le_bytes([d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9]]);
+    let limit = |d: &[u8; 10]| u16::from_le_bytes([d[0], d[1]]) as u32;
+    let (es, cs, ss, ds): (u16, u16, u16, u16);
+    asm!("mov {:x}, es", out(reg) es, options(nomem, nostack));
+    asm!("mov {:x}, cs", out(reg) cs, options(nomem, nostack));
+    asm!("mov {:x}, ss", out(reg) ss, options(nomem, nostack));
+    asm!("mov {:x}, ds", out(reg) ds, options(nomem, nostack));
+    for (at, sel) in [(0x400, es), (0x410, cs), (0x420, ss), (0x430, ds)] {
+        seg(vmcb + at, sel, base(&gdt));
+    }
+    wr(vmcb + 0x464, limit(&gdt));
+    wr(vmcb + 0x468, base(&gdt));
+    wr(vmcb + 0x484, limit(&idt));
+    wr(vmcb + 0x488, base(&idt));
+    let (cr0, cr2, cr3, cr4, dr6, dr7, fl): (u64, u64, u64, u64, u64, u64, u64);
+    asm!("mov {}, cr0", out(reg) cr0, options(nomem, nostack));
+    asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack));
+    asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack));
+    asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack));
+    asm!("mov {}, dr6", out(reg) dr6, options(nomem, nostack));
+    asm!("mov {}, dr7", out(reg) dr7, options(nomem, nostack));
+    asm!("pushfq", "pop {}", out(reg) fl, options(nomem));
+    wr(vmcb + 0x4d0, efer | 1 << 12);
+    wr(vmcb + 0x548, cr4);
+    wr(vmcb + 0x550, cr3);
+    wr(vmcb + 0x558, cr0);
+    wr(vmcb + 0x560, dr7);
+    wr(vmcb + 0x568, dr6);
+    wr(vmcb + 0x570, fl);
+    wr(vmcb + 0x578, ps5_svm_guest as *const () as u64);
+    wr(vmcb + 0x5d8, stack + 4096);
+    wr(vmcb + 0x5f8, psp_guest as *const () as u64);
+    wr(vmcb + 0x640, cr2);
+    wr(vmcb + 0x668, rdmsr(0x277));
+    // Intercepted: shutdown, VMRUN and VMMCALL. ASID 1, its TLB flushed.
+    wr(vmcb + 0x0c, 1u32 << 31);
+    wr(vmcb + 0x10, 3u32);
+    wr(vmcb + 0x58, 1u32);
+    wr(vmcb + 0x5c, 1u8);
+    ps5_svm_run(m, g as *mut _ as u64, vmcb);
+    let exit = rd::<u64>(vmcb + 0x70);
+    wrmsr(0xc001_0117, hsave_pa);
+    wrmsr(0xc000_0080, efer);
+    exit
+}
+
+/// HUBP0's buffer as the trace left it: address, pitch in pixels, lines; and the steps.
+fn surface() -> (u64, u64, u64, u64) {
+    let (mut lo, mut hi, mut pitch, mut vp, mut n) = (0, 0, 0, 0, 0);
+    for l in TRACE.lines() {
+        let mut f = l.split_ascii_whitespace();
+        let (Some(_), Some(op)) = (f.next(), f.next()) else { continue };
+        n += 1;
+        if op != "w" {
+            continue;
+        }
+        let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next())) else { continue };
+        match a {
+            0x3aca => lo = v as u64,
+            0x3acb => hi = v as u64,
+            0x3ac7 => pitch = v as u64 + 1,
+            0x3aaa => vp = (v >> 16 & 0x3fff) as u64,
+            _ => {}
+        }
+    }
+    (hi << 32 | lo, pitch, vp, n)
+}
+
+fn le(b: &[u8], at: usize, n: usize) -> u64 {
+    (0..n).rev().fold(0, |v, i| v << 8 | *b.get(at + i).unwrap_or(&0) as u64)
+}
+
+/// Black with LOGO in the middle. Returns where it went.
+unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<(u64, u64, u64, u64)> {
+    for p in 0..h * pitch {
+        _mm_stream_si32((fb + p * 4) as *mut i32, 0);
+    }
+    let b = LOGO;
+    let (data, lw, lh) = (le(b, 10, 4) as usize, le(b, 18, 4), le(b, 22, 4));
+    let (bpp, rle) = (le(b, 28, 2), le(b, 30, 4));
+    if &b[..2] != b"BM" || bpp != 8 || rle > 1 || lw > w || lh > h {
+        _mm_sfence();
+        return None;
+    }
+    let (x0, y0) = ((w - lw) / 2, (h - lh) / 2);
+    // Bottom-up rows; the palette's B, G, R is the buffer's 0x00RRGGBB.
+    let put = |x: u64, y: u64, i: u8| {
+        if x < lw && y < lh {
+            let at = fb + ((y0 + lh - 1 - y) * pitch + x0 + x) * 4;
+            unsafe { _mm_stream_si32(at as *mut i32, le(b, 54 + i as usize * 4, 3) as i32) };
+        }
+    };
+    let byte = |i: usize| *b.get(i).unwrap_or(&0);
+    if rle == 0 {
+        let stride = (lw as usize + 3) & !3;
+        for y in 0..lh {
+            for x in 0..lw {
+                put(x, y, byte(data + y as usize * stride + x as usize));
+            }
+        }
+    } else {
+        let (mut x, mut y, mut i) = (0u64, 0u64, data);
+        while i + 1 < b.len() {
+            let (n, c) = (b[i], b[i + 1]);
+            i += 2;
+            match (n, c) {
+                (0, 0) => (x, y) = (0, y + 1),
+                (0, 1) => break,
+                (0, 2) => {
+                    (x, y) = (x + byte(i) as u64, y + byte(i + 1) as u64);
+                    i += 2;
+                }
+                (0, k) => {
+                    for j in 0..k as usize {
+                        put(x, y, byte(i + j));
+                        x += 1;
+                    }
+                    i += (k as usize + 1) & !1;
+                }
+                (n, c) => {
+                    for _ in 0..n {
+                        put(x, y, c);
+                        x += 1;
+                    }
+                }
+            }
+        }
+    }
+    _mm_sfence();
+    Some((x0, y0, lw, lh))
+}
+
+const DENTIST_DISPCLK_CNTL: u32 = 0x124;
+
+// As spcie's sceHdmiDeviceSetVideoMute(0) and sceHdmiSetAudioMute(0) send them; the bridge's events off.
+// stopHdcpHw and both unmutes right after the replay, as spcie's keep path: else the bridge's own
+// HDCP attempt fails 2.6 s later, mutes and replugs (alone, stopHdcpHw left the screen dark).
+const STOP_HDCP: &str = "00021f0000000000200000000000000000000000000000000000000000000000";
+const UNMUTE_VIDEO: &str = "001000000000000018000000040c00010208020101705f00";
+const UNMUTE_AUDIO: &str = "001000000000000019000000040d0001020903010170a80004";
+const EVENTS_OFF: &str = "001000000000000020000000040900010505040100";
+
+/// The HDMI bridge's ICC messages and events, as Linux's spcie and hdmi.c handle them.
+struct Icc {
+    db: u64,
+    mb: u64,
+    id: u16,
+    up: bool,
+    muted: bool,
+    replugged: bool,
+    rejected: u64,
+    buf: [u8; 0x7f0],
+}
+
+impl Icc {
+    /// Sends a message given in hex as the trace's `i` lines (send() fills magic, id and checksum),
+    /// padded to 0x20 bytes as Linux does: the bridge rejects shorter ones. After one without a
+    /// reply, nothing more.
+    unsafe fn send(&mut self, log: &mut Log, step: u64, a: &str) {
+        let a = a.as_bytes();
+        let n = (a.len() / 2).min(self.buf.len());
+        if !self.up || n < 12 {
+            return;
+        }
+        for (k, b) in self.buf[..n].iter_mut().enumerate() {
+            let d = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
+            *b = d(a[2 * k]) << 4 | d(a[2 * k + 1]);
+        }
+        let len = n.max(0x20);
+        self.buf[n..len].fill(0);
+        [self.buf[8], self.buf[9]] = (len as u16).to_le_bytes();
+        let mut reply = [0u8; 16];
+        let sent = _rdtsc();
+        let got = send(self.db, self.mb, self.id, &mut self.buf[..len], &mut reply, 12_000);
+        log.at().s("step ").dec(step).s(": icc ").hex(self.buf[1] as u64, 2).s(" len ").dec(n as u64);
+        if !got {
+            log.s(": no reply in 12 s, no more messages");
+            self.up = false;
+            return;
+        }
+        log.s(" in ").dec((_rdtsc() - sent) / TSC_KHZ as u64).s(" ms, reply ");
+        for &b in &reply {
+            log.hex(b as u64, 2);
+        }
+        if reply[12..14] != [0, 0] {
+            self.rejected += 1;
+            log.s(" rejected");
+        }
+        if reply[6..8] != self.id.to_le_bytes() {
+            log.s(" (another id)");
+        }
+        self.id = self.id.wrapping_add(1);
+    }
+
+    /// What the bridge sent unasked (service 0x10, the event in data[1]), into the log. After event
+    /// 4 (HDCP failed, the video muted) both unmute, as hdmi_notification_handler. The bridge then
+    /// unplugs and replugs the TV; on the EDID back Linux sets the mode again, here its bridge part
+    /// (steps 7758-7772), once.
+    /// True when the EDID came (the TV's link up again after a replug).
+    unsafe fn notes(&mut self, log: &mut Log) -> bool {
+        let mut n = [0u8; 24];
+        let (mut hdcp, mut edid) = (false, false);
+        for _ in 0..8 {
+            match take(self.db, self.mb, &mut n) {
+                0 => break,
+                1 => {
+                    log.at().s("notification ");
+                    for &b in &n {
+                        log.hex(b as u64, 2);
+                    }
+                    hdcp |= n[1] == 0x10 && n[13] == 4;
+                    edid |= n[1] == 0x10 && n[13] == 2;
+                }
+                _ => {
+                    log.at().s("a late reply");
+                }
+            };
+        }
+        if hdcp {
+            log.at().s("HDCP failed: unmute");
+            for m in [UNMUTE_VIDEO, UNMUTE_AUDIO] {
+                self.send(log, 0, m);
+            }
+            self.muted = true;
+        }
+        if edid && self.muted && !self.replugged {
+            log.at().s("EDID after HDCP failure: steps 7758-7772 again");
+            (self.muted, self.replugged) = (false, true);
+            let mut i = 0;
+            for l in TRACE.lines() {
+                let mut f = l.split_ascii_whitespace();
+                let (Some(_), Some(op)) = (f.next().and_then(micros), f.next()) else { continue };
+                i += 1;
+                if op == "i" && (7758..=7772).contains(&i) {
+                    self.send(log, i, f.next().unwrap_or(""));
+                }
+            }
+        }
+        edid
+    }
+}
+
+pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
+    let mut log = Log::new();
+    log.at().s("shim_display: ").dec(TRACE.len() as u64).s(" bytes of trace");
+    let Some(bdf) = gpu() else {
+        log.at().s("no GPU");
+        return 0;
+    };
+    let cmd = pci32(bdf, 4);
+    let m = bar(bdf, 0x24);
+    log.at().s("GPU ").hex(bdf as u64, 4).s(" command ").hex(cmd as u64, 4).s(" BAR5 ").hex(m, 10);
+    if m == 0 {
+        return 0;
+    }
+    if cmd & 2 == 0 {
+        pci_write(bdf, 4, cmd & 0xffff | 6);
+    }
+    if !uncached_now(m) {
+        log.at().s("BAR5 not mapped");
+        return 0;
+    }
+    let mut icc = Icc { db, mb, id: 0x7100, up: true, muted: false, replugged: false, rejected: 0, buf: [0; 0x7f0] };
+    for _ in 0..5 {
+        icc.notes(&mut log);
+        ms(1);
+    }
+    led(db, mb, 2);
+    let (fb, pitch, h, total) = surface();
+    log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(" lines ").dec(h).s(" steps ").dec(total);
+    // head.s maps the buffer only with 1 GiB pages, write-back: logo() goes around the caches.
+    let mut drawn = None;
+    if fb != 0 && pitch != 0 && __cpuid(0x8000_0001).edx & 1 << 26 != 0 {
+        drawn = logo(fb, pitch, pitch, h);
+        match drawn {
+            Some((x, y, _, _)) => log.at().s("logo at ").dec(x).s(",").dec(y),
+            None => log.at().s("no logo"),
+        };
+    }
+
+    let regs = m as *mut u32;
+    let (start, mut at, mut last) = (_rdtsc(), 0u64, None);
+    let mut i = 0u64;
+    let (mut ok, mut differ) = (true, 0u64);
+    for l in TRACE.lines() {
+        let mut f = l.split_ascii_whitespace();
+        let (Some(t), Some(op)) = (f.next().and_then(micros), f.next()) else { continue };
+        i += 1;
+        if i.is_multiple_of(1000) {
+            log.at().s("step ").dec(i);
+            icc.notes(&mut log);
+        }
+        // The gaps where amdgpu did other things, at most 100 ms.
+        at += t.saturating_sub(last.unwrap_or(t)).min(100_000);
+        last = Some(t);
+        let until = start + at * TSC_KHZ as u64 / 1000;
+        while _rdtsc() < until {
+            core::hint::spin_loop();
+        }
+        match op {
+            "w" => {
+                if let (Some(a), Some(v)) = (hex32(f.next()), hex32(f.next()))
+                    && (a as usize) < REGS
+                {
+                    let r = regs.add(a as usize);
+                    if a == DENTIST_DISPCLK_CNTL {
+                        // Its toggle and done bits as they are now, as REG_UPDATE writes them: the
+                        // trace's could leave a divider change undone. Then REG_WAIT for both done.
+                        const LIVE: u32 = 0x007e_0000;
+                        ptr::write_volatile(r, v & !LIVE | ptr::read_volatile(r) & LIVE);
+                        let since = _rdtsc();
+                        while ptr::read_volatile(r) & 0x18_0000 != 0x18_0000 && _rdtsc() - since < 100 * TSC_KHZ as u64
+                        {
+                            us(5);
+                        }
+                        log.at().s("step ").dec(i).s(": DENTIST ").hex(ptr::read_volatile(r) as u64, 8);
+                    } else {
+                        ptr::write_volatile(r, v);
+                    }
+                }
+            }
+            // A wait the trace had and the 100 ms cap would cut: spcie's probe, before amdgpu.
+            "s" => at += f.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) * 1000,
+            "r" => {
+                if let Some(a) = hex32(f.next())
+                    && (a as usize) < REGS
+                {
+                    let got = ptr::read_volatile(regs.add(a as usize));
+                    if hex32(f.next()).is_some_and(|want| got != want) {
+                        differ += 1;
+                    }
+                }
+            }
+            // Until the bits under the mask are the value (all ones: nothing answered); a mask of 0 only logs.
+            "p" => {
+                let (Some(a), Some(mask), Some(v)) = (hex32(f.next()), hex32(f.next()), hex32(f.next())) else {
+                    continue;
+                };
+                if a as usize >= REGS {
+                    continue;
+                }
+                let since = _rdtsc();
+                let mut got = ptr::read_volatile(regs.add(a as usize));
+                let done = |g: u32| g & mask == v && g != u32::MAX;
+                while mask != 0 && !done(got) && _rdtsc() - since < 500 * TSC_KHZ as u64 {
+                    us(100);
+                    got = ptr::read_volatile(regs.add(a as usize));
+                }
+                log.at().s("step ").dec(i).s(": ").hex(a as u64, 5).s(" = ").hex(got as u64, 8);
+                if mask != 0 && !done(got) {
+                    log.s(", stopped");
+                    ok = false;
+                    break;
+                }
+            }
+            "g" => {
+                let (Some(arg), Some(cmd)) = (hex32(f.next()), hex32(f.next())) else { continue };
+                let svm = __cpuid(0x8000_0001).ecx & 1 << 2 != 0;
+                let vm_cr = rdmsr(0xc001_0114);
+                log.at().s("step ").dec(i).s(": PSP, SVM ").dec(svm as u64).s(" VM_CR ").hex(vm_cr, 8);
+                if !svm || vm_cr & 1 << 4 != 0 {
+                    ok = false;
+                    break;
+                }
+                let mut g = [arg, cmd, 0, 0, 0];
+                let exit = psp(m, &mut g);
+                log.s(": exit ").hex(exit, 2).s(", ").hex(g[2] as u64, 8).s(" before, ");
+                log.hex(g[3] as u64, 8).s(" after ").dec(g[4] as u64).s(" polls");
+                if exit != 0x81 || g[3] == u32::MAX || g[3] & 1 << 31 == 0 {
+                    ok = false;
+                    break;
+                }
+                led(db, mb, 4);
+            }
+            "i" => {
+                icc.notes(&mut log);
+                icc.send(&mut log, i, f.next().unwrap_or(""));
+            }
+            _ => {}
+        }
+    }
+    icc.notes(&mut log);
+    log.at().s("stop HDCP, unmute");
+    for m in [STOP_HDCP, UNMUTE_VIDEO, UNMUTE_AUDIO] {
+        icc.send(&mut log, 0, m);
+    }
+    log.at().s("replayed ").dec(i).s(" steps, ").dec(differ).s(" reads unlike the trace, ");
+    log.dec(icc.rejected).s(" ICC messages rejected");
+    // The bridge relinks after stopHdcpHw: its events handled until 0.5 s after the EDID is back, at most 10 s.
+    if ok && fb != 0 && pitch != 0 && h != 0 {
+        let (hold, mut end) = (_rdtsc(), 10_000);
+        while _rdtsc() - hold < end * TSC_KHZ as u64 {
+            if icc.notes(&mut log) {
+                end = end.min((_rdtsc() - hold) / TSC_KHZ as u64 + 500);
+            }
+            ms(1);
+        }
+    }
+    // spcie's probe turned the bridge's events on (sceControlHdmiEvent(1)); until Linux takes them, off.
+    log.at().s("HDMI events off");
+    icc.send(&mut log, 0, EVENTS_OFF);
+    if !ok || fb == 0 || pitch == 0 || h == 0 {
+        return 0;
+    }
+    // screen_info: a linear framebuffer, 32-bit ARGB, at a 64-bit address.
+    wr(bp + 0x0f, 0x23u8);
+    wr(bp + 0x12, pitch as u16);
+    wr(bp + 0x14, h as u16);
+    wr(bp + 0x16, 32u16);
+    wr(bp + 0x18, fb as u32);
+    wr(bp + 0x1c, (pitch * 4 * h) as u32);
+    wr(bp + 0x24, (pitch * 4) as u16);
+    wr(bp + 0x26, [8u8, 16, 8, 8, 8, 0, 8, 24]);
+    wr(bp + 0x36, rd::<u32>(bp + 0x36) | 2);
+    wr(bp + 0x3a, (fb >> 32) as u32);
+    log.at().s("screen_info set");
+    kernel_args(&[b"spcie.keep_display=1".as_slice(), b"amdgpu.seamless=1"]);
+    let Some((x, y, w, lh)) = drawn else { return 0 };
+    let r = bgrt::add(bp, fb, pitch, x, y, w, lh);
+    match r {
+        0 => log.at().s("no BGRT"),
+        r => log.at().s("BGRT, RSDP ").hex(r, 10),
+    };
+    r
+}
