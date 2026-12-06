@@ -2,11 +2,11 @@
 //! (`x+3.conf`), psboot takes one off at each boot (`x+2-1.conf`) and boots another entry first once none are
 //! left, and `ps5boot bless`, after boot-complete.target, takes the counter off. systemd-bless-boot can't: it
 //! leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
-use crate::next::{self, Deployment, ENTRIES, Next};
+use crate::next::{self, Deployment, Next};
 use crate::reboot;
 use ps5_bootc_common::bls;
 use psboot::log;
-use psboot_core::bls::counter;
+use psboot_core::bls::{Root, counter};
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -36,33 +36,25 @@ fn boots(options: &str, d: &Deployment, sysroot: &Path) -> bool {
 
 /// The entry of `next` gets its tries, unless it has a counter (it is being counted, or failed) or counting is off.
 pub fn add_tries(next: &Next) {
-    match add_tries_in(Path::new(ENTRIES), &next.deployment, Path::new("/sysroot"), tries()) {
+    match add_tries_in(Path::new("/"), &next.deployment, Path::new("/sysroot"), tries()) {
         Ok(Some(to)) => log!("{}: counting its boots", to.display()),
         Ok(None) => {}
-        Err(e) => log!("{ENTRIES}: no tries for the next deployment: {e}"),
+        Err(e) => log!("no tries for the next deployment: {e}"),
     }
 }
 
-fn add_tries_in(dir: &Path, d: &Deployment, sysroot: &Path, tries: u32) -> std::io::Result<Option<PathBuf>> {
-    if tries == 0 {
+/// On the root `top`: bootc's type 1 entries are in ostree's /boot, or on composefs' ESP mounted there.
+fn add_tries_in(top: &Path, d: &Deployment, sysroot: &Path, tries: u32) -> std::io::Result<Option<PathBuf>> {
+    let entries = Root(top).entries();
+    let conf = |f: &Path| f.extension().is_some_and(|x| x == "conf");
+    let Some((file, e)) = entries.iter().find(|(f, e)| conf(f) && boots(&e.options.join(" "), d, sysroot)) else {
         return Ok(None);
-    }
-    for f in fs::read_dir(dir)?.flatten() {
-        let name = f.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name.strip_suffix(".conf") else { continue };
-        let Ok(text) = fs::read_to_string(f.path()) else { continue };
-        if !boots(&bls::parse(&name, &text).options, d, sysroot) {
-            continue;
-        }
-        if counter(&name).1.is_some() {
-            return Ok(None);
-        }
-        let to = dir.join(format!("{stem}+{tries}.conf"));
-        fs::rename(f.path(), &to)?;
-        File::open(dir)?.sync_all()?;
-        return Ok(Some(to));
-    }
-    Ok(None)
+    };
+    let (Some(stem), None, true) = (file.file_stem(), e.tries, tries > 0) else { return Ok(None) };
+    let to = file.with_file_name(format!("{}+{tries}.conf", stem.to_string_lossy()));
+    fs::rename(file, &to)?;
+    File::open(to.parent().unwrap())?.sync_all()?;
+    Ok(Some(to))
 }
 
 /// `psboot.counted=<file system UUID>:<path from its top>`: the file psboot renamed when it counted this boot.
@@ -179,24 +171,25 @@ mod tests {
     fn tries_for_the_next_one() {
         let t = tmp("tries");
         let (entries, deploy) = (t.join("boot/loader/entries"), t.join("ostree/deploy/default/deploy/ab.0"));
+        let entry = |name: &str, text: &str| fs::write(entries.join(name), format!("linux /vmlinuz\n{text}")).unwrap();
         fs::create_dir_all(&entries).unwrap();
         fs::create_dir_all(&deploy).unwrap();
         fs::create_dir_all(t.join("ostree/boot.1/default/cd")).unwrap();
         std::os::unix::fs::symlink("../../../deploy/default/deploy/ab.0", t.join("ostree/boot.1/default/cd/0"))
             .unwrap();
-        fs::write(entries.join("ostree-1.conf"), "options root=x ostree=/ostree/boot.1/default/cd/1\n").unwrap();
-        fs::write(entries.join("ostree-2.conf"), "options root=x ostree=/ostree/boot.1/default/cd/0\n").unwrap();
+        entry("ostree-1.conf", "options root=x ostree=/ostree/boot.1/default/cd/1\n");
+        entry("ostree-2.conf", "options root=x ostree=/ostree/boot.1/default/cd/0\n");
         let d = Deployment::Ostree(deploy.clone());
-        assert_eq!(add_tries_in(&entries, &d, &t, 0).unwrap(), None);
-        assert_eq!(add_tries_in(&entries, &d, &t, 3).unwrap(), Some(entries.join("ostree-2+3.conf")));
+        assert_eq!(add_tries_in(&t, &d, &t, 0).unwrap(), None);
+        assert_eq!(add_tries_in(&t, &d, &t, 3).unwrap(), Some(entries.join("ostree-2+3.conf")));
         assert!(entries.join("ostree-1.conf").is_file());
-        assert_eq!(add_tries_in(&entries, &d, &t, 3).unwrap(), None, "counted already");
+        assert_eq!(add_tries_in(&t, &d, &t, 3).unwrap(), None, "counted already");
         let c = Deployment::Composefs("c0ffee".into());
-        fs::write(entries.join("bootc_x-1.conf"), "options composefs=?c0ffee rw\n").unwrap();
-        assert_eq!(add_tries_in(&entries, &c, &t, 2).unwrap(), Some(entries.join("bootc_x-1+2.conf")));
-        fs::write(entries.join("bootc_x-2.conf"), "options rw composefs.digest=v1-sha512-12:beef\n").unwrap();
+        entry("bootc_x-1.conf", "options composefs=?c0ffee rw\n");
+        assert_eq!(add_tries_in(&t, &c, &t, 2).unwrap(), Some(entries.join("bootc_x-1+2.conf")));
+        entry("bootc_x-2.conf", "options rw composefs.digest=v1-sha512-12:beef\n");
         let v1 = Deployment::Composefs("beef".into());
-        assert_eq!(add_tries_in(&entries, &v1, &t, 3).unwrap(), Some(entries.join("bootc_x-2+3.conf")));
+        assert_eq!(add_tries_in(&t, &v1, &t, 3).unwrap(), Some(entries.join("bootc_x-2+3.conf")));
         fs::remove_dir_all(&t).unwrap();
     }
 
