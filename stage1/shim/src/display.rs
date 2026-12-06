@@ -261,8 +261,9 @@ unsafe fn asked(bp: u64) -> Option<&'static [u8]> {
     cmdline(bp).split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back().filter(|&m| m != b"edid")
 }
 
-/// A detailed timing descriptor's width, height and Hz; none for an interlaced one or another descriptor.
-fn dtd(d: &[u8]) -> Option<(u64, u64, u64)> {
+/// A detailed timing descriptor's width, height, Hz and pixel clock in kHz; none for an interlaced one or
+/// another descriptor.
+fn dtd(d: &[u8]) -> Option<(u64, u64, u64, u64)> {
     let b = |i: usize| *d.get(i).unwrap_or(&0) as u64;
     let clk = b(0) | b(1) << 8;
     if clk == 0 || d.len() < 18 || b(17) & 0x80 != 0 {
@@ -270,7 +271,7 @@ fn dtd(d: &[u8]) -> Option<(u64, u64, u64)> {
     }
     let (w, h) = (b(2) | b(4) >> 4 << 8, b(5) | b(7) >> 4 << 8);
     let total = (w + (b(3) | (b(4) & 15) << 8)) * (h + (b(6) | (b(7) & 15) << 8));
-    (total != 0).then(|| (w, h, (clk * 10_000 + total / 2) / total))
+    (total != 0).then(|| (w, h, (clk * 10_000 + total / 2) / total, clk * 10))
 }
 
 /// The CTA-861 data blocks of the EDID's extensions: tag (the extended tag + 8 for tag 7) and payload.
@@ -291,7 +292,7 @@ fn cta_blocks(edid: &[u8]) -> impl Iterator<Item = (u8, &[u8])> {
 }
 
 /// The EDID's timings as descriptors: the base block's, then the extensions'.
-fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64)> {
+fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64, u64)> {
     let base = edid.get(54..126).unwrap_or(&[]).chunks_exact(18);
     let ext = edid
         .chunks_exact(128)
@@ -302,7 +303,8 @@ fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64)> {
 }
 
 /// Whether the TV takes the mode: as a VIC or a timing, within its TMDS rate (an HDMI 1.x TV says it in its
-/// HDMI block, 2.x in its HDMI Forum one; 165 MHz without either, as Linux).
+/// HDMI block, 2.x in its HDMI Forum one; 165 MHz without either, as Linux). A mode without a VIC is the bridge's
+/// setting for one timing, so only a timing of its clock (Linux takes 241.5 and 241.7 MHz for 1440p).
 fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
     let mut tmds = 165_000;
     let mut vic = false;
@@ -315,7 +317,8 @@ fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
             _ => {}
         }
     }
-    (vic || dtds(edid).any(|d| d == (v[0], v[1], v[2]))) && v[4] <= tmds
+    let timing = dtds(edid).any(|d| (d.0, d.1, d.2) == (v[0], v[1], v[2]) && (v[3] != 0 || d.3.abs_diff(v[4]) <= 250));
+    (vic || timing) && v[4] <= tmds
 }
 
 /// The EDID's maker, product, preferred timing, and the table's modes it takes, into the log.
@@ -326,7 +329,7 @@ unsafe fn edid_log(log: &mut Log, edid: &[u8]) {
         log.b(b'@' + (maker >> k & 31) as u8);
     }
     log.s(" ").hex(le(edid, 10, 2), 4);
-    if let Some((w, h, hz)) = edid.get(54..72).and_then(dtd) {
+    if let Some((w, h, hz, _)) = edid.get(54..72).and_then(dtd) {
         log.s(", preferred ").dec(w).s("x").dec(h).s(" ").dec(hz).s(" Hz");
     }
     log.s(", takes");
@@ -348,7 +351,7 @@ fn pick(edid: &[u8]) -> Option<&'static str> {
         if !takes(edid, &v) {
             continue;
         }
-        if preferred == Some((v[0], v[1], v[2])) {
+        if preferred.is_some_and(|p| (p.0, p.1, p.2) == (v[0], v[1], v[2])) {
             return Some(name);
         }
         if best.is_none_or(|(_, b)| size(&v) > size(&b)) {
