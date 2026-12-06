@@ -190,8 +190,11 @@ pub fn load() -> Result<(), String> {
     };
     let args = with_param(&args, &param).unwrap_or(args);
     let kept = Path::new("/var").join(KEPT_CONNECTION);
-    let initrd = with_connection(&initrd, &kept, Path::new("/run/ps5boot-initrd.img"));
-    kexec::load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
+    let joined = Path::new("/run/ps5boot-initrd.img");
+    let loaded = kexec::load(&kernel, &with_connection(&initrd, &kept, joined), &args);
+    // The kernel has its copy: the Wi-Fi passphrases and link keys do not stay in a file.
+    let _ = fs::remove_file(joined);
+    loaded.map_err(|e| format!("kexec: {e}"))
 }
 
 /// Drops a kernel loaded earlier, so the reboot is the firmware's.
