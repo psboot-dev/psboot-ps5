@@ -46,7 +46,7 @@ fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     out.sync_all()
 }
 
-fn same(a: &Path, b: &Path) -> bool {
+pub fn same(a: &Path, b: &Path) -> bool {
     matches!((fs::read(a), fs::read(b)), (Ok(x), Ok(y)) if x == y)
 }
 

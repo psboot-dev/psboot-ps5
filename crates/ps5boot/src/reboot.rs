@@ -1,8 +1,12 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
+use crate::CONNECTION;
 use ps5_bootc_common::cmdline::{old, set};
 use psboot::{cmdline, kexec, log};
-use std::fs;
-use std::path::PathBuf;
+use psboot_core::cpio::{self, DIR, Entry, FILE};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 
 /// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become psboot.*
 /// for that start; None for `ps5`, a firmware reboot.
@@ -63,12 +67,36 @@ pub fn load() -> Result<(), String> {
         }
     };
     let args = with_param(&args, &param).unwrap_or(args);
+    let kept = Path::new("/var").join(crate::KEPT_CONNECTION);
+    let initrd = with_connection(&initrd, &kept, Path::new("/run/ps5boot-initrd.img"));
     kexec::load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
+}
+
+/// The initrd with what the loader handed over at the cold boot in front, as the loader puts it: psboot joins the
+/// PS5 OS's Wi-Fi and knows its pairings after a warm reboot too. In memory only.
+fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
+    let Ok(json) = fs::read(kept) else { return initrd.into() };
+    let archive =
+        cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(&CONNECTION[1..], FILE | 0o600, &json)]);
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(out)
+        .and_then(|mut f| f.write_all(&archive).and_then(|_| io::copy(&mut File::open(initrd)?, &mut f)));
+    match written {
+        Ok(_) => out.into(),
+        Err(e) => {
+            log!("{}: {e}; Wi-Fi is not handed over", out.display());
+            initrd.into()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::with_param;
+    use super::*;
 
     #[test]
     fn param() {
@@ -77,5 +105,22 @@ mod tests {
         assert_eq!(with_param("a psboot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a", " ps5\n"), None);
+    }
+
+    #[test]
+    fn connection_in_front() {
+        let d = std::env::temp_dir().join(format!("ps5boot-reboot-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (initrd, kept, out) = (d.join("initrd.img"), d.join("connection.json"), d.join("out.img"));
+        fs::write(&initrd, b"MZ rest").unwrap();
+        assert_eq!(with_connection(&initrd, &kept, &out), initrd, "nothing kept");
+        fs::write(&kept, br#"{"networks":[]}"#).unwrap();
+        let got = fs::read(with_connection(&initrd, &kept, &out)).unwrap();
+        // The shim finds the UKI right after the archive's end, as after the loader's.
+        let (archive, rest) = got.split_at(got.len() - 7);
+        assert!(rest == b"MZ rest" && archive.len() % 4 == 0);
+        let entries = cpio::read(archive).unwrap();
+        assert!(entries.iter().any(|e| e.name == "psboot/connection.json" && e.data == br#"{"networks":[]}"#));
+        fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -20,6 +20,9 @@ mod regtrace;
 
 const INSTALLER: &str = "/usr/bin/ps5-bootc-install";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
+/// The PS5 OS's pairings and Wi-Fi networks the loader handed to psboot; /var keeps them for warm reboots.
+pub const CONNECTION: &str = "/psboot/connection.json";
+pub const KEPT_CONNECTION: &str = "lib/ps5-bootc/connection.json";
 /// psboot.ps5.dump_display=1: the display registers from before amdgpu loaded.
 const DUMP: &str = "/tmp/display-psboot.txt";
 /// psboot.ps5.trace_display=1: amdgpu's register accesses as it lights the screen.
@@ -259,6 +262,10 @@ impl Plugin for Ps5 {
         if Path::new(BT_SYNC).exists() {
             firmware::keep(var, "the Bluetooth pairings", Path::new(BT_SYNC), "lib/ps5-bootc/ps5-bt-sync.json", 0o600);
             let _ = fs::remove_file(BT_SYNC);
+        }
+        let handed = Path::new(CONNECTION);
+        if handed.exists() && var.is_some_and(|v| !firmware::same(handed, &v.join(KEPT_CONNECTION))) {
+            firmware::keep(var, "the PS5 OS's pairings and Wi-Fi networks", handed, KEPT_CONNECTION, 0o600);
         }
         if let Some(i) = firmware::viola(var, &b.initrd) {
             b.initrd = i;
