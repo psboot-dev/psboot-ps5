@@ -1,6 +1,8 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
-use crate::{CONNECTION, next};
+use crate::firmware::KEPT_CONNECTION;
+use crate::next;
 use ps5_bootc_common::cmdline::{old, set};
+use ps5_bootc_common::root::{CONNECTION, STAGE1};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
@@ -52,10 +54,10 @@ pub fn load() -> Result<(), String> {
         None => {
             let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
             kernel = format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into();
-            initrd = "/usr/lib/ps5-boot/stage1.img".into();
+            initrd = Path::new("/").join(STAGE1);
             // The image the next boot starts: its menu, not the running one's.
             if let Some(n) = next::find() {
-                let stage1 = n.root.join("usr/lib/ps5-boot/stage1.img");
+                let stage1 = n.root.join(STAGE1);
                 match next::kernel(&n.root).filter(|_| stage1.is_file()) {
                     Some(k) => {
                         log!("the next deployment's stage-1: {}", n.root.display());
@@ -80,7 +82,7 @@ pub fn load() -> Result<(), String> {
         }
     };
     let args = with_param(&args, &param).unwrap_or(args);
-    let kept = Path::new("/var").join(crate::KEPT_CONNECTION);
+    let kept = Path::new("/var").join(KEPT_CONNECTION);
     let initrd = with_connection(&initrd, &kept, Path::new("/run/ps5boot-initrd.img"));
     kexec::load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
 }
@@ -89,8 +91,7 @@ pub fn load() -> Result<(), String> {
 /// PS5 OS's Wi-Fi and knows its pairings after a warm reboot too. In memory only.
 fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
     let Ok(json) = fs::read(kept) else { return initrd.into() };
-    let archive =
-        cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(&CONNECTION[1..], FILE | 0o600, &json)]);
+    let archive = cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)]);
     let written = fs::OpenOptions::new()
         .write(true)
         .create(true)
