@@ -2,7 +2,7 @@
 //! (`x+3.conf`), psboot takes one off at each boot (`x+2-1.conf`) and boots another entry first once none are
 //! left, and `ps5boot bless`, after boot-complete.target, takes the counter off. systemd-bless-boot can't: it
 //! leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
-use crate::next::{self, Deployment, Next};
+use crate::next::{self, Deployment, ENTRIES, Next};
 use crate::reboot;
 use ps5_bootc_common::bls;
 use psboot::log;
@@ -12,8 +12,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-/// bootc's entries: ostree's /boot, or composefs' ESP mounted there.
-const ENTRIES: &str = "/boot/loader/entries";
 const TRIES: u32 = 3;
 /// Where `ps5boot bless` mounts the file system psboot.counted= names.
 const MNT: &str = "/run/ps5boot-bless";
@@ -196,6 +194,9 @@ mod tests {
         let c = Deployment::Composefs("c0ffee".into());
         fs::write(entries.join("bootc_x-1.conf"), "options composefs=?c0ffee rw\n").unwrap();
         assert_eq!(add_tries_in(&entries, &c, &t, 2).unwrap(), Some(entries.join("bootc_x-1+2.conf")));
+        fs::write(entries.join("bootc_x-2.conf"), "options rw composefs.digest=v1-sha512-12:beef\n").unwrap();
+        let v1 = Deployment::Composefs("beef".into());
+        assert_eq!(add_tries_in(&entries, &v1, &t, 3).unwrap(), Some(entries.join("bootc_x-2+3.conf")));
         fs::remove_dir_all(&t).unwrap();
     }
 
