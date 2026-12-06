@@ -5,7 +5,7 @@
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
-//! psboot.ps5.shim_mode=<mode>; without an EDID, the recipe's.
+//! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::{TSC_KHZ, bar, bgrt, led, ms, pci32, send, take};
@@ -997,6 +997,9 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                         ms(1);
                     }
                     if icc.edid_n == 0 {
+                        // What every HDMI TV takes, not the recipe's 4K.
+                        mode.load(b"1080p60");
+                        icc.video = mode.video;
                         log.at().s("no EDID in ").dec(wait).s(" ms:");
                     } else {
                         let edid = &icc.edid[..icc.edid_n];
