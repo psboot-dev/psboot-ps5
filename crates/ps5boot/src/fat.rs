@@ -1,8 +1,8 @@
 //! The FAT with the boot files: every root's entries there, for the payload; the ESP for Linux.
 use crate::firmware;
-use ps5_bootc_common::entries;
 use ps5_bootc_common::probe::probe;
 use ps5_bootc_common::root::{Disks, Sysfs};
+use ps5_bootc_common::{entries, initrd_in};
 use psboot::Boot;
 use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
 use psboot::log;
@@ -23,9 +23,10 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
         if mount_at(&dev, FAT, libc::MS_RDONLY).is_err() {
             continue;
         }
-        let dir = ["", "PS5/Linux"]
-            .into_iter()
-            .find(|d| ["bzImage", "initrd.img"].iter().all(|f| Path::new(FAT).join(d).join(f).is_file()));
+        let dir = ["", "PS5/Linux"].into_iter().find(|d| {
+            let at = Path::new(FAT).join(d);
+            at.join("bzImage").is_file() && initrd_in(&at).is_file()
+        });
         if let Some(d) = dir {
             let name = spec(&dev, parts.iter().find(|p| p.dev == dev), &f);
             return Some((dev, d, name));

@@ -2,6 +2,7 @@
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
 use ps5_bootc_common::cmdline::{old, set};
+use ps5_bootc_common::initrd_in;
 use ps5_bootc_common::root::{CONNECTION, INSTALLER, STAGE1};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
@@ -64,7 +65,7 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
 
 /// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay.
 pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) {
-    let files = [b.join("bzImage"), b.join("initrd.img"), new.0.clone(), new.1.clone()];
+    let files = [b.join("bzImage"), initrd_in(b), new.0.clone(), new.1.clone()];
     if !files.iter().all(|f| f.is_file()) {
         return;
     }
@@ -107,7 +108,7 @@ pub fn load() -> Result<(), String> {
         log!("reboot ps5: firmware reboot");
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
-    let (mut kernel, mut initrd) = (b.join("bzImage"), b.join("initrd.img"));
+    let (mut kernel, mut initrd) = (b.join("bzImage"), initrd_in(&b));
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
     let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),

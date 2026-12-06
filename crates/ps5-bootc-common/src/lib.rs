@@ -15,7 +15,7 @@ pub mod udev;
 
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Sony's Salina, the PS5's south bridge, is on the PCI bus.
 pub fn is_ps5() -> bool {
@@ -54,11 +54,33 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     r
 }
 
+/// psboot's UKI on a FAT, where UEFI looks for a boot loader and bootctl lists it; the loader (uefi-initrd.patch)
+/// takes it beside bzImage when there is no initrd.img.
+pub const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
+
+/// The initrd the loader starts beside bzImage in `dir`: initrd.img, else the UKI.
+pub fn initrd_in(dir: &Path) -> PathBuf {
+    let img = dir.join("initrd.img");
+    if img.is_file() || !dir.join(UKI).is_file() { img } else { dir.join(UKI) }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn part_path() {
         assert_eq!(super::part_path("/dev/nvme0n1", 2), "/dev/nvme0n1p2");
         assert_eq!(super::part_path("/dev/sda", 1), "/dev/sda1");
+    }
+
+    #[test]
+    fn initrd_in() {
+        let d = std::env::temp_dir().join(format!("ps5-initrd-in-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(super::initrd_in(&d), d.join("initrd.img"));
+        super::replace(&d.join(super::UKI), b"MZ").unwrap();
+        assert_eq!(super::initrd_in(&d), d.join(super::UKI));
+        std::fs::write(d.join("initrd.img"), b"installer").unwrap();
+        assert_eq!(super::initrd_in(&d), d.join("initrd.img"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

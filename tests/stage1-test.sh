@@ -384,6 +384,11 @@ load -v "$W/efi:/boot/efi:ro"
 expect "load: the FAT's kernel, stage-1 and arguments" \
     "^-l /boot/efi/bzImage --initrd=/boot/efi/initrd.img --command-line=a=1 b c\$"
 if grep -q '^-e' "$W/kexec.log"; then echo "FAIL load: kexec -e ran"; fail=1; fi
+mkdir -p "$W/efi/EFI/BOOT"
+mv "$W/efi/initrd.img" "$W/efi/EFI/BOOT/BOOTX64.EFI"
+load -v "$W/efi:/boot/efi:ro"
+expect "load: the UKI in EFI/BOOT without initrd.img" \
+    "^-l /boot/efi/bzImage --initrd=/boot/efi/EFI/BOOT/BOOTX64.EFI --command-line=a=1 b c\$"
 load
 if [ -e "$W/kexec.log" ]; then echo "FAIL load without a FAT: kexec ran"; fail=1; else echo "ok   load without a FAT: nothing loaded"; fi
 
