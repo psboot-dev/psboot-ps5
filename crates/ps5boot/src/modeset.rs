@@ -1,0 +1,196 @@
+//! psboot.ps5.trace_modes=1: in one boot, the screen set to each mode below in turn, a register and ICC
+//! trace of each (regtrace), for the shim's mode table. Through DRM's legacy mode setting, on a black buffer.
+use crate::regtrace;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::Duration;
+
+/// Width, height, refresh; the last one is the mode the screen had, so its trace is a mode set too.
+const MODES: [(u16, u16, u32); 4] = [(1920, 1080, 60), (1280, 720, 60), (1920, 1080, 120), (3840, 2160, 60)];
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ModeInfo {
+    clock: u32,
+    h: [u16; 5],
+    v: [u16; 5],
+    vrefresh: u32,
+    flags: u32,
+    kind: u32,
+    name: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct CardRes {
+    fbs: u64,
+    crtcs: u64,
+    connectors: u64,
+    encoders: u64,
+    n: [u32; 4],
+    size: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Connector {
+    encoders: u64,
+    modes: u64,
+    props: u64,
+    prop_values: u64,
+    count_modes: u32,
+    count_props: u32,
+    count_encoders: u32,
+    encoder_id: u32,
+    connector_id: u32,
+    kind: [u32; 2],
+    connection: u32,
+    mm: [u32; 2],
+    subpixel: u32,
+    pad: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Encoder {
+    id: u32,
+    kind: u32,
+    crtc_id: u32,
+    possible_crtcs: u32,
+    possible_clones: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Crtc {
+    connectors: u64,
+    count_connectors: u32,
+    crtc_id: u32,
+    fb_id: u32,
+    x: u32,
+    y: u32,
+    gamma_size: u32,
+    mode_valid: u32,
+    mode: ModeInfo,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Dumb {
+    height: u32,
+    width: u32,
+    bpp: u32,
+    flags: u32,
+    handle: u32,
+    pitch: u32,
+    size: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Fb {
+    fb_id: u32,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    bpp: u32,
+    depth: u32,
+    handle: u32,
+}
+
+// The kernel's struct sizes (drm_mode.h), which the ioctl numbers carry.
+const _: () = assert!(size_of::<ModeInfo>() == 68 && size_of::<CardRes>() == 64 && size_of::<Connector>() == 80);
+const _: () = assert!(size_of::<Encoder>() == 20 && size_of::<Crtc>() == 104 && size_of::<Dumb>() == 32);
+const _: () = assert!(size_of::<Fb>() == 28 && iowr::<Crtc>(0xa2) == 0xc068_64a2);
+
+const fn iowr<T>(nr: u64) -> u64 {
+    3 << 30 | (size_of::<T>() as u64) << 16 | (b'd' as u64) << 8 | nr
+}
+
+fn ioctl<T>(f: &File, req: u64, arg: &mut T) -> io::Result<()> {
+    if unsafe { libc::ioctl(f.as_raw_fd(), req as _, arg as *mut T) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Each mode the connected screen has, with its trace kept as amdgpu-<w>x<h>@<r>.txt by keep.
+pub fn trace(keep: impl Fn(&Path, &str)) -> io::Result<()> {
+    let f = OpenOptions::new().read(true).write(true).open("/dev/dri/card0")?;
+    let mut res = CardRes::default();
+    ioctl(&f, iowr::<CardRes>(0xa0), &mut res)?;
+    let (mut crtcs, mut conns) = (vec![0u32; res.n[1] as usize], vec![0u32; res.n[2] as usize]);
+    res = CardRes { crtcs: crtcs.as_mut_ptr() as u64, connectors: conns.as_mut_ptr() as u64, ..Default::default() };
+    res.n[1] = crtcs.len() as u32;
+    res.n[2] = conns.len() as u32;
+    ioctl(&f, iowr::<CardRes>(0xa0), &mut res)?;
+    for id in conns {
+        let mut c = Connector { connector_id: id, ..Default::default() };
+        ioctl(&f, iowr::<Connector>(0xa7), &mut c)?;
+        if c.connection != 1 || c.count_modes == 0 {
+            continue;
+        }
+        let mut modes = vec![ModeInfo::default(); c.count_modes as usize];
+        let mut encs = vec![0u32; c.count_encoders as usize];
+        c = Connector {
+            connector_id: id,
+            modes: modes.as_mut_ptr() as u64,
+            count_modes: modes.len() as u32,
+            encoders: encs.as_mut_ptr() as u64,
+            count_encoders: encs.len() as u32,
+            ..Default::default()
+        };
+        ioctl(&f, iowr::<Connector>(0xa7), &mut c)?;
+        let mut e = Encoder { id: c.encoder_id, ..Default::default() };
+        ioctl(&f, iowr::<Encoder>(0xa6), &mut e)?;
+        let crtc = match e.crtc_id {
+            0 => crtcs.iter().enumerate().find(|(i, _)| e.possible_crtcs & 1 << i != 0).map(|(_, &c)| c).unwrap_or(0),
+            c => c,
+        };
+        let mut dumb = Dumb { width: 3840, height: 2160, bpp: 32, ..Default::default() };
+        ioctl(&f, iowr::<Dumb>(0xb2), &mut dumb)?;
+        for (w, h, r) in MODES {
+            // Progressive only.
+            let Some(m) = modes.iter().find(|m| m.h[0] == w && m.v[0] == h && m.vrefresh == r && m.flags & 0x10 == 0)
+            else {
+                psboot::log!("trace_modes: no {w}x{h}@{r}");
+                continue;
+            };
+            let mut fb = Fb {
+                width: w as u32,
+                height: h as u32,
+                pitch: dumb.pitch,
+                bpp: 32,
+                depth: 24,
+                handle: dumb.handle,
+                ..Default::default()
+            };
+            ioctl(&f, iowr::<Fb>(0xae), &mut fb)?;
+            let mut set = Crtc {
+                connectors: &id as *const u32 as u64,
+                count_connectors: 1,
+                crtc_id: crtc,
+                fb_id: fb.fb_id,
+                mode_valid: 1,
+                mode: *m,
+                ..Default::default()
+            };
+            regtrace::start()?;
+            let r2 = ioctl(&f, iowr::<Crtc>(0xa2), &mut set);
+            // The bridge's events (HDCP, relink) come over the next seconds.
+            sleep(Duration::from_secs(5));
+            let name = format!("{w}x{h}@{r}");
+            let tmp = PathBuf::from(format!("/tmp/amdgpu-{name}.txt"));
+            regtrace::stop(&tmp)?;
+            psboot::log!("trace_modes: {name}: {}", r2.as_ref().map_or_else(|e| e.to_string(), |_| "set".into()));
+            keep(&tmp, &name);
+            let mut id = fb.fb_id;
+            let _ = ioctl(&f, iowr::<u32>(0xaf), &mut id);
+        }
+        return Ok(());
+    }
+    Err(io::Error::other("no connected screen"))
+}
