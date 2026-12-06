@@ -771,7 +771,7 @@ impl Icc {
         while !got && _rdtsc() - sent < 12_000 * TSC_KHZ as u64 {
             match take(self.db, self.mb, &mut self.buf[..TAKEN]) {
                 0 => ms(1),
-                1 => self.noted(log),
+                1 => self.noted(log, false),
                 _ => {
                     reply.copy_from_slice(&self.buf[..16]);
                     got = true;
@@ -807,7 +807,7 @@ impl Icc {
         for _ in 0..8 {
             match take(self.db, self.mb, &mut self.buf[..TAKEN]) {
                 0 => break,
-                1 => self.noted(log),
+                1 => self.noted(log, true),
                 _ => {
                     log.at().s("a late reply");
                 }
@@ -838,8 +838,10 @@ impl Icc {
         edid
     }
 
-    /// A notification in buf: logged, its event kept for notes(), an EDID (event 2: its size, then it) kept.
-    unsafe fn noted(&mut self, log: &mut Log) {
+    /// A notification in buf: logged, an EDID (event 2: its size, then it) kept, and with `act` its event for
+    /// notes(). While a reply is awaited, as before, only the EDID: notes() acting on events taken then (an unmute,
+    /// the replug steps) is untried.
+    unsafe fn noted(&mut self, log: &mut Log, act: bool) {
         log.at().s("notification ");
         for &b in &self.buf[..24] {
             log.hex(b as u64, 2);
@@ -848,14 +850,14 @@ impl Icc {
             return;
         }
         match self.buf[13] {
-            4 => self.hdcp = true,
+            4 => self.hdcp |= act,
             2 => {
                 let n = (u16::from_le_bytes([self.buf[14], self.buf[15]]) as usize).min(self.edid.len());
                 if n >= 128 {
                     self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
                     // The bridge's flags (HDCP 2.2, the FRL rate) in place of the header's 00.
                     self.edid[0] = 0;
-                    (self.edid_n, self.new_edid) = (n, true);
+                    (self.edid_n, self.new_edid) = (n, self.new_edid || act);
                 }
             }
             _ => {}

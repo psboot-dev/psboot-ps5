@@ -106,7 +106,7 @@ unsafe fn ms(n: u64) {
     }
 }
 
-/// Takes what the controller sent, its first bytes into out: 2 for a reply, 1 for a notification, else 0.
+/// Takes what the controller sent, as much as fits into out: 2 for a reply, 1 for a notification, else 0.
 #[inline(always)]
 unsafe fn take(db: u64, mb: u64, out: &mut [u8]) -> u8 {
     let mut st = r::<u32>(db + 0x14);
@@ -121,7 +121,9 @@ unsafe fn take(db: u64, mb: u64, out: &mut [u8]) -> u8 {
         return 0;
     }
     let ty = r::<u16>(mb + 0x800 + 2);
-    for (i, b) in out.iter_mut().enumerate() {
+    // Its length, at least a notification's head.
+    let n = (r::<u16>(mb + 0x800 + 8) as usize).max(24);
+    for (i, b) in out.iter_mut().take(n).enumerate() {
         *b = r(mb + 0x800 + i as u64);
     }
     w(mb + 0xff0, 0u16);
