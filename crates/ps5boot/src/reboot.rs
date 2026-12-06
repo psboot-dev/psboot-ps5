@@ -1,6 +1,6 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use crate::firmware::KEPT_CONNECTION;
-use crate::next;
+use crate::{count, next};
 use ps5_bootc_common::cmdline::{old, set};
 use ps5_bootc_common::root::{CONNECTION, INSTALLER, STAGE1};
 use psboot::{cmdline, kexec, log};
@@ -38,13 +38,14 @@ fn powering_off(jobs: &str) -> bool {
     started(&["poweroff.target", "halt.target"]) && !started(&["reboot.target", "kexec.target"])
 }
 
-/// The kernel and stage-1 of the deployment the next boot starts: the staged or queued rollback one's, else
-/// the running one's. The returned Next keeps a composefs one mounted.
-fn running() -> (PathBuf, PathBuf) {
+/// The running deployment's kernel and stage-1.
+pub fn running() -> (PathBuf, PathBuf) {
     let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     (format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into(), Path::new("/").join(STAGE1))
 }
 
+/// The kernel and stage-1 of the deployment the next boot starts: the staged or queued rollback one's, else
+/// the running one's. The returned Next keeps a composefs one mounted.
 fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
     let running = running();
     let Some(n) = next::find() else { return (running.0, running.1, None) };
@@ -61,35 +62,41 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
     }
 }
 
-/// The FAT's boot files follow the deployment the next boot starts, as a bootloader update would, when they are
-/// the running one's: the next cold boot starts the same stage-1 as a warm reboot. Others (a test build) stay.
-fn update_fat(b: &Path, kernel: &Path, stage1: &Path, running: &(PathBuf, PathBuf)) {
-    if !(b.join("bzImage").is_file() && b.join("initrd.img").is_file() && kernel.is_file() && stage1.is_file()) {
+/// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay.
+pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) {
+    let files = [b.join("bzImage"), b.join("initrd.img"), new.0.clone(), new.1.clone()];
+    if !files.iter().all(|f| f.is_file()) {
         return;
     }
     let installer = Path::new("/").join(INSTALLER);
-    let args = [b, kernel, stage1, &running.0, &running.1];
+    let args = [b, &new.0, &new.1, &was.0, &was.1];
     match Command::new(&installer).arg("boot-files").args(args).status() {
         Ok(s) if s.success() => {}
         r => log!("{}: boot files not updated: {r:?}", b.display()),
     }
 }
 
-/// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a
-/// firmware reboot, back to the PS5 OS. A poweroff loads nothing. Either way the FAT's boot files are updated.
-pub fn load() -> Result<(), String> {
-    // Where ps5-boot-efi mounts the ESP: /boot on composefs.
-    let b = match std::env::var("PS5BOOT_EFI") {
+/// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
+pub fn fat_dir() -> PathBuf {
+    match std::env::var("PS5BOOT_EFI") {
         Ok(b) => PathBuf::from(b),
         Err(_) => ["/boot/efi", "/boot"]
             .into_iter()
             .map(PathBuf::from)
             .find(|b| b.join("bzImage").is_file())
             .unwrap_or("/boot/efi".into()),
-    };
-    // _next keeps the next deployment mounted until the kernel is loaded.
-    let (next_kernel, next_stage1, _next) = next_boot();
-    update_fat(&b, &next_kernel, &next_stage1, &running());
+    }
+}
+
+/// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a firmware reboot, back to the
+/// PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
+pub fn load() -> Result<(), String> {
+    let b = fat_dir();
+    // next keeps the next deployment mounted until the kernel is loaded.
+    let (next_kernel, next_stage1, next) = next_boot();
+    if let Some(n) = &next {
+        count::add_tries(n);
+    }
     let jobs = Command::new("systemctl").args(["list-jobs", "--no-legend", "--no-pager"]).output();
     if jobs.is_ok_and(|o| powering_off(&String::from_utf8_lossy(&o.stdout))) {
         log!("powering off: no kernel to load");

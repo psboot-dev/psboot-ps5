@@ -118,6 +118,23 @@ run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1"
 expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
 expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
 
+# A deployment not blessed yet: its boot counted, without EFI variables too (none here: the host's are
+# hidden), and the file renamed named on the kernel's command line for `ps5boot bless`.
+mount "$LOOP" "$W/mnt"
+mv "$B/loader/entries/ostree-2.conf" "$B/loader/entries/ostree-2+3.conf"
+umount "$W/mnt"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" --tmpfs /sys/firmware
+expect "counted entry kernel" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+expect "counted boot named" "psboot.counted=$(blkid -s UUID -o value "$LOOP"):/boot/loader.*/entries/ostree-2+2-1.conf"
+mount "$LOOP" "$W/mnt"
+if [ -e "$B/loader/entries/ostree-2+2-1.conf" ]; then
+    echo "ok   counted entry renamed"
+    mv "$B/loader/entries/ostree-2+2-1.conf" "$B/loader/entries/ostree-2.conf"
+else
+    echo "FAIL counted entry: $(ls "$B/loader/entries")"; fail=1
+fi
+umount "$W/mnt"
+
 # A cmdline.txt from before the options were psboot.<key>.
 run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1 quiet"
 expect "ps5boot.<key> read as psboot.<key>, not passed on" \

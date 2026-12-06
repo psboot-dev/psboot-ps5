@@ -1,5 +1,6 @@
 //! The deployment the next boot starts, when it is not the running one (`bootc upgrade` staged one, or a
-//! rollback is queued): a warm reboot kexecs its kernel and stage-1, so the menu is the new image's.
+//! rollback is queued): a warm reboot kexecs its kernel and stage-1, so the menu is the new image's. And the
+//! one booted before this one, whose boot files the FAT may still have.
 use psboot::log;
 use serde_json::Value;
 use std::fs;
@@ -9,7 +10,7 @@ use std::process::Command;
 const MNT: &str = "/run/ps5boot-next";
 
 #[derive(Debug, PartialEq)]
-enum Deployment {
+pub enum Deployment {
     /// Its checkout, under /sysroot.
     Ostree(PathBuf),
     /// Its EROFS image's digest, in /sysroot/composefs.
@@ -19,13 +20,16 @@ enum Deployment {
 /// From `bootc status --json`.
 fn pick(status: &Value) -> Option<Deployment> {
     let s = &status["status"];
-    let entry = if s["rollbackQueued"].as_bool() == Some(true) {
-        &s["rollback"]
+    if s["rollbackQueued"].as_bool() == Some(true) {
+        deployment(&s["rollback"])
     } else if s["staged"]["downloadOnly"].as_bool() != Some(true) {
-        &s["staged"]
+        deployment(&s["staged"])
     } else {
-        return None;
-    };
+        None
+    }
+}
+
+fn deployment(entry: &Value) -> Option<Deployment> {
     let o = &entry["ostree"];
     if let (Some(root), Some(sum), Some(serial)) =
         (o["stateroot"].as_str(), o["checksum"].as_str(), o["deploySerial"].as_u64())
@@ -39,6 +43,7 @@ fn pick(status: &Value) -> Option<Deployment> {
 /// The next deployment's root while it lives: a composefs image is mounted (its metadata, then an overlay with
 /// the objects as its data) and unmounted when dropped.
 pub struct Next {
+    pub deployment: Deployment,
     pub root: PathBuf,
     mounts: Vec<PathBuf>,
 }
@@ -57,14 +62,30 @@ fn mount(args: &[&str], at: &Path) -> bool {
 }
 
 pub fn find() -> Option<Next> {
+    open(pick(&status()?)?, "next")
+}
+
+/// The rollback deployment: before a new one is blessed, the one booted before it.
+pub fn previous() -> Option<Next> {
+    open(deployment(&status()?["status"]["rollback"])?, "previous")
+}
+
+fn status() -> Option<Value> {
     let out = Command::new("bootc").args(["status", "--json"]).output().ok()?;
-    let status: Value = serde_json::from_slice(&out.stdout).ok()?;
-    match pick(&status)? {
-        Deployment::Ostree(root) => root.is_dir().then_some(Next { root, mounts: vec![] }),
+    serde_json::from_slice(&out.stdout).ok()
+}
+
+fn open(deployment: Deployment, name: &str) -> Option<Next> {
+    match &deployment {
+        Deployment::Ostree(root) => {
+            let root = root.clone();
+            root.is_dir().then_some(Next { deployment, root, mounts: vec![] })
+        }
         Deployment::Composefs(d) => {
             let image = format!("/sysroot/composefs/images/{d}");
-            let (meta, root) = (Path::new(MNT).join("meta"), Path::new(MNT).join("root"));
-            let mut next = Next { root: root.clone(), mounts: vec![] };
+            let at = Path::new(MNT).join(name);
+            let (meta, root) = (at.join("meta"), at.join("root"));
+            let mut next = Next { deployment, root: root.clone(), mounts: vec![] };
             if !mount(&["-t", "erofs", "-o", "ro,loop", &image], &meta) {
                 log!("{image}: not mounted");
                 return None;

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod count;
 mod display_debug;
 mod fat;
 mod firmware;
@@ -45,12 +46,18 @@ static PS5: Ps5 = Ps5 { efi: OnceLock::new() };
 fn main() {
     psboot::set_name(PREFIX);
     // A command line from before the options were psboot.<key>. Nothing else runs yet.
-    if let Some((now, old)) = cmdline::renamed(&psboot_core::kernel_cmdline()) {
+    let mut line = psboot_core::kernel_cmdline();
+    if let Some((now, old)) = cmdline::renamed(&line) {
         if !old.is_empty() {
             log!("{} read as psboot.<key>", old.join(" "));
         }
-        unsafe { std::env::set_var("PSBOOT_CMDLINE", now) };
+        line = now;
     }
+    // Boots are counted also without EFI variables (warm reboots): `ps5boot bless` marks them good.
+    if cmdline::get(&line, "psboot.count").is_none() {
+        line.push_str(" psboot.count=always");
+    }
+    unsafe { std::env::set_var("PSBOOT_CMDLINE", line) };
     ps5_bootc_common::gpt::also_at(ps5_bootc_common::gpt::PS5_HEADER_LBA);
     match std::env::args().nth(1).as_deref() {
         Some("dump-display") => {
@@ -58,6 +65,8 @@ fn main() {
             return regdump::dump(Path::new(&to)).unwrap_or_else(|e| fail(format!("dump-display: {e}")));
         }
         Some("load") => return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec"))),
+        Some("bless") => return count::bless().unwrap_or_else(|e| fail(format!("bless: {e}"))),
+        Some("health") => return count::health().unwrap_or_else(|e| fail(format!("health: {e}"))),
         _ => {}
     }
     ui::pad::add(PAD);
