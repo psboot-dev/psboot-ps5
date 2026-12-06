@@ -1,0 +1,7 @@
+# Modules psboot's network loads (wired by DHCP, Wi-Fi through wpa_supplicant with the PS5 OS's networks).
+mts         # the PS5's ethernet
+ccm         # Wi-Fi keys (CCMP): mac80211 asks the crypto API, and no modprobe here
+cmac        # Wi-Fi management frame keys (PMF)
+mt7921e     # Wi-Fi of the PS5 Slim (MediaTek MT7961)
+mt7925e     # Wi-Fi of the PS5 Pro (MediaTek MT7925)
+moal        nxp/pcieuartiw620*   # Wi-Fi of the first PS5 (NXP IW620); the loader passes its firmware

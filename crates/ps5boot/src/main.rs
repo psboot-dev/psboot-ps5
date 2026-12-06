@@ -71,8 +71,14 @@ fn main() {
     psboot::run("ps5-bootc", plugins)
 }
 
+/// Wi-Fi's drivers are the network's.
 fn list(group: &str) -> String {
-    format!("{}.list", if group == "menu" { "stage1" } else { group })
+    let name = match group {
+        "menu" => "stage1",
+        "wifi" => "net",
+        g => g,
+    };
+    format!("{name}.list")
 }
 
 fn run_installer(root: &str) -> bool {
@@ -166,7 +172,7 @@ impl Plugin for Ps5 {
         install_conf().is_some() || !self.has_modules("menu")
     }
 
-    /// stage1.list for the menu, bt.list for Bluetooth; none for the network.
+    /// stage1.list for the menu, bt.list for Bluetooth, net.list for the network and Wi-Fi.
     fn has_modules(&self, group: &str) -> bool {
         Path::new(ps5_bootc_common::kmod::DIR).join(list(group)).exists()
     }

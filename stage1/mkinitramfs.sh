@@ -100,22 +100,28 @@ add_modules() { # <list> <name in /modules>
 }
 add_modules /src/stage1/modules stage1.list "${3:-none}"
 add_modules /src/stage1/modules.bt bt.list "${3:-none}"
+add_modules /src/stage1/modules.net net.list "${3:-none}"
+# psboot's Wi-Fi runs it from /usr/sbin.
+apk add --no-cache wpa_supplicant wireless-regdb >/dev/null
+p="$(command -v wpa_supplicant)" || { echo "no wpa_supplicant" >&2; exit 1; }
+copy_bin "$R" "$p"
+[ -e "$R/usr/sbin/wpa_supplicant" ] || { mkdir -p "$R/usr/sbin" && ln -s "$p" "$R/usr/sbin/wpa_supplicant"; }
+mkdir -p "$R/lib/firmware"
+for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
+    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
+done
+[ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 pack "$R" "$1"
 
 [ -n "${2:-}" ] || exit 0
 
 build ps5-bootc-install
-apk add --no-cache e2fsprogs e2fsprogs-extra wpa_supplicant wireless-regdb \
-    linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-for b in e2fsck tune2fs resize2fs wpa_supplicant; do
+apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null
+for b in e2fsck tune2fs resize2fs; do
     p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
     copy_bin "$R" "$p"
 done
-mkdir -p "$R/etc" "$R/usr/bin" "$R/tmp" "$R/lib/firmware"
-for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
-    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
-done
-[ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
+mkdir -p "$R/etc" "$R/usr/bin" "$R/tmp"
 ln -s /proc/mounts "$R/etc/mtab"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "$T/ps5-bootc-install" "$d/"
