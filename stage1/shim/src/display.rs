@@ -737,6 +737,9 @@ struct Icc {
     /// Seen and not yet handled: event 4 (HDCP failed), event 2 (the EDID).
     hdcp: bool,
     new_edid: bool,
+    /// Unplugged (event 1) and its EDID not back yet; when the last notification came (TSC).
+    unplugged: bool,
+    last: u64,
     /// The last EDID, its byte 0 (the bridge's) put back.
     edid: [u8; 512],
     edid_n: usize,
@@ -849,8 +852,13 @@ impl Icc {
         if self.buf[1] != 0x10 {
             return;
         }
+        self.last = _rdtsc();
+        if self.buf[13] == 2 {
+            self.unplugged = false;
+        }
         match self.buf[13] {
             4 => self.hdcp |= act,
+            1 => self.unplugged = true,
             2 => {
                 let n = (u16::from_le_bytes([self.buf[14], self.buf[15]]) as usize).min(self.edid.len());
                 if n >= 128 {
@@ -898,6 +906,8 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         video: mode.video,
         hdcp: false,
         new_edid: false,
+        unplugged: false,
+        last: 0,
         edid: [0; 512],
         edid_n: 0,
         buf: [0; 0x7f0],
@@ -1065,15 +1075,18 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     }
     log.at().s("replayed ").dec(i).s(" steps, ").dec(differ).s(" AUX replies unlike the trace, ");
     log.dec(icc.rejected).s(" ICC messages rejected");
-    // The bridge relinks after stopHdcpHw: its events handled until 0.5 s after the EDID is back, at most 10 s.
+    // The bridge may relink after stopHdcpHw (unplug, then the EDID): its events handled until 1 s passes with
+    // none and no unplug pending, at most 10 s.
     if ok && fb != 0 && pitch != 0 && w != 0 && h != 0 {
-        let (hold, mut end) = (_rdtsc(), 10_000);
-        while _rdtsc() - hold < end * TSC_KHZ as u64 {
-            if icc.notes(&mut log) {
-                end = end.min((_rdtsc() - hold) / TSC_KHZ as u64 + 500);
-            }
+        let hold = _rdtsc();
+        icc.last = icc.last.max(hold);
+        while _rdtsc() - hold < 10_000 * TSC_KHZ as u64
+            && (icc.unplugged || _rdtsc() - icc.last < 1000 * TSC_KHZ as u64)
+        {
+            icc.notes(&mut log);
             ms(1);
         }
+        log.at().s("hold ended");
     }
     // spcie's probe turned the bridge's events on (sceControlHdmiEvent(1)); until Linux takes them, off.
     log.at().s("HDMI events off");
