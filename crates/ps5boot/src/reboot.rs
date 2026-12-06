@@ -34,7 +34,7 @@ pub fn load() -> Result<(), String> {
     let param = fs::read_to_string("/run/systemd/reboot-param").unwrap_or_default();
     if with_param("", &param).is_none() {
         log!("reboot ps5: firmware reboot");
-        return Ok(());
+        return unload().map_err(|e| format!("kexec unload: {e}"));
     }
     // Where ps5-boot-efi mounts the ESP: /boot on composefs.
     let b = match std::env::var("PS5BOOT_EFI") {
@@ -85,6 +85,13 @@ pub fn load() -> Result<(), String> {
     let kept = Path::new("/var").join(KEPT_CONNECTION);
     let initrd = with_connection(&initrd, &kept, Path::new("/run/ps5boot-initrd.img"));
     kexec::load(&kernel, &initrd, &args).map_err(|e| format!("kexec: {e}"))
+}
+
+/// Drops a kernel loaded earlier, so the reboot is the firmware's.
+fn unload() -> io::Result<()> {
+    const KEXEC_FILE_UNLOAD: libc::c_ulong = 1;
+    let r = unsafe { libc::syscall(libc::SYS_kexec_file_load, -1, -1, 0, std::ptr::null::<u8>(), KEXEC_FILE_UNLOAD) };
+    if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 /// The initrd with what the loader handed over at the cold boot in front, as the loader puts it: psboot joins the
