@@ -1,11 +1,9 @@
 #!/bin/bash
-# stage1/init and the initramfs' ps5boot (/bin/psboot) in an Alpine container with a stub
+# The initramfs' init (psboot-build's) and ps5boot (/bin/psboot) in an Alpine container with a stub
 # kexec (no CAP_SYS_BOOT).
 # Usage: sudo tests/stage1-test.sh <initrd.img from stage1/build.sh>
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(dirname "$HERE")"
 PODMAN="${PODMAN:-podman}"
 LABEL="ps5t$$"
 W="$(mktemp -d)"
@@ -23,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$W/initrd"
-zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet '*bin/psboot')
+zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet init '*bin/psboot')
 
 # ostree layout with /boot on the root filesystem. Two deployments: the
 # default one has the higher version. Paths carry the /boot prefix, as
@@ -80,7 +78,7 @@ chmod +x "$W/kexec"
 # One pass: the shell gets no input here, and its end would start ps5boot again. What it prints stays on
 # stdout, for init.log, instead of going to the console.
 sed -e "s/^while :; do\$/for _ in 1; do/" -e 's|<>"$tty" >&0 2>&1$|</dev/null|' \
-    -e '/^exec <\/dev\/console >\/dev\/console 2>&1$/d' "$ROOT/stage1/init" > "$W/init"
+    -e '/^exec <\/dev\/console >\/dev\/console 2>&1$/d' "$W/initrd/init" > "$W/init"
 grep -q "^for _ in 1; do\$" "$W/init" && grep -q "setsid -c sh </dev/null\$" "$W/init" && ! grep -q "^exec " "$W/init"
 
 run() { # <cmdline> [podman args]

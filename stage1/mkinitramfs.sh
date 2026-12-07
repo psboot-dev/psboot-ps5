@@ -50,7 +50,6 @@ PSBOOT_BUILD="${CARGO_TARGET_DIR:-/tmp/target}/psboot/release/psboot-build"
 # with which psboot gives the OS UEFI (psboot.uefi=0: not), and its keymaps.
 R="$(mktemp -d)"
 mkdir -p "$R/modules"
-install -m 0755 /src/stage1/init "$R/init"
 pack() { # <root> <out>
     sets="$(mktemp -d)" o="$(mktemp -d)" tree="$(mktemp -d)"
     mkdir -p "$sets/base"
@@ -114,6 +113,9 @@ apk add --no-cache wpa_supplicant wireless-regdb >/dev/null
 p="$(command -v wpa_supplicant)" || { echo "no wpa_supplicant" >&2; exit 1; }
 copy_bin "$R" "$p"
 [ -e "$R/usr/sbin/wpa_supplicant" ] || { mkdir -p "$R/usr/sbin" && ln -s "$p" "$R/usr/sbin/wpa_supplicant"; }
+# psboot-build's init runs these when psboot ends, as its own wifi set has it.
+mkdir -p "$R/usr/lib/psboot/exit"
+echo 'killall wpa_supplicant 2>/dev/null' > "$R/usr/lib/psboot/exit/wifi"
 mkdir -p "$R/lib/firmware"
 for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
     [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
