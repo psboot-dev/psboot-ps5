@@ -1,9 +1,10 @@
-//! A BGRT for the logo on screen, so Linux (/sys/firmware/acpi/bgrt) and Plymouth's bgrt theme show the
-//! same picture in the same place. The PS5's ACPI tables stay as they are: a copy of their XSDT lists the
+//! A BGRT with the logo, so Linux (/sys/firmware/acpi/bgrt) and Plymouth's bgrt theme show it as the shim
+//! does, at the size and place it has on the screen the OS sets. The PS5's ACPI tables stay as they are: a copy of their XSDT lists the
 //! BGRT too, and a new RSDP points at it, which uboot-shim gives U-Boot from boot_params. Everything sits in
 //! SIZE bytes of RAM from the RSDP on, which uboot-shim (Platform.acpi) hands on as ACPI, so it outlives U-Boot,
 //! psboot and kexec.
 
+use crate::logo::{self, Place};
 use core::ptr;
 use uboot_shim::{bp, rd, wr};
 
@@ -48,8 +49,8 @@ unsafe fn take(bp: u64) -> u64 {
     best
 }
 
-/// The BGRT for the w x h picture at x, y on a 32-bit framebuffer. Returns the new RSDP (SIZE bytes), or 0.
-pub unsafe fn add(bp: u64, fb: u64, pitch: u64, x: u64, y: u64, w: u64, h: u64) -> u64 {
+/// The BGRT with the logo at p. Returns the new RSDP (SIZE bytes), or 0.
+pub unsafe fn add(bp: u64, p: &Place) -> u64 {
     let old = match rd::<u64>(bp + bp::ACPI_RSDP_ADDR) {
         0 => (0xe0000..0x100000).step_by(16).find(|&a| rd::<[u8; 8]>(a) == *b"RSD PTR ").unwrap_or(0),
         a => a,
@@ -59,6 +60,7 @@ pub unsafe fn add(bp: u64, fb: u64, pitch: u64, x: u64, y: u64, w: u64, h: u64) 
     }
     let xsdt = rd::<u64>(old + 24);
     let len = rd::<u32>(xsdt + 4) as u64;
+    let (x, y, w, h) = (p.x, p.y, p.w, p.h);
     let stride = (w * 3 + 3) & !3;
     if &rd::<[u8; 4]>(xsdt) != b"XSDT" || len < 36 || XSDT + len + 8 > IMAGE || IMAGE + 54 + stride * h > SIZE {
         return 0;
@@ -67,7 +69,7 @@ pub unsafe fn add(bp: u64, fb: u64, pitch: u64, x: u64, y: u64, w: u64, h: u64) 
     if at == 0 {
         return 0;
     }
-    // The picture as a 24-bit BMP, bottom-up.
+    // The logo as a 24-bit BMP, bottom-up, on black.
     let img = at + IMAGE;
     wr(img, *b"BM");
     wr(img + 2, (54 + stride * h) as u32);
@@ -80,14 +82,14 @@ pub unsafe fn add(bp: u64, fb: u64, pitch: u64, x: u64, y: u64, w: u64, h: u64) 
     for o in [38, 42, 46, 50] {
         wr(img + o, 0u32);
     }
-    for r in 0..h {
-        let (src, dst) = (fb + ((y + h - 1 - r) * pitch + x) * 4, img + 54 + r * stride);
-        for c in 0..w {
-            let p = rd::<u32>(src + c * 4);
-            wr(dst + c * 3, p as u16);
-            wr(dst + c * 3 + 2, (p >> 16) as u8);
+    ptr::write_bytes((img + 54) as *mut u8, 0, (stride * h) as usize);
+    logo::paint(p, |c, r, v| {
+        let dst = img + 54 + (h - 1 - r) * stride + c * 3;
+        unsafe {
+            wr(dst, v as u16);
+            wr(dst + 2, (v >> 16) as u8);
         }
-    }
+    });
     // The BGRT, with the XSDT's OEM fields.
     let bgrt = at + 0x40;
     ptr::copy(xsdt as *const u8, bgrt as *mut u8, 36);
