@@ -10,6 +10,8 @@ ROOT="$(dirname "$HERE")"
 args=(-v "$ROOT:/src:ro" -v "$(dirname "$OUT"):/out")
 # owner/name: the installer looks for its runtime under this owner (Cargo.toml's otherwise).
 [ -n "${PS5_BOOTC_REPO:-}" ] && args+=(-e "PS5_BOOTC_REPO=$PS5_BOOTC_REPO")
+# sha256:<hex> of the runtime's manifest: the installer takes that one only (the newest otherwise).
+[ -n "${PS5_BOOTC_RUNTIME_DIGEST:-}" ] && args+=(-e "PS5_BOOTC_RUNTIME_DIGEST=$PS5_BOOTC_RUNTIME_DIGEST")
 cmd=("/out/$(basename "$OUT")")
 if [ -n "${2:-}" ]; then
     INST="$(abs "$2")"
