@@ -11,11 +11,11 @@
 use crate::edid::{self, dtd, takes};
 use crate::modes::{Mode, TRACE, Video, hex8, hex32, pick, steps, surface, table};
 use crate::ps5::{TSC_KHZ, bar, led, ms, pci32, send, take};
-use crate::{bgrt, bootparam};
+use crate::bgrt;
 use core::arch::x86_64::{__cpuid, _mm_sfence, _mm_stream_si32, _rdtsc};
 use core::arch::{asm, global_asm};
 use core::ptr;
-use uboot_shim::{bda, rd, wr};
+use uboot_shim::{bda, bp, rd, si, wr};
 
 /// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen. logo.svg 1000 px high, black below to put
 /// the power button in the middle: `rsvg-convert -h 1000 -b black logo.svg | convert - -gravity north
@@ -23,15 +23,15 @@ use uboot_shim::{bda, rd, wr};
 const LOGO: &[u8] = include_bytes!("../logo.bmp");
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
-const LOG: u64 = 0x8d_0000;
-const LOG_SIZE: u64 = 0x1_0000;
+const LOG: u64 = uboot_shim::SCRATCH;
+const LOG_SIZE: u64 = uboot_shim::SCRATCH_SIZE;
 /// BAR5's size, in dwords.
 const REGS: usize = 0x2_0000;
 
 /// The loader's command line.
 unsafe fn cmdline(bp: u64) -> &'static [u8] {
     let cl =
-        rd::<u32>(bp + bootparam::CMD_LINE_PTR) as u64 | (rd::<u32>(bp + bootparam::EXT_CMD_LINE_PTR) as u64) << 32;
+        rd::<u32>(bp + bp::CMD_LINE_PTR) as u64 | (rd::<u32>(bp + bp::EXT_CMD_LINE_PTR) as u64) << 32;
     if cl == 0 {
         return &[];
     }
@@ -900,16 +900,16 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         return 0;
     }
     // screen_info: a linear framebuffer, 32-bit ARGB, at a 64-bit address.
-    wr(bp + bootparam::ORIG_VIDEO_IS_VGA, bootparam::VIDEO_TYPE_VLFB);
-    wr(bp + bootparam::LFB_WIDTH, w as u16);
-    wr(bp + bootparam::LFB_HEIGHT, h as u16);
-    wr(bp + bootparam::LFB_DEPTH, 32u16);
-    wr(bp + bootparam::LFB_BASE, fb as u32);
-    wr(bp + bootparam::LFB_SIZE, (pitch * 4 * h) as u32);
-    wr(bp + bootparam::LFB_LINELENGTH, (pitch * 4) as u16);
-    wr(bp + bootparam::RED_SIZE, [8u8, 16, 8, 8, 8, 0, 8, 24]);
-    wr(bp + bootparam::CAPABILITIES, rd::<u32>(bp + bootparam::CAPABILITIES) | bootparam::CAPABILITY_64BIT_BASE);
-    wr(bp + bootparam::EXT_LFB_BASE, (fb >> 32) as u32);
+    wr(bp + si::ORIG_VIDEO_IS_VGA, si::VIDEO_TYPE_VLFB);
+    wr(bp + si::LFB_WIDTH, w as u16);
+    wr(bp + si::LFB_HEIGHT, h as u16);
+    wr(bp + si::LFB_DEPTH, 32u16);
+    wr(bp + si::LFB_BASE, fb as u32);
+    wr(bp + si::LFB_SIZE, (pitch * 4 * h) as u32);
+    wr(bp + si::LFB_LINELENGTH, (pitch * 4) as u16);
+    wr(bp + si::RED_SIZE, [8u8, 16, 8, 8, 8, 0, 8, 24]);
+    wr(bp + si::CAPABILITIES, rd::<u32>(bp + si::CAPABILITIES) | si::CAPABILITY_64BIT_BASE);
+    wr(bp + si::EXT_LFB_BASE, (fb >> 32) as u32);
     log.at().s("screen_info set");
     // quiet and psboot.quiet: the logo stays until the menu (fbcon takes over only when written to).
     kernel_args(&[
