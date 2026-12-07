@@ -1,7 +1,10 @@
-//! psboot.ps5.dump_display / trace_display / trace_modes: what amdgpu does to the display, kept in /var.
+//! psboot.ps5.dump_display / trace_display / trace_modes: what amdgpu does to the display, kept in /var; and
+//! the shim's log, kept there on every boot so it can be read without root.
 use crate::{fat, firmware, modeset, regdump, regtrace};
 use psboot::{Boot, Plugin, log};
-use std::fs;
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::Once;
 
@@ -10,6 +13,23 @@ const DUMP: &str = "/tmp/display-psboot.txt";
 /// amdgpu's register accesses as it lights the screen.
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
 const MODES_LOG: &str = "/tmp/trace-modes.log";
+/// Where the shim leaves its log (uboot_shim::SCRATCH): "PS5SHIM1", the text's length (u32), the text from +16.
+const SHIM_LOG: u64 = 0x8d_0000;
+const SHIM_LOG_SIZE: usize = 0x1_0000;
+const SHIM_TMP: &str = "/tmp/shim.log";
+
+fn shim_log() -> io::Result<Vec<u8>> {
+    let mem = File::open("/dev/mem")?;
+    let mut head = [0; 16];
+    mem.read_exact_at(&mut head, SHIM_LOG)?;
+    if &head[..8] != b"PS5SHIM1" {
+        return Err(io::Error::other("no shim log"));
+    }
+    let n = (u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize).min(SHIM_LOG_SIZE - 16);
+    let mut text = vec![0; n];
+    mem.read_exact_at(&mut text, SHIM_LOG + 16)?;
+    Ok(text)
+}
 
 pub struct DisplayDebug;
 
@@ -81,6 +101,14 @@ impl Plugin for DisplayDebug {
             } else {
                 fat::write("trace-modes.log", &text);
             }
+        }
+        // A warm reboot finds the same log again: copied only when it changed.
+        let to = "lib/ps5-bootc/shim.log";
+        if let (Some(v), Ok(text)) = (var, shim_log())
+            && fs::write(SHIM_TMP, text).is_ok()
+            && !firmware::same(Path::new(SHIM_TMP), &v.join(to))
+        {
+            firmware::keep(var, "the shim's log", Path::new(SHIM_TMP), to, 0o644);
         }
         if Path::new(DUMP).exists() {
             firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5-bootc/display-psboot.txt", 0o644);
