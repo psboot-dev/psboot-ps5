@@ -916,12 +916,11 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     wr(bp + si::CAPABILITIES, rd::<u32>(bp + si::CAPABILITIES) | si::CAPABILITY_64BIT_BASE);
     wr(bp + si::EXT_LFB_BASE, (fb >> 32) as u32);
     log.at().s("screen_info set");
-    // quiet and psboot.quiet: the logo stays until the menu (fbcon takes over only when written to).
+    // quiet: the logo stays (fbcon takes over only when written to), psboot's log under it (psboot.logo_log).
     kernel_args(&[
         b"spcie.keep_display=1".as_slice(),
         b"amdgpu.seamless=1",
         b"quiet",
-        b"psboot.quiet=1",
         b"printk.devkmsg=on",
     ]);
     if drawn.is_none() {
