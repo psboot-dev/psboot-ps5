@@ -1,9 +1,9 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
-use ps5_bootc_common::UKI;
-use ps5_bootc_common::cmdline::{old, set};
-use ps5_bootc_common::root::{CONNECTION, INSTALLER, STAGE1};
+use ps5_platform::UKI;
+use ps5_platform::cmdline::{old, set};
+use ps5_platform::root::{CONNECTION, INSTALLER, STAGE1};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
@@ -91,7 +91,7 @@ pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) 
 /// (an M.2 SSD's: it starts /data's files): over the systemd-boot that bootc put there, or an earlier psboot.
 pub fn update_esp(new: &(PathBuf, PathBuf)) {
     let esp = ["/boot/efi", "/boot"].into_iter().map(Path::new).find(|d| d.join("EFI").is_dir());
-    let Some(esp) = esp.filter(|d| !d.join("bzImage").exists() && ps5_bootc_common::is_ps5()) else { return };
+    let Some(esp) = esp.filter(|d| !d.join("bzImage").exists() && ps5_platform::is_ps5()) else { return };
     let to = esp.join(UKI);
     match head(&to) {
         Ok(h) if !replaceable(&h) => return,
@@ -103,7 +103,7 @@ pub fn update_esp(new: &(PathBuf, PathBuf)) {
         return;
     }
     let dir = || File::open(to.parent().unwrap())?.sync_all();
-    match ps5_bootc_common::replace(&to, &ours).and_then(|()| dir()) {
+    match ps5_platform::replace(&to, &ours).and_then(|()| dir()) {
         Ok(()) => log!("{}: psboot of this deployment", to.display()),
         Err(e) => log!("{}: {e}", to.display()),
     }

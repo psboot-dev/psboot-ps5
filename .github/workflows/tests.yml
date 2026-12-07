@@ -1,0 +1,56 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  stage1:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: work/stage1-cache
+          key: stage1-${{ hashFiles('Cargo.lock', 'shim/**') }}
+          restore-keys: stage1-
+      - name: Build stage-1
+        run: sudo env STAGE1_CACHE="$PWD/work/stage1-cache" bash stage1/build.sh work/initrd.img none && ls -l work/
+      # To try stage-1 on a PS5: as initrd.img beside the kernel as bzImage, on a FAT without EFI/BOOT/BOOTX64.EFI.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: initrd.img
+          path: work/initrd.img
+      - name: Stage-1 with a stub kexec
+        run: sudo bash tests/stage1-test.sh work/initrd.img
+
+  crates:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The crates
+        run: cargo test --workspace --locked
+      - name: The shim's EDID and mode choice
+        run: cargo test --locked --manifest-path shim/Cargo.toml
+
+  tests-ok:
+    if: always()
+    needs: [stage1, crates]
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"

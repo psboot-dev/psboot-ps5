@@ -1,6 +1,6 @@
 //! The root to boot, and the payload's installer when this initramfs has it and its settings.
-use ps5_bootc_common::conf;
-use ps5_bootc_common::root::{INSTALLER, M2_ROOT, USB_ROOT};
+use ps5_platform::conf;
+use ps5_platform::root::{INSTALLER, M2_ROOT, USB_ROOT};
 use psboot::{Opts, Plugin, fail, log};
 use std::fs;
 use std::path::{Path, PathBuf};

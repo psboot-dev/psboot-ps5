@@ -1,6 +1,6 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
-use ps5_bootc_common::root::STAGE1;
+use ps5_platform::root::STAGE1;
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
 use std::fs::{self, File};
@@ -181,7 +181,7 @@ impl Plugin for Handed {
             keep(var, "the Bluetooth pairings", Path::new(BT_SYNC), "lib/ps5-bootc/ps5-bt-sync.json", 0o600);
             let _ = fs::remove_file(BT_SYNC);
         }
-        let handed = Path::new("/").join(ps5_bootc_common::root::CONNECTION);
+        let handed = Path::new("/").join(ps5_platform::root::CONNECTION);
         if handed.exists() && var.is_some_and(|v| !same(&handed, &v.join(KEPT_CONNECTION))) {
             keep(var, "the PS5 OS's pairings and Wi-Fi networks", &handed, KEPT_CONNECTION, 0o600);
         }

@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/psboot-dev/psboot-ps5"
+publish = false
+
+[workspace.dependencies]
+# Not handoff: that is for psboot in a browser.
+psboot = { git = "https://github.com/psboot-dev/psboot", default-features = false, features = ["bootc", "bt", "commands", "luks", "lvm", "net", "plugins", "svg", "uefi", "wifi"] }
+psboot-blk = { git = "https://github.com/psboot-dev/psboot" }
+psboot-core = { git = "https://github.com/psboot-dev/psboot" }
+ps5-platform = { path = "crates/ps5-platform" }
+libc = "0.2"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
