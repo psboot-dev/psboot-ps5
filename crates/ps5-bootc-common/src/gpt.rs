@@ -6,10 +6,9 @@ use std::path::Path;
 /// The PS5 kernel's GPT header on an M.2 SSD: after PS5 OS's first 32 MiB.
 pub const PS5_HEADER_LBA: u64 = 65537;
 
-/// The used entries of a disk's GPT, the PS5 M.2 SSD's too.
+/// The used entries of a disk's GPT, the PS5 M.2 SSD's too: each checked as UEFI checks one.
 pub fn table(disk: &Path, sector: u64) -> Vec<Entry> {
-    also_at(PS5_HEADER_LBA);
-    psboot_blk::gpt::table(disk, sector)
+    table_or(disk, sector, &|_| Some(PS5_HEADER_LBA))
 }
 
 /// The entries of a GPT only the PS5 kernel reads, none for a disk with an ordinary one.

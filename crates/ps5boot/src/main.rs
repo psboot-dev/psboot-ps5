@@ -58,7 +58,6 @@ fn main() {
         line.push_str(" psboot.count=always");
     }
     unsafe { std::env::set_var("PSBOOT_CMDLINE", line) };
-    ps5_bootc_common::gpt::also_at(ps5_bootc_common::gpt::PS5_HEADER_LBA);
     match std::env::args().nth(1).as_deref() {
         Some("dump-display") => {
             let Some(to) = std::env::args().nth(2) else { fail("usage: ps5boot dump-display <file>") };
@@ -88,6 +87,11 @@ fn list(group: &str) -> String {
     format!("{name}.list")
 }
 
+/// Whether a block device is the M.2 SSD or on it: the PS5's only NVMe disk.
+fn m2(name: &str) -> bool {
+    name.starts_with("nvme")
+}
+
 impl Plugin for Ps5 {
     fn name(&self) -> &'static str {
         "ps5"
@@ -114,6 +118,25 @@ impl Plugin for Ps5 {
         fat::home()
     }
 
+    /// The M.2 SSD's GPT, where the PS5 kernel reads it.
+    fn gpt_at(&self, disk: &Path) -> Option<u64> {
+        use ps5_bootc_common::gpt::{read_at, table_at};
+        let at = m2(&disk.file_name()?.to_string_lossy()).then_some(ps5_bootc_common::gpt::PS5_HEADER_LBA)?;
+        static SAID: std::sync::Once = std::sync::Once::new();
+        if let Ok(f) = std::fs::File::open(disk)
+            && read_at(&f, at, 512).is_none()
+            && table_at(&f, at, 512).is_some()
+        {
+            SAID.call_once(|| log!("{}: the GPT at LBA {at} fails its checks and is not read", disk.display()));
+        }
+        Some(at)
+    }
+
+    /// USB drives before the M.2 SSD, each by name.
+    fn disk_rank(&self, name: &str) -> Option<u8> {
+        Some(m2(name) as u8)
+    }
+
     /// ps5boot-entries.txt on the FAT for the payload.
     fn arguments(&self, roots: &[Root]) -> Vec<String> {
         self.efi.get_or_init(|| fat::write_entries(roots));
@@ -138,8 +161,21 @@ impl Plugin for Ps5 {
 
 #[cfg(test)]
 mod tests {
+    use psboot::Plugin;
+    use std::path::Path;
+
     #[test]
     fn pad() {
         assert!(psboot::ui::pad::add(super::PAD));
+    }
+
+    #[test]
+    fn only_the_m2_ssd_has_the_ps5_gpt_and_comes_last() {
+        let at = |disk: &str| super::PS5.gpt_at(Path::new(disk));
+        assert_eq!(at("/dev/nvme0n1"), Some(ps5_bootc_common::gpt::PS5_HEADER_LBA));
+        assert_eq!(at("/dev/sda"), None);
+        let mut disks = ["nvme0n1", "sdb", "mmcblk0", "sda"];
+        disks.sort_by_key(|d| (super::PS5.disk_rank(d), *d));
+        assert_eq!(disks, ["mmcblk0", "sda", "sdb", "nvme0n1"]);
     }
 }
