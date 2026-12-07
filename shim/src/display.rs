@@ -51,26 +51,11 @@ pub unsafe fn wanted(bp: u64) -> bool {
 
 /// Adds the words to the kernel's command line, as uboot-shim hands it to U-Boot, unless their keys are there.
 unsafe fn kernel_args(words: &[&[u8]]) {
-    let (cl, mut n) = (rd::<u64>(bda::CMDLINE), rd::<u64>(bda::CMDLINE + 8));
-    for w in words {
-        let key = w.split(|&c| c == b'=').next().unwrap_or(w);
-        let have = core::slice::from_raw_parts(cl as *const u8, n as usize)
-            .split(|&c| c == b' ')
-            .any(|a| a.split(|&c| c == b'=').next() == Some(key));
-        if have || n + 1 + w.len() as u64 > 2047 {
-            continue;
-        }
-        if n != 0 {
-            wr(cl + n, b' ');
-            n += 1;
-        }
-        for (i, &c) in w.iter().enumerate() {
-            wr(cl + n + i as u64, c);
-        }
-        n += w.len() as u64;
-    }
-    wr(cl + n, 0u8);
-    wr(bda::CMDLINE + 8, n);
+    let (cl, n) = (rd::<u64>(bda::CMDLINE), rd::<u64>(bda::CMDLINE + 8));
+    let line = core::slice::from_raw_parts_mut(cl as *mut u8, 2048);
+    let n = crate::args::with_words(line, n as usize, words);
+    line[n] = 0;
+    wr(bda::CMDLINE + 8, n as u64);
 }
 
 /// "PS5SHIM1", the text's length (u32), then the text from LOG + 16.
@@ -917,12 +902,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     wr(bp + si::EXT_LFB_BASE, (fb >> 32) as u32);
     log.at().s("screen_info set");
     // quiet: the logo stays (fbcon takes over only when written to), psboot's log under it (psboot.logo_log).
-    kernel_args(&[
-        b"spcie.keep_display=1".as_slice(),
-        b"amdgpu.seamless=1",
-        b"quiet",
-        b"printk.devkmsg=on",
-    ]);
+    kernel_args(&[b"spcie.keep_display=1".as_slice(), b"amdgpu.seamless=1", b"quiet", b"printk.devkmsg=on"]);
     if drawn.is_none() {
         return 0;
     }
