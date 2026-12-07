@@ -2,10 +2,10 @@
 //! loads it for warm reboots.
 use ps5_bootc_common::cmdline;
 use psboot::disk::Root;
-use psboot::{Boot, Plugin, fail, log, ui};
+use psboot::{Boot, Plugin, bls, fail, log, ui};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 mod count;
 mod display_debug;
@@ -39,9 +39,27 @@ start Options
 struct Ps5 {
     /// How Linux names the FAT with the boot files, once found.
     efi: OnceLock<Option<String>>,
+    /// The root psboot chose and, for psboot.ps5.rollback, its entries in boot order.
+    root: OnceLock<PathBuf>,
+    listed: OnceLock<Vec<Listed>>,
 }
 
-static PS5: Ps5 = Ps5 { efi: OnceLock::new() };
+static PS5: Ps5 = Ps5 { efi: OnceLock::new(), root: OnceLock::new(), listed: OnceLock::new() };
+
+/// An entry: psboot's id, systemd-boot's, and whether it is out of tries.
+type Listed = (String, String, bool);
+
+/// psboot.ps5.rollback=1 on the kernel's command line, which no config saves: for this boot.
+fn rollback() -> bool {
+    psboot_core::kernel_option("ps5.rollback").as_deref().and_then(psboot_core::boolean) == Some(true)
+}
+
+/// The entry bootc would roll back to, of a root's in boot order: the first that has tries left and is not the
+/// default one, which is the one `want` names as psboot.entry= does, else the first.
+fn previous<'a>(list: &'a [Listed], want: Option<&str>) -> Option<&'a str> {
+    let default = want.and_then(|w| list.iter().position(|(id, name, _)| bls::named(id, name, w))).unwrap_or(0);
+    list.iter().enumerate().find(|(n, e)| *n != default && !e.2).map(|(_, e)| e.0.as_str())
+}
 
 fn main() {
     psboot::set_name(PREFIX);
@@ -137,6 +155,42 @@ impl Plugin for Ps5 {
         Some(m2(name) as u8)
     }
 
+    fn found(&self, dev: &Path) {
+        let _ = self.root.set(dev.into());
+    }
+
+    fn scanning(&self, dev: &Path, root: &Path) {
+        if rollback() && self.root.get().is_some_and(|d| d == dev) {
+            let on = bls::Root(root);
+            let failed = |e: &bls::Entry| matches!(e.tries, Some((0, _)));
+            let listed = |(conf, e): &(PathBuf, bls::Entry)| (on.entry_id(conf, e), bls::loader_id(conf, e), failed(e));
+            let _ = self.listed.set(on.entries().iter().map(listed).collect());
+        }
+    }
+
+    /// psboot.ps5.rollback=1: the previous deployment as psboot.entry= for this boot, over a saved one; without
+    /// one, the menu, which waits.
+    fn scanned(&self, _: &[Root]) {
+        static ASKED: Once = Once::new();
+        if !rollback() {
+            return;
+        }
+        ASKED.call_once(|| {
+            let list = self.listed.get().map_or(&[][..], Vec::as_slice);
+            let word = match previous(list, psboot_core::option("entry").as_deref()) {
+                Some(id) => {
+                    log!("psboot.ps5.rollback: the previous deployment, {id}");
+                    format!("psboot.entry={id}")
+                }
+                None => {
+                    log!("psboot.ps5.rollback: no previous deployment to boot (none, or it failed): the menu");
+                    format!("psboot.menu={}", u64::MAX)
+                }
+            };
+            psboot_core::config::once(&word);
+        });
+    }
+
     /// ps5boot-entries.txt on the FAT for the payload.
     fn arguments(&self, roots: &[Root]) -> Vec<String> {
         self.efi.get_or_init(|| fat::write_entries(roots));
@@ -177,5 +231,20 @@ mod tests {
         let mut disks = ["nvme0n1", "sdb", "mmcblk0", "sda"];
         disks.sort_by_key(|d| (super::PS5.disk_rank(d), *d));
         assert_eq!(disks, ["mmcblk0", "sda", "sdb", "nvme0n1"]);
+    }
+
+    #[test]
+    fn rollback_boots_the_first_entry_that_is_not_the_default_and_has_not_failed() {
+        let e = |id: &str, failed| (id.to_string(), format!("{id}.conf"), failed);
+        let list = [e("new", false), e("old", false), e("older", false)];
+        assert_eq!(super::previous(&list, None), Some("old"), "the default one is skipped");
+        assert_eq!(super::previous(&list, Some("old")), Some("new"), "psboot.entry= names the default one");
+        assert_eq!(super::previous(&list, Some("OLD.conf")), Some("new"), "by systemd-boot's id, too");
+        assert_eq!(super::previous(&list, Some("gone")), Some("old"), "no such entry: psboot boots the first");
+        let list = [e("new", false), e("old", true), e("older", false)];
+        assert_eq!(super::previous(&list, None), Some("older"), "a failed one is skipped");
+        assert_eq!(super::previous(&list[..2], None), None, "none left");
+        assert_eq!(super::previous(&list[..1], None), None);
+        assert_eq!(super::previous(&[], None), None);
     }
 }

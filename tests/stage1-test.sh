@@ -118,6 +118,19 @@ run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1"
 expect "rollback entry, path without /boot prefix" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
 expect "rollback entry options" "ostree=/ostree/boot.1/default/old/0"
 
+# The payload's "previous deployment", and none to go back to once that one is out of tries: no menu here.
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.ps5.rollback=1"
+expect "psboot.ps5.rollback boots the previous deployment" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
+mount "$LOOP" "$W/mnt"
+mv "$B/loader/entries/ostree-1.conf" "$B/loader/entries/ostree-1+0-3.conf"
+umount "$W/mnt"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.ps5.rollback=1"
+expect "psboot.ps5.rollback skips a failed deployment" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+grep -q "psboot.ps5.rollback: no previous deployment" "$W/init.log" || { echo "FAIL rollback: none left, not said"; fail=1; }
+mount "$LOOP" "$W/mnt"
+mv "$B/loader/entries/ostree-1+0-3.conf" "$B/loader/entries/ostree-1.conf"
+umount "$W/mnt"
+
 # A deployment not blessed yet: its boot counted, without EFI variables too (none here: the host's are
 # hidden), and the file renamed named on the kernel's command line for `ps5boot bless`.
 mount "$LOOP" "$W/mnt"

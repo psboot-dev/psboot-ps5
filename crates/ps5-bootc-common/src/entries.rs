@@ -30,30 +30,9 @@ pub fn parse(text: &str) -> Vec<Entry> {
         .collect()
 }
 
-/// The entry after the default one, when one root alone has several: its previous deployment.
-pub fn previous(list: &[Entry]) -> Option<&Entry> {
-    let mut roots: Vec<&str> = list.iter().map(|e| e.root.as_str()).collect();
-    roots.sort();
-    roots.dedup();
-    let mut second = roots.iter().filter_map(|r| list.iter().filter(|e| e.root == *r).nth(1));
-    second.next().filter(|_| second.next().is_none())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn previous_deployment() {
-        let e = |root: &str, id: &str| Entry { root: root.into(), name: "n".into(), id: id.into(), title: id.into() };
-        let m2 = [e("LABEL=m2", "new"), e("LABEL=m2", "old"), e("LABEL=m2", "older")];
-        assert_eq!(previous(&m2).map(|e| e.id.as_str()), Some("old"));
-        assert_eq!(previous(&[e("LABEL=usb", "only"), e("LABEL=m2", "new"), e("LABEL=m2", "old")]), Some(&m2[1]));
-        assert_eq!(previous(&m2[..1]), None);
-        assert_eq!(previous(&[]), None);
-        let two = [e("a", "1"), e("a", "2"), e("b", "1"), e("b", "2")];
-        assert_eq!(previous(&two), None, "which root is meant is not known");
-    }
 
     #[test]
     fn round_trip() {
