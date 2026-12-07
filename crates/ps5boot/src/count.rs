@@ -23,6 +23,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5-bootc-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
 const BLESSED: &str = "/var/lib/ps5-bootc/blessed";
+/// The deployments that got tries, the latest last.
+const TRIED: &str = "/var/lib/ps5-bootc/tried";
 
 /// psboot.ps5.boot_tries= on this boot's command line, else /etc/kernel/tries as kernel-install reads it; 0
 /// turns counting off.
@@ -56,11 +58,19 @@ fn counts(id: Option<&str>, blessed: &[String], root: &Path) -> bool {
 
 /// The entry of `next` gets its tries, unless it has a counter (it is being counted, or failed) or counting is off.
 pub fn add_tries(next: &Next) {
-    if !counts(next.deployment.id().as_deref(), &blessed(), &next.root) {
+    let id = next.deployment.id();
+    if !counts(id.as_deref(), &blessed(), &next.root) {
         return;
     }
     match add_tries_in(Path::new("/"), &next.deployment, Path::new("/sysroot"), tries()) {
-        Ok(Some(to)) => log!("{}: counting its boots", to.display()),
+        Ok(Some(to)) => {
+            log!("{}: counting its boots", to.display());
+            let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
+            let tried = with(lines(TRIED), &id.unwrap_or_default(), there);
+            if let Err(e) = ps5_bootc_common::replace(Path::new(TRIED), tried.as_bytes()) {
+                log!("{TRIED}: {e}");
+            }
+        }
         Ok(None) => {}
         Err(e) => log!("the next deployment's boots are not counted: {e}"),
     }
@@ -75,13 +85,53 @@ fn add_tries_in(top: &Path, d: &Deployment, sysroot: &Path, tries: u32) -> std::
     };
     let (Some(stem), None, true) = (file.file_stem(), e.tries, tries > 0) else { return Ok(None) };
     let to = file.with_file_name(format!("{}+{tries}.conf", stem.to_string_lossy()));
-    let renamed = match fs::rename(file, &to) {
-        Err(e) if e.raw_os_error() == Some(libc::EROFS) => rename_bound(file, &to, Path::new(ENTRIES)).map_err(|_| e),
+    rename(file, &to).map(|()| Some(to))
+}
+
+/// ostree keeps an entry's file, counter and all, when another deployment takes its place with the same kernel,
+/// arguments and version: the counter is the earlier one's, and a failed one's would keep the new deployment
+/// from booting. It goes for a deployment that got no tries; before the next deployment is looked for, which
+/// is the default entry's. The first time, the counters there are taken as their deployments' own.
+pub fn forget_inherited() {
+    let (top, sysroot) = (Path::new("/"), Path::new("/sysroot"));
+    if !Path::new(TRIED).is_file() {
+        let ids: Vec<String> = counting(top, sysroot).into_iter().map(|c| c.1 + "\n").collect();
+        if let Err(e) = ps5_bootc_common::replace(Path::new(TRIED), ids.concat().as_bytes()) {
+            log!("{TRIED}: {e}");
+        }
+        return;
+    }
+    for to in forget_in(top, sysroot, &lines(TRIED)) {
+        log!("{}: its counter was another deployment's", to.display());
+    }
+}
+
+/// The type 1 entries with a counter: the name without one, the deployment it boots, and the file.
+fn counting(top: &Path, sysroot: &Path) -> Vec<(PathBuf, String, PathBuf)> {
+    let id = |options: &str| match bls::Deployment::of(options)? {
+        bls::Deployment::Ostree(link) => {
+            Deployment::Ostree(fs::canonicalize(sysroot.join(link.trim_start_matches('/'))).ok()?).id()
+        }
+        bls::Deployment::Composefs(v) => Some(v),
+    };
+    let entries = Root(top).entries().into_iter().filter(|(f, _)| f.extension().is_some_and(|x| x == "conf"));
+    entries.filter_map(|(f, e)| Some((good(&f)?, id(&e.options.join(" "))?, f))).collect()
+}
+
+fn forget_in(top: &Path, sysroot: &Path, tried: &[String]) -> Vec<PathBuf> {
+    let stale = counting(top, sysroot).into_iter().filter(|(_, id, _)| !tried.contains(id));
+    stale.filter_map(|(to, _, file)| rename(&file, &to).inspect_err(|e| log!("{e}")).ok().map(|()| to)).collect()
+}
+
+/// Renames an entry's file; in a directory whose mount is read-only, through a writable bind of it.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let renamed = match fs::rename(from, to) {
+        Err(e) if e.raw_os_error() == Some(libc::EROFS) => rename_bound(from, to, Path::new(ENTRIES)).map_err(|_| e),
         r => r,
     };
-    renamed.map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
+    renamed.map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", from.display())))?;
     let _ = File::open(to.parent().unwrap()).and_then(|d| d.sync_all());
-    Ok(Some(to))
+    Ok(())
 }
 
 /// The rename in a directory whose mount is read-only while its file system is not, as ostree keeps /sysroot
@@ -135,10 +185,14 @@ fn bless_in(top: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> {
 }
 
 fn blessed() -> Vec<String> {
-    fs::read_to_string(BLESSED).unwrap_or_default().lines().map(String::from).collect()
+    lines(BLESSED)
 }
 
-/// [`BLESSED`] once `me` had its good boot: without the deployments that are gone.
+fn lines(file: &str) -> Vec<String> {
+    fs::read_to_string(file).unwrap_or_default().lines().map(String::from).collect()
+}
+
+/// A list of deployments ([`BLESSED`], [`TRIED`]) with `me` the latest: without those that are gone.
 fn with(list: Vec<String>, me: &str, there: impl Fn(&str) -> bool) -> String {
     let mut list: Vec<String> = list.into_iter().filter(|id| id != me && there(id)).collect();
     list.push(me.into());
@@ -297,6 +351,31 @@ mod tests {
             assert!(e.contains("bootc_x-3.conf") && entries.join("bootc_x-3.conf").is_file(), "{e}");
         }
         mode(0o755);
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// ostree swapped another deployment in under an entry it left as it was.
+    #[test]
+    fn a_counter_of_the_deployment_before() {
+        let t = tmp("inherited");
+        let (entries, deploy) = (t.join("boot/loader/entries"), t.join("ostree/deploy/default/deploy"));
+        fs::create_dir_all(&entries).unwrap();
+        fs::create_dir_all(deploy.join("ab.0")).unwrap();
+        fs::create_dir_all(deploy.join("cd.0")).unwrap();
+        fs::create_dir_all(t.join("ostree/boot.1/default/ef")).unwrap();
+        for (n, d) in [("0", "ab.0"), ("1", "cd.0")] {
+            let to = format!("../../../deploy/default/deploy/{d}");
+            std::os::unix::fs::symlink(to, t.join("ostree/boot.1/default/ef").join(n)).unwrap();
+            let text = format!("linux /vmlinuz\noptions root=x ostree=/ostree/boot.1/default/ef/{n}\n");
+            fs::write(entries.join(format!("ostree-{n}+0-3.conf")), text).unwrap();
+        }
+        let mut ids: Vec<String> = counting(&t, &t).into_iter().map(|c| c.1).collect();
+        ids.sort();
+        assert_eq!(ids, ["default/ab.0", "default/cd.0"]);
+        let tried = ["default/cd.0".to_string()];
+        assert_eq!(forget_in(&t, &t, &tried), [entries.join("ostree-0.conf")]);
+        assert!(entries.join("ostree-1+0-3.conf").is_file(), "its own counter stays");
+        assert_eq!(forget_in(&t, &t, &tried), [] as [PathBuf; 0]);
         fs::remove_dir_all(&t).unwrap();
     }
 

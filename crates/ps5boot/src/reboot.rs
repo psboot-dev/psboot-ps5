@@ -152,6 +152,7 @@ pub fn fat_dir() -> PathBuf {
 /// PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
 pub fn load() -> Result<(), String> {
     let b = fat_dir();
+    count::forget_inherited();
     // next keeps the next deployment mounted until the kernel is loaded.
     let (next_kernel, next_stage1, next) = next_boot();
     if let Some(n) = &next {
