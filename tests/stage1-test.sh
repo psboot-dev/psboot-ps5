@@ -153,9 +153,10 @@ fi
 umount "$W/mnt"
 
 # A cmdline.txt from before the options were psboot.<key>.
-run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1 quiet"
-expect "ps5boot.<key> read as psboot.<key>, not passed on" \
-    "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 quiet\$"
+# quiet and printk.devkmsg= are the shim's, for this kernel alone.
+run "ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1 quiet printk.devkmsg=on loglevel=4"
+expect "ps5boot.<key> read as psboot.<key>, not passed on, nor quiet and printk.devkmsg=" \
+    "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 loglevel=4\$"
 grep -q "^ps5boot: ps5boot.root=LABEL=$LABEL ps5boot.wait=3 ps5boot.entry=ostree-1 read as psboot.<key>\$" "$W/init.log" ||
     { echo "FAIL ps5boot.<key>: no line that says so"; fail=1; }
 # In both spellings, as a reboot gives them.
@@ -164,10 +165,10 @@ expect "both spellings" "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot
 ! grep -q "read as psboot" "$W/init.log" || { echo "FAIL both spellings: a line about ps5boot.<key>"; fail=1; }
 
 # The loader's built-in fallback has root=/dev/sda2 (the FAT partition).
-run "root=/dev/sda2 rw rootwait console=tty0 psboot.root=LABEL=$LABEL psboot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- systemd.unit=multi-user.target"
+run "root=/dev/sda2 rw rootwait console=tty0 psboot.root=LABEL=$LABEL psboot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- quiet systemd.unit=multi-user.target"
 expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-expect "other args appended once, root/rw/init/-- dropped" \
-    "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 systemd.unit=multi-user.target\$"
+expect "other args appended once, root/rw/init/-- dropped, quiet after -- kept" \
+    "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 quiet systemd.unit=multi-user.target\$"
 
 # A FAT with the boot files: the entries of every root go there, by ids
 # that stay the same after updates.

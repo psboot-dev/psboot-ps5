@@ -8,6 +8,7 @@
 #[cfg(target_os = "none")]
 const X86_SUBARCH_PS5: u32 = 5;
 
+mod args;
 #[cfg(target_os = "none")]
 mod bgrt;
 #[cfg(target_os = "none")]
