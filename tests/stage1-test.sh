@@ -76,16 +76,22 @@ EOF
 chmod +x "$W/kexec"
 
 # One pass: the shell gets no input here, and its end would start ps5boot again. What it prints stays on
-# stdout, for init.log, instead of going to the console.
+# stdout, for init.log, instead of going to the console. With cttyhack (the container's busybox may have it)
+# the shell would wait on the host's console: it runs nothing instead. No securityfs: it would show the host
+# kernel's lockdown, under which ps5boot does not use the stub kexec.
 sed -e "s/^while :; do\$/for _ in 1; do/" -e 's|<>"$tty" >&0 2>&1$|</dev/null|' \
-    -e '/^exec <\/dev\/console >\/dev\/console 2>&1$/d' "$W/initrd/init" > "$W/init"
-grep -q "^for _ in 1; do\$" "$W/init" && grep -q "setsid -c sh </dev/null\$" "$W/init" && ! grep -q "^exec " "$W/init"
+    -e 's|setsid cttyhack sh$|setsid cttyhack sh -c :|' -e '/^exec <\/dev\/console >\/dev\/console 2>&1$/d' \
+    -e '/^mount -t securityfs /d' "$W/initrd/init" > "$W/init"
+grep -q "^for _ in 1; do\$" "$W/init"
+grep -q "setsid -c sh </dev/null\$" "$W/init"
+grep -q "setsid cttyhack sh -c :\$" "$W/init"
+if grep -q "^exec \|^mount -t securityfs \|cttyhack sh\$" "$W/init"; then exit 1; fi
 
 run() { # <cmdline> [podman args]
     rm -f "$W/kexec.log"
     local cmdline="$1"
     shift
-    "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 \
+    "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 --timeout 120 \
         -e PSBOOT_CMDLINE="$cmdline" -e PSBOOT_KEXEC=/bin/kexec "$@" \
         -v "$W/init:/init:ro" -v "$W/initrd/bin/psboot:/bin/psboot:ro" \
         -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
