@@ -120,6 +120,11 @@ impl Plugin for Ps5 {
         &["ps5.keep_display", "ps5.chain"]
     }
 
+    /// quiet is the shim's, for this kernel: the entry's own options say how quiet its boot is (rhgb).
+    fn not_passed(&self) -> &'static [&'static str] {
+        &["quiet"]
+    }
+
     /// No drivers for a menu in this initramfs.
     fn no_menu(&self) -> bool {
         !self.has_modules("menu")
