@@ -19,10 +19,3 @@ pub fn ps5_table(disk: &Path, sector: u64) -> Option<Vec<Entry>> {
         None => table_at(&f, PS5_HEADER_LBA, sector),
     }
 }
-
-/// A protective MBR: its first partition entry's fields, the type that marks a GPT disk, its signature.
-pub const MBR_TYPE: usize = 446 + 4;
-pub const MBR_FIRST_LBA: usize = 446 + 8;
-pub const MBR_SECTORS: usize = 446 + 12;
-pub const MBR_PROTECTIVE: u8 = 0xee;
-pub const MBR_SIGNATURE: [u8; 2] = [0x55, 0xaa];
