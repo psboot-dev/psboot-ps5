@@ -4,7 +4,7 @@
 //! leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
 use crate::next::{self, Deployment, Next};
 use crate::reboot;
-use ps5_bootc_common::bls;
+use ps5_platform::bls;
 use psboot::log;
 use psboot_core::bls::{Root, counter};
 use std::fs::{self, File};
@@ -67,7 +67,7 @@ pub fn add_tries(next: &Next) {
             log!("{}: counting its boots", to.display());
             let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
             let tried = with(lines(TRIED), &id.unwrap_or_default(), there);
-            if let Err(e) = ps5_bootc_common::replace(Path::new(TRIED), tried.as_bytes()) {
+            if let Err(e) = ps5_platform::replace(Path::new(TRIED), tried.as_bytes()) {
                 log!("{TRIED}: {e}");
             }
         }
@@ -96,7 +96,7 @@ pub fn forget_inherited() {
     let (top, sysroot) = (Path::new("/"), Path::new("/sysroot"));
     if !Path::new(TRIED).is_file() {
         let ids: Vec<String> = counting(top, sysroot).into_iter().map(|c| c.1 + "\n").collect();
-        if let Err(e) = ps5_bootc_common::replace(Path::new(TRIED), ids.concat().as_bytes()) {
+        if let Err(e) = ps5_platform::replace(Path::new(TRIED), ids.concat().as_bytes()) {
             log!("{TRIED}: {e}");
         }
         return;
@@ -225,13 +225,13 @@ pub fn bless() -> Result<(), String> {
         return Err("the boot files are not this deployment's yet".into());
     }
     let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
-    ps5_bootc_common::replace(Path::new(BLESSED), with(list, &me, there).as_bytes())
+    ps5_platform::replace(Path::new(BLESSED), with(list, &me, there).as_bytes())
         .map_err(|e| format!("{BLESSED}: {e}"))
 }
 
 fn mark(uuid: &str, path: &Path) -> Result<(), String> {
     let dev = Path::new("/dev/disk/by-uuid").join(uuid);
-    let btrfs = ps5_bootc_common::probe::probe(&dev).is_some_and(|f| f.kind == "btrfs");
+    let btrfs = ps5_platform::probe::probe(&dev).is_some_and(|f| f.kind == "btrfs");
     let _ = fs::create_dir_all(MNT);
     let _ = fs::set_permissions(MNT, fs::Permissions::from_mode(0o700));
     // A btrfs one's path is from its top level.
@@ -253,7 +253,7 @@ fn mark(uuid: &str, path: &Path) -> Result<(), String> {
 /// build placed there stays. So does psboot on an ESP without them. False when the FAT's could not be written.
 fn boot_files(was: Option<&Next>) -> bool {
     let new = reboot::running();
-    let was = was.and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_bootc_common::root::STAGE1))));
+    let was = was.and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_platform::root::STAGE1))));
     let ok = was.as_ref().is_none_or(|was| reboot::update_fat(&reboot::fat_dir(), &new, was));
     reboot::update_esp(&new);
     ok
@@ -432,7 +432,7 @@ mod tests {
     fn installed_bless() {
         let Some((top, dev)) = installed() else { return };
         let (file, _) = one(Root(&top).entries());
-        let fs = ps5_bootc_common::probe::probe(&dev).unwrap();
+        let fs = ps5_platform::probe::probe(&dev).unwrap();
         // As psboot names it: from the file system's top, a btrfs one's top level.
         let subvol = psboot_core::disk::fs_root(&top).unwrap();
         let rel = Path::new(&subvol).join(file.strip_prefix(&top).unwrap());

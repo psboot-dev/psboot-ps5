@@ -1,6 +1,6 @@
 //! psboot.ps5.trace_display=1: every register amdgpu reads and writes from its load in stage-1, where
 //! it lights the screen after the loader, and the ICC messages it sends the HDMI bridge on the way.
-//! What stage1/shim/display-replay.txt is made from, as `<seconds> <r|w> <dword offset> <value>` and
+//! What shim/display-replay.txt is made from, as `<seconds> <r|w> <dword offset> <value>` and
 //! `<seconds> i <bytes>` lines.
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;

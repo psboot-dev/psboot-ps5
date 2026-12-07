@@ -1,6 +1,6 @@
 //! PS5 stage-1: psboot with what the PS5 needs (README). `ps5boot load`
 //! loads it for warm reboots.
-use ps5_bootc_common::cmdline;
+use ps5_platform::cmdline;
 use psboot::disk::Root;
 use psboot::{Boot, Plugin, bls, fail, log, ui};
 use std::fs;
@@ -125,11 +125,11 @@ impl Plugin for Ps5 {
     }
 
     fn has_modules(&self, group: &str) -> bool {
-        Path::new(ps5_bootc_common::kmod::DIR).join(list(group)).exists()
+        Path::new(ps5_platform::kmod::DIR).join(list(group)).exists()
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        if self.has_modules(group) { ps5_bootc_common::kmod::load(&list(group)) } else { vec![] }
+        if self.has_modules(group) { ps5_platform::kmod::load(&list(group)) } else { vec![] }
     }
 
     fn home(&self) -> Option<(PathBuf, PathBuf)> {
@@ -138,8 +138,8 @@ impl Plugin for Ps5 {
 
     /// The M.2 SSD's GPT, where the PS5 kernel reads it.
     fn gpt_at(&self, disk: &Path) -> Option<u64> {
-        use ps5_bootc_common::gpt::{read_at, table_at};
-        let at = m2(&disk.file_name()?.to_string_lossy()).then_some(ps5_bootc_common::gpt::PS5_HEADER_LBA)?;
+        use ps5_platform::gpt::{read_at, table_at};
+        let at = m2(&disk.file_name()?.to_string_lossy()).then_some(ps5_platform::gpt::PS5_HEADER_LBA)?;
         static SAID: std::sync::Once = std::sync::Once::new();
         if let Ok(f) = std::fs::File::open(disk)
             && read_at(&f, at, 512).is_none()
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn only_the_m2_ssd_has_the_ps5_gpt_and_comes_last() {
         let at = |disk: &str| super::PS5.gpt_at(Path::new(disk));
-        assert_eq!(at("/dev/nvme0n1"), Some(ps5_bootc_common::gpt::PS5_HEADER_LBA));
+        assert_eq!(at("/dev/nvme0n1"), Some(ps5_platform::gpt::PS5_HEADER_LBA));
         assert_eq!(at("/dev/sda"), None);
         let mut disks = ["nvme0n1", "sdb", "mmcblk0", "sda"];
         disks.sort_by_key(|d| (super::PS5.disk_rank(d), *d));

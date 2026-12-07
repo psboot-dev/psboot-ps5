@@ -11,7 +11,7 @@ crate-type = ["staticlib"]
 
 # Not for the host, where cargo test runs what needs no PS5.
 [target.'cfg(target_os = "none")'.dependencies]
-uboot-shim = { git = "https://github.com/eseiker/psboot" }
+uboot-shim = { git = "https://github.com/psboot-dev/psboot" }
 
 [profile.release]
 panic = "abort"

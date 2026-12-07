@@ -1,8 +1,8 @@
 //! The FAT with the boot files: every root's entries there, for the payload; the ESP for Linux.
 use crate::firmware;
-use ps5_bootc_common::probe::probe;
-use ps5_bootc_common::root::{Disks, Sysfs};
-use ps5_bootc_common::{UKI, entries};
+use ps5_platform::probe::probe;
+use ps5_platform::root::{Disks, Sysfs};
+use ps5_platform::{UKI, entries};
 use psboot::Boot;
 use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
 use psboot::log;

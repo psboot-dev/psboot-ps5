@@ -1,5 +1,5 @@
 #!/bin/sh
-# In Alpine: mkinitramfs.sh <out.img> [<installer.img> <modules root>|none]
+# In Alpine: mkinitramfs.sh <out.img> <extra.img>|"" <modules root>|none
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
@@ -31,9 +31,9 @@ apk add --no-cache cargo clang musl-dev >/dev/null
 # With --target, RUSTFLAGS leave out the build scripts.
 target="$(rustc -vV | sed -n 's/^host: //p')"
 T="${CARGO_TARGET_DIR:-/tmp/target}/$target/release"
-build() { # <binary>
+build() { # <binary> [<Cargo.toml>]
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}" RUSTFLAGS="-C target-feature=+crt-static" \
-        cargo build --quiet --release --locked --target "$target" --manifest-path /src/Cargo.toml -p "$1"
+        cargo build --quiet --release --locked --target "$target" --manifest-path "${2:-/src/Cargo.toml}" -p "$1"
     if readelf -d "$T/$1" | grep NEEDED; then
         echo "$1 is not static" >&2
         exit 1
@@ -123,18 +123,9 @@ done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 pack "$R" "$1"
 
-[ -n "${2:-}" ] || exit 0
+install -m 0755 "$PS5BOOT" "$(dirname "$1")/"
 
-build ps5-bootc-install
-apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null
-for b in e2fsck tune2fs resize2fs; do
-    p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
-    copy_bin "$R" "$p"
-done
-mkdir -p "$R/usr/bin"
-for d in "$R/usr/bin" "$(dirname "$2")"; do
-    install -m 0755 "$T/ps5-bootc-install" "$d/"
-done
-install -m 0755 "$PS5BOOT" "$(dirname "$2")/"
-add_modules /src/stage1/installer/modules installer.list "$3"
+[ -n "${2:-}" ] || exit 0
+# shellcheck disable=SC1091 # EXTEND's
+. "/ext/$EXTEND_SH"
 pack "$R" "$2"

@@ -1,14 +1,10 @@
-//! What stage-1, the installer and the payload agree on.
-pub mod backend;
+//! The PS5 facts that stage-1, the installer and the payload agree on.
 pub mod bls;
 pub mod cmdline;
 pub mod conf;
 pub mod entries;
-pub mod filesystem;
 pub mod gpt;
 pub mod kmod;
-pub mod mounts;
-pub mod origin;
 pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
