@@ -27,13 +27,16 @@ unpack() { # <file>
 }
 
 # clang: ring, under rustls, has C in it.
-apk add --no-cache cargo clang musl-dev >/dev/null
-# With --target, RUSTFLAGS leave out the build scripts.
+apk add --no-cache cargo clang musl-dev rust-src >/dev/null
+# With --target, RUSTFLAGS leave out the build scripts. Small, as psboot's build/rust.sh builds psboot: std built
+# with it for size, no unwind tables (a panic aborts). Still PIE: Alpine's gcc links no static non-PIE Rust.
 target="$(rustc -vV | sed -n 's/^host: //p')"
 T="${CARGO_TARGET_DIR:-/tmp/target}/$target/release"
 build() { # <binary> [<Cargo.toml>]
-    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}" RUSTFLAGS="-C target-feature=+crt-static" \
-        cargo build --quiet --release --locked --target "$target" --manifest-path "${2:-/src/Cargo.toml}" -p "$1"
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}" RUSTC_BOOTSTRAP=1 \
+        RUSTFLAGS="-C target-feature=+crt-static -C force-unwind-tables=no" \
+        cargo build --quiet --release --locked --target "$target" --manifest-path "${2:-/src/Cargo.toml}" -p "$1" \
+        -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
     if readelf -d "$T/$1" | grep NEEDED; then
         echo "$1 is not static" >&2
         exit 1
