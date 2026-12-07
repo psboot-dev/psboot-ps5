@@ -8,10 +8,11 @@
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
+use crate::bgrt;
 use crate::edid::{self, dtd, takes};
+use crate::logo::{self, Place};
 use crate::modes::{Mode, TRACE, Video, hex8, hex32, pick, steps, surface, table};
 use crate::ps5::{TSC_KHZ, bar, led, ms, pci32, send, take};
-use crate::bgrt;
 use core::arch::x86_64::{__cpuid, _mm_sfence, _mm_stream_si32, _rdtsc};
 use core::arch::{asm, global_asm};
 use core::ptr;
@@ -20,7 +21,6 @@ use uboot_shim::{bda, bp, rd, si, wr};
 /// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen. logo.svg 1000 px high, black below to put
 /// the power button in the middle: `rsvg-convert -h 1000 -b black logo.svg | convert - -gravity north
 /// -background black -extent 672x1298 -dither None -colors 64 -compress RLE BMP3:logo.bmp`.
-const LOGO: &[u8] = include_bytes!("../logo.bmp");
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;
@@ -30,8 +30,7 @@ const REGS: usize = 0x2_0000;
 
 /// The loader's command line.
 unsafe fn cmdline(bp: u64) -> &'static [u8] {
-    let cl =
-        rd::<u32>(bp + bp::CMD_LINE_PTR) as u64 | (rd::<u32>(bp + bp::EXT_CMD_LINE_PTR) as u64) << 32;
+    let cl = rd::<u32>(bp + bp::CMD_LINE_PTR) as u64 | (rd::<u32>(bp + bp::EXT_CMD_LINE_PTR) as u64) << 32;
     if cl == 0 {
         return &[];
     }
@@ -359,67 +358,20 @@ fn le(b: &[u8], at: usize, n: usize) -> u64 {
     (0..n).rev().fold(0, |v, i| v << 8 | *b.get(at + i).unwrap_or(&0) as u64)
 }
 
-/// Black with LOGO in the middle, every s-th pixel of it where it is too big for the screen (1080p). Returns
-/// where it went.
-unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<(u64, u64, u64, u64)> {
+/// Black with the logo in the middle. Returns where it went.
+unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<Place> {
     for p in 0..h * pitch {
         _mm_stream_si32((fb + p * 4) as *mut i32, 0);
     }
-    let b = LOGO;
-    let (data, lw, lh) = (le(b, 10, 4) as usize, le(b, 18, 4), le(b, 22, 4));
-    let (bpp, rle) = (le(b, 28, 2), le(b, 30, 4));
-    let s = (1..9).find(|s| lw.div_ceil(*s) <= w && lh.div_ceil(*s) <= h);
-    let (Some(s), true) = (s, &b[..2] == b"BM" && bpp == 8 && rle <= 1) else {
-        _mm_sfence();
-        return None;
-    };
-    let (sw, sh) = (lw.div_ceil(s), lh.div_ceil(s));
-    let (x0, y0) = ((w - sw) / 2, (h - sh) / 2);
-    // Bottom-up rows; the palette's B, G, R is the buffer's 0x00RRGGBB.
-    let put = |x: u64, y: u64, i: u8| {
-        if x < lw && y < lh && x.is_multiple_of(s) && y.is_multiple_of(s) {
-            let at = fb + ((y0 + sh - 1 - y / s) * pitch + x0 + x / s) * 4;
-            unsafe { _mm_stream_si32(at as *mut i32, le(b, 54 + i as usize * 4, 3) as i32) };
-        }
-    };
-    let byte = |i: usize| *b.get(i).unwrap_or(&0);
-    if rle == 0 {
-        let stride = (lw as usize + 3) & !3;
-        for y in 0..lh {
-            for x in 0..lw {
-                put(x, y, byte(data + y as usize * stride + x as usize));
-            }
-        }
-    } else {
-        let (mut x, mut y, mut i) = (0u64, 0u64, data);
-        while i + 1 < b.len() {
-            let (n, c) = (b[i], b[i + 1]);
-            i += 2;
-            match (n, c) {
-                (0, 0) => (x, y) = (0, y + 1),
-                (0, 1) => break,
-                (0, 2) => {
-                    (x, y) = (x + byte(i) as u64, y + byte(i + 1) as u64);
-                    i += 2;
-                }
-                (0, k) => {
-                    for j in 0..k as usize {
-                        put(x, y, byte(i + j));
-                        x += 1;
-                    }
-                    i += (k as usize + 1) & !1;
-                }
-                (n, c) => {
-                    for _ in 0..n {
-                        put(x, y, c);
-                        x += 1;
-                    }
-                }
-            }
-        }
+    let p = logo::place(w, h);
+    if let Some(p) = &p {
+        logo::paint(p, |c, r, v| {
+            let at = fb + ((p.y + r) * pitch + p.x + c) * 4;
+            unsafe { _mm_stream_si32(at as *mut i32, v as i32) };
+        });
     }
     _mm_sfence();
-    Some((x0, y0, sw, sh))
+    p
 }
 
 const DENTIST_DISPCLK_CNTL: u32 = 0x124;
@@ -786,7 +738,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
             if fb != 0 && pitch != 0 && w <= pitch && __cpuid(0x8000_0001).edx & 1 << 26 != 0 {
                 drawn = logo(fb, pitch, w, h);
                 match drawn {
-                    Some((x, y, _, _)) => log.at().s("logo at ").dec(x).s(",").dec(y),
+                    Some(p) => log.at().s("logo at ").dec(p.x).s(",").dec(p.y),
                     None => log.at().s("no logo"),
                 };
             }
@@ -919,8 +871,16 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         b"psboot.quiet=1",
         b"printk.devkmsg=on",
     ]);
-    let Some((x, y, w, lh)) = drawn else { return 0 };
-    let r = bgrt::add(bp, fb, pitch, x, y, w, lh);
+    if drawn.is_none() {
+        return 0;
+    }
+    // The BGRT's logo is for the screen the OS will have: amdgpu sets the TV's preferred mode, and Plymouth draws
+    // the logo as it is, not scaled.
+    let edid = &icc.edid[..icc.edid_n];
+    let (w, h) = edid.get(54..72).and_then(dtd).map_or((w, h), |d| (d.0, d.1));
+    let Some(p) = logo::place(w, h) else { return 0 };
+    log.at().s("BGRT logo for ").dec(w).s("x").dec(h);
+    let r = bgrt::add(bp, &p);
     match r {
         0 => log.at().s("no BGRT"),
         r => log.at().s("BGRT, RSDP ").hex(r, 10),

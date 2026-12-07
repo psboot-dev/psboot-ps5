@@ -13,6 +13,7 @@ mod bgrt;
 #[cfg(target_os = "none")]
 mod display;
 mod edid;
+mod logo;
 mod modes;
 #[cfg(target_os = "none")]
 mod ps5;
