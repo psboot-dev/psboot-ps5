@@ -496,6 +496,11 @@ struct Icc {
     new_edid: bool,
     /// Unplugged (event 1) and its EDID not back yet; when the last notification came (TSC).
     unplugged: bool,
+    /// An unplug's EDID came: the bridge relinked, and Linux would set the mode again.
+    relinked: bool,
+    /// The mode's bridge steps are sent: a relink after this needs them again (at most twice).
+    armed: bool,
+    resent: u8,
     last: u64,
     /// The last EDID, its byte 0 (the bridge's) put back.
     edid: &'static mut [u8; 512],
@@ -564,9 +569,9 @@ impl Icc {
     }
 
     /// What the bridge sent unasked (service 0x10, the event in data[1]), into the log. After event
-    /// 4 (HDCP failed, the video muted) both unmute, as hdmi_notification_handler. The bridge then
-    /// unplugs and replugs the TV; on the EDID back Linux sets the mode again, here its bridge part
-    /// (the `i` steps marked replug), once.
+    /// 4 (HDCP failed, the video muted) both unmute, as hdmi_notification_handler. When the bridge
+    /// unplugs and replugs the TV (after that, or on its own) Linux sets the mode again on the EDID
+    /// back: here its bridge part (the `i` steps marked replug).
     /// True when the EDID came (the TV's link up again after a replug).
     unsafe fn notes(&mut self, log: &mut Log) -> bool {
         for _ in 0..8 {
@@ -590,9 +595,16 @@ impl Icc {
             }
             self.muted = true;
         }
-        if edid && self.muted && !self.replugged {
-            log.at().s("EDID after HDCP failure: the replug steps again");
-            (self.muted, self.replugged) = (false, true);
+        let after_fail = edid && self.muted && !self.replugged;
+        let after_relink = self.armed && self.relinked && self.resent < 2;
+        if after_fail || after_relink {
+            log.at().s(if after_fail { "EDID after HDCP failure" } else { "EDID after a replug" });
+            log.s(": the replug steps again");
+            if after_fail {
+                (self.muted, self.replugged) = (false, true);
+            }
+            self.relinked = false;
+            self.resent += 1;
             let mut k = 0;
             for (i, (_, op, mut f)) in steps().enumerate() {
                 if let (Some(m), Some("replug")) = (f.next(), f.next())
@@ -618,6 +630,7 @@ impl Icc {
             return;
         }
         self.last = _rdtsc();
+        let was_unplugged = self.unplugged;
         if self.buf[13] == 2 {
             self.unplugged = false;
         }
@@ -636,6 +649,7 @@ impl Icc {
                 self.edid[..n].copy_from_slice(&self.buf[16..16 + n]);
                 edid::fix(&mut self.edid[..n]);
                 (self.edid_n, self.new_edid) = (n, self.new_edid || act);
+                self.relinked |= was_unplugged;
             }
             _ => {}
         }
@@ -690,6 +704,9 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         stop_on_fail: false,
         new_edid: false,
         unplugged: false,
+        relinked: false,
+        armed: false,
+        resent: 0,
         last: 0,
         edid: &mut *(&raw mut EDID),
         edid_n: 0,
@@ -874,6 +891,8 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         }
     }
     icc.notes(&mut log);
+    // The mode's bridge steps are sent: a relink before now is theirs.
+    (icc.armed, icc.relinked) = (true, false);
     if when == Hdcp::Quiet {
         let since = _rdtsc();
         icc.last = icc.last.max(since);
