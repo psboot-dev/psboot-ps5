@@ -171,8 +171,9 @@ truncate -s 40M "$W/fat.img"
 mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
 FATDEV="$(losetup --show -f "$W/fat.img")"
 mount "$FATDEV" "$W/mnt"
+mkdir -p "$W/mnt/EFI/BOOT"
 echo k > "$W/mnt/bzImage"
-echo i > "$W/mnt/initrd.img"
+echo i > "$W/mnt/EFI/BOOT/BOOTX64.EFI"
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
@@ -383,9 +384,11 @@ fi
 
 # ps5boot load, before a reboot: the FAT's files, cmdline.txt on one line;
 # without a FAT, nothing here to load.
-mkdir -p "$W/efi"
+mkdir -p "$W/efi/EFI/BOOT"
 echo k > "$W/efi/bzImage"
-echo i > "$W/efi/initrd.img"
+echo i > "$W/efi/EFI/BOOT/BOOTX64.EFI"
+# From an earlier layout: not the loader's any more.
+echo old > "$W/efi/initrd.img"
 printf 'a=1  b\r\nc\n' > "$W/efi/cmdline.txt"
 load() { # [podman args]
     rm -f "$W/kexec.log"
@@ -394,14 +397,12 @@ load() { # [podman args]
         docker.io/library/alpine:3.25 /bin/ps5boot load
 }
 load -v "$W/efi:/boot/efi:ro"
-expect "load: the FAT's kernel, stage-1 and arguments" \
-    "^-l /boot/efi/bzImage --initrd=/boot/efi/initrd.img --command-line=a=1 b c\$"
-if grep -q '^-e' "$W/kexec.log"; then echo "FAIL load: kexec -e ran"; fail=1; fi
-mkdir -p "$W/efi/EFI/BOOT"
-mv "$W/efi/initrd.img" "$W/efi/EFI/BOOT/BOOTX64.EFI"
-load -v "$W/efi:/boot/efi:ro"
-expect "load: the UKI in EFI/BOOT without initrd.img" \
+expect "load: the FAT's U-Boot, UKI and arguments" \
     "^-l /boot/efi/bzImage --initrd=/boot/efi/EFI/BOOT/BOOTX64.EFI --command-line=a=1 b c\$"
+if grep -q '^-e' "$W/kexec.log"; then echo "FAIL load: kexec -e ran"; fail=1; fi
+rm "$W/efi/EFI/BOOT/BOOTX64.EFI"
+load -v "$W/efi:/boot/efi:ro"
+if [ -e "$W/kexec.log" ]; then echo "FAIL load: initrd.img without a UKI was loaded"; fail=1; else echo "ok   load: initrd.img without a UKI is not loaded"; fi
 load
 if [ -e "$W/kexec.log" ]; then echo "FAIL load without a FAT: kexec ran"; fail=1; else echo "ok   load without a FAT: nothing loaded"; fi
 

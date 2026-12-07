@@ -15,7 +15,7 @@ pub mod udev;
 
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Sony's Salina, the PS5's south bridge, is on the PCI bus.
 pub fn is_ps5() -> bool {
@@ -55,32 +55,18 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 /// psboot's UKI on a FAT, where UEFI looks for a boot loader and bootctl lists it; the loader (uefi-initrd.patch)
-/// takes it beside bzImage when there is no initrd.img.
+/// starts it beside bzImage.
 pub const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
 
-/// The initrd the loader starts beside bzImage in `dir`: initrd.img, else the UKI.
-pub fn initrd_in(dir: &Path) -> PathBuf {
-    let img = dir.join("initrd.img");
-    if img.is_file() || !dir.join(UKI).is_file() { img } else { dir.join(UKI) }
-}
-
-/// `dir`'s boot files become `kernel` as bzImage and `initrd` as `name` (initrd.img or [`UKI`]): the initrd, then
-/// bzImage, which starts it, then with a UKI no initrd.img, which the loader would take for it. A file that
-/// holds the same already stays, so a run that was cut short is finished by the next. Whether anything changed.
-pub fn write_boot_files(dir: &Path, kernel: &[u8], name: &str, initrd: &[u8]) -> io::Result<bool> {
+/// `dir`'s boot files become `uki` as [`UKI`], then `bzimage`, which starts it. A file that holds the same
+/// already stays, so a run that was cut short is finished by the next. Whether anything changed.
+pub fn write_boot_files(dir: &Path, bzimage: &[u8], uki: &[u8]) -> io::Result<bool> {
     let mut changed = false;
-    for (name, data) in [(name, initrd), ("bzImage", kernel)] {
+    for (name, data) in [(UKI, uki), ("bzImage", bzimage)] {
         let to = dir.join(name);
         if fs::read(&to).ok().as_deref() != Some(data) {
             replace(&to, data)?;
             changed = true;
-        }
-    }
-    if name == UKI {
-        match fs::remove_file(dir.join("initrd.img")) {
-            Ok(()) => changed = true,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
         }
     }
     Ok(changed)
@@ -95,36 +81,24 @@ mod tests {
     }
 
     #[test]
-    fn initrd_in() {
-        let d = std::env::temp_dir().join(format!("ps5-initrd-in-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        assert_eq!(super::initrd_in(&d), d.join("initrd.img"));
-        super::replace(&d.join(super::UKI), b"MZ").unwrap();
-        assert_eq!(super::initrd_in(&d), d.join(super::UKI));
-        std::fs::write(d.join("initrd.img"), b"installer").unwrap();
-        assert_eq!(super::initrd_in(&d), d.join("initrd.img"));
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
     fn write_boot_files() {
         use super::{UKI, write_boot_files as write};
         let d = std::env::temp_dir().join(format!("ps5-boot-files-{}", std::process::id()));
         let read = |n: &str| std::fs::read(d.join(n)).ok();
         std::fs::create_dir_all(&d).unwrap();
-        assert!(write(&d, b"kernel", "initrd.img", b"stage1").unwrap());
-        assert_eq!((read("bzImage"), read("initrd.img")), (Some(b"kernel".to_vec()), Some(b"stage1".to_vec())));
-        assert!(!write(&d, b"kernel", "initrd.img", b"stage1").unwrap(), "the same again");
-        assert!(write(&d, b"shim", UKI, b"uki").unwrap());
+        // From an earlier layout: the loader starts the UKI, whatever this is.
+        std::fs::write(d.join("initrd.img"), b"stage1").unwrap();
+        assert!(write(&d, b"shim", b"uki").unwrap());
         assert_eq!(
             (read("bzImage"), read(UKI), read("initrd.img")),
-            (Some(b"shim".to_vec()), Some(b"uki".to_vec()), None)
+            (Some(b"shim".to_vec()), Some(b"uki".to_vec()), Some(b"stage1".to_vec()))
         );
+        assert!(!write(&d, b"shim", b"uki").unwrap(), "the same again");
         // Cut short after the UKI: the next run writes the rest.
         std::fs::write(d.join(UKI), b"uki2").unwrap();
-        assert!(write(&d, b"shim2", UKI, b"uki2").unwrap());
+        assert!(write(&d, b"shim2", b"uki2").unwrap());
         assert_eq!(read("bzImage"), Some(b"shim2".to_vec()));
-        assert!(!write(&d, b"shim2", UKI, b"uki2").unwrap());
+        assert!(!write(&d, b"shim2", b"uki2").unwrap());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

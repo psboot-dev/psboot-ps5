@@ -1,9 +1,9 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
+use ps5_bootc_common::UKI;
 use ps5_bootc_common::cmdline::{old, set};
 use ps5_bootc_common::root::{CONNECTION, INSTALLER, STAGE1};
-use ps5_bootc_common::{UKI, initrd_in};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
@@ -74,7 +74,7 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
 /// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay.
 /// False when they could not be written.
 pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) -> bool {
-    let files = [b.join("bzImage"), initrd_in(b), new.0.clone(), new.1.clone()];
+    let files = [b.join("bzImage"), b.join(UKI), new.0.clone(), new.1.clone()];
     if !files.iter().all(|f| f.is_file()) {
         return true;
     }
@@ -167,7 +167,7 @@ pub fn load() -> Result<(), String> {
         log!("reboot ps5: firmware reboot");
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
-    let (mut kernel, mut initrd) = (b.join("bzImage"), initrd_in(&b));
+    let (mut kernel, mut initrd) = (b.join("bzImage"), b.join(UKI));
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
     let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -177,14 +177,14 @@ pub fn load() -> Result<(), String> {
             let root = cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back();
             let Some(root) = root.filter(|_| kernel.is_file() && initrd.is_file()) else {
                 log!(
-                    "no {}/bzImage and no {}, {} or root=; the reboot will not use kexec",
+                    "no boot files in {} and no {}, {} or root=; the reboot will not use kexec",
                     b.display(),
                     kernel.display(),
                     initrd.display()
                 );
                 return Ok(());
             };
-            log!("no {}/cmdline.txt, using {}", b.display(), kernel.display());
+            log!("no boot files in {}, using {}", b.display(), kernel.display());
             format!("psboot.root={root}")
         }
     };
