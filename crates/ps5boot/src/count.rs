@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 const TRIES: u32 = 3;
 /// Where `ps5boot bless` mounts the file system psboot.counted= names.
 const MNT: &str = "/run/ps5boot-bless";
+/// Where `ps5boot load` binds an entries directory whose mount is read-only.
+const ENTRIES: &str = "/run/ps5boot-entries";
 /// How long a health check may take: systemd's default for a unit's start.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5-bootc-bless.service";
@@ -73,9 +75,32 @@ fn add_tries_in(top: &Path, d: &Deployment, sysroot: &Path, tries: u32) -> std::
     };
     let (Some(stem), None, true) = (file.file_stem(), e.tries, tries > 0) else { return Ok(None) };
     let to = file.with_file_name(format!("{}+{tries}.conf", stem.to_string_lossy()));
-    fs::rename(file, &to).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
+    let renamed = match fs::rename(file, &to) {
+        Err(e) if e.raw_os_error() == Some(libc::EROFS) => rename_bound(file, &to, Path::new(ENTRIES)).map_err(|_| e),
+        r => r,
+    };
+    renamed.map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", file.display())))?;
     let _ = File::open(to.parent().unwrap()).and_then(|d| d.sync_all());
     Ok(Some(to))
+}
+
+/// The rename in a directory whose mount is read-only while its file system is not, as ostree keeps /sysroot
+/// and, from 2026.1, the /boot it binds from there: through a writable bind of the directory at `at`.
+fn rename_bound(from: &Path, to: &Path, at: &Path) -> std::io::Result<()> {
+    let (Some(dir), Some(from), Some(to)) = (from.parent(), from.file_name(), to.file_name()) else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    fs::create_dir_all(at)?;
+    let mount = |args: &[&str]| Command::new("mount").args(args).arg(at).status().is_ok_and(|s| s.success());
+    if !mount(&["--bind", &dir.to_string_lossy()]) {
+        return Err(std::io::Error::other("not bound"));
+    }
+    let r = match mount(&["-o", "remount,bind,rw"]) {
+        true => fs::rename(at.join(from), at.join(to)),
+        false => Err(std::io::Error::other("not writable")),
+    };
+    let _ = Command::new("umount").arg(at).status();
+    r
 }
 
 /// `psboot.counted=<file system UUID>:<path from its top>`: the file psboot renamed when it counted this boot.
@@ -273,6 +298,77 @@ mod tests {
         }
         mode(0o755);
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    fn mount(args: &[&str]) -> bool {
+        Command::new("mount").args(args).status().is_ok_and(|s| s.success())
+    }
+
+    /// ostree's /boot from 2026.1: a read-only mount of a file system that is not. Needs root.
+    #[test]
+    fn tries_on_a_read_only_mount() {
+        let t = tmp("ro");
+        let entries = t.join("boot/loader/entries");
+        fs::create_dir_all(&entries).unwrap();
+        fs::write(entries.join("bootc_x-1.conf"), "linux /vmlinuz\noptions rw composefs=f00d\n").unwrap();
+        let dir = entries.to_str().unwrap();
+        if !(mount(&["--bind", dir, dir]) && mount(&["-o", "remount,bind,ro", dir])) {
+            let _ = Command::new("umount").arg(dir).status();
+            return;
+        }
+        let r = add_tries_in(&t, &Deployment::Composefs("f00d".into()), &t, 3);
+        let still = fs::write(entries.join("probe"), "").is_err();
+        let _ = Command::new("umount").arg(dir).status();
+        assert_eq!(r.unwrap(), Some(entries.join("bootc_x-1+3.conf")));
+        assert!(still && entries.join("bootc_x-1+3.conf").is_file() && !entries.join("bootc_x-1.conf").exists());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// The disk tests/bootc-test.sh installed with the ostree backend, mounted at $PS5BOOT_INSTALLED as ostree
+    /// mounts /sysroot (read-only), from $PS5BOOT_INSTALLED_DEV.
+    fn installed() -> Option<(PathBuf, PathBuf)> {
+        Some((std::env::var_os("PS5BOOT_INSTALLED")?.into(), std::env::var_os("PS5BOOT_INSTALLED_DEV")?.into()))
+    }
+
+    fn one<T>(mut all: Vec<T>) -> T {
+        assert_eq!(all.len(), 1);
+        all.remove(0)
+    }
+
+    #[test]
+    fn installed_load() {
+        let Some((top, _)) = installed() else { return };
+        let stateroot = one(fs::read_dir(top.join("ostree/deploy")).unwrap().flatten().collect()).path();
+        let deploys = fs::read_dir(stateroot.join("deploy")).unwrap().flatten().map(|d| d.path());
+        let d = Deployment::Ostree(one(deploys.filter(|p| p.is_dir()).collect()));
+        let to = add_tries_in(&top, &d, &top, 3).unwrap().expect("the deployment's entry");
+        assert!(to.to_string_lossy().ends_with("+3.conf"), "{}", to.display());
+        assert!(fs::write(to.with_file_name("probe"), "").is_err(), "still read-only");
+        assert_eq!(one(Root(&top).entries()).1.tries, Some((3, 0)));
+        assert_eq!(add_tries_in(&top, &d, &top, 3).unwrap(), None, "counted already");
+    }
+
+    /// psboot counts a boot of that entry (on its own writable mount) and names it; bless takes the counter off.
+    #[test]
+    fn installed_bless() {
+        let Some((top, dev)) = installed() else { return };
+        let (file, _) = one(Root(&top).entries());
+        let fs = ps5_bootc_common::probe::probe(&dev).unwrap();
+        // As psboot names it: from the file system's top, a btrfs one's top level.
+        let subvol = psboot_core::disk::fs_root(&top).unwrap();
+        let rel = Path::new(&subvol).join(file.strip_prefix(&top).unwrap());
+        let rw = tmp("psboot");
+        let opts = if fs.kind == "btrfs" { "rw,subvolid=5" } else { "rw" };
+        assert!(mount(&["-o", opts, dev.to_str().unwrap(), rw.to_str().unwrap()]));
+        let to = psboot_core::bls::count_boot(&rw.join(rel.strip_prefix("/").unwrap())).unwrap();
+        let _ = Command::new("umount").arg(&rw).status();
+        let name = to.unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.ends_with("+2-1.conf"), "{name}");
+        let arg = format!("rw psboot.counted={}:{}", fs.uuid, rel.with_file_name(&name).display());
+        let (uuid, path) = counted(&arg).unwrap();
+        mark(&uuid, &path).unwrap();
+        let (good, e) = one(Root(&top).entries());
+        assert_eq!((e.tries, good), (None, file.with_file_name(counter(&name).0)));
     }
 
     #[test]
