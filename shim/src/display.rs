@@ -6,7 +6,7 @@
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. psboot.ps5.shim_hdcp= (after, first, quiet, none) moves
-//! when the bridge's HDCP is stopped, an experiment ([`Hdcp`]).
+//! when the bridge's HDCP is stopped ([`Hdcp`]): after the replay at the recipe's 4K, else only on event 4.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::bgrt;
@@ -133,26 +133,33 @@ unsafe fn asked(bp: u64) -> Option<&'static [u8]> {
     option(bp, b"psboot.ps5.shim_mode=").filter(|&m| m != b"edid")
 }
 
-/// When the shim stops the bridge's HDCP (an experiment, psboot.ps5.shim_hdcp=): outside the recipe's 4K the
-/// bridge took 10 s to answer it after the replay, relinking the TV meanwhile.
+/// When the shim stops the bridge's HDCP (psboot.ps5.shim_hdcp=): outside the recipe's 4K the bridge held it
+/// 10 s whenever it came, relinking the TV meanwhile; without it, done in 3 s with no relink (1080p120).
 #[derive(Clone, Copy, PartialEq)]
 enum Hdcp {
-    /// Right after the replay, with both unmutes (the default).
+    /// Right after the replay, with both unmutes: the recipe's 4K.
     After,
     /// Before the mode's bridge steps (the first `replug` one); the unmutes after the replay.
     First,
     /// Once the bridge has sent nothing for 1 s after the replay (at most 5 s), then both unmutes.
     Quiet,
-    /// Not unless the bridge says HDCP failed (event 4), as Linux does; the unmutes after the replay.
+    /// Not unless the bridge says HDCP failed (event 4), as Linux does; the unmutes after the replay: the other
+    /// modes.
     None,
 }
 
-unsafe fn hdcp(bp: u64) -> Hdcp {
-    match option(bp, b"psboot.ps5.shim_hdcp=") {
-        Some(b"first") => Hdcp::First,
-        Some(b"quiet") => Hdcp::Quiet,
-        Some(b"none") => Hdcp::None,
-        _ => Hdcp::After,
+impl Hdcp {
+    const ALL: [(&'static str, Hdcp); 4] =
+        [("after", Hdcp::After), ("first", Hdcp::First), ("quiet", Hdcp::Quiet), ("none", Hdcp::None)];
+
+    /// psboot.ps5.shim_hdcp=, if it names one.
+    unsafe fn asked(bp: u64) -> Option<Hdcp> {
+        let a = option(bp, b"psboot.ps5.shim_hdcp=")?;
+        Self::ALL.iter().find(|(n, _)| n.as_bytes() == a).map(|&(_, h)| h)
+    }
+
+    fn name(self) -> &'static str {
+        Self::ALL.iter().find(|&&(_, h)| h == self).map_or("", |(n, _)| n)
     }
 }
 
@@ -667,7 +674,8 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         log.s(": not in display-modes.txt");
         asked = None;
     }
-    let when = hdcp(bp);
+    let asked_hdcp = Hdcp::asked(bp);
+    let mut when = Hdcp::After;
     let mut icc = Icc {
         db,
         mb,
@@ -678,7 +686,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         rejected: 0,
         video: mode.video,
         hdcp: false,
-        stop_on_fail: when == Hdcp::None,
+        stop_on_fail: false,
         new_edid: false,
         unplugged: false,
         last: 0,
@@ -718,25 +726,32 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         if !chosen && (op == "e" || op == "w") {
             chosen = true;
             let paused = _rdtsc();
+            // The EDID, also for a mode asked for: the BGRT's logo is for the screen the OS will set from it.
+            if op == "e" {
+                let wait = f.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                while icc.edid_n == 0 && _rdtsc() - paused < wait * TSC_KHZ as u64 {
+                    icc.notes(&mut log);
+                    ms(1);
+                }
+                match icc.edid_n {
+                    0 => {
+                        log.at().s("no EDID in ").dec(wait).s(" ms");
+                    }
+                    n => edid_log(&mut log, &icc.edid[..n]),
+                }
+            }
             match asked {
                 Some(_) => {
                     log.at().s("psboot.ps5.shim_mode=");
                 }
                 None if op == "e" => {
-                    let wait = f.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-                    while icc.edid_n == 0 && _rdtsc() - paused < wait * TSC_KHZ as u64 {
-                        icc.notes(&mut log);
-                        ms(1);
-                    }
                     if icc.edid_n == 0 {
                         // Not the recipe's 4K, which fewer TVs take.
                         mode.load(b"1080p60");
                         icc.video = mode.video;
-                        log.at().s("no EDID in ").dec(wait).s(" ms:");
+                        log.at().s("without it:");
                     } else {
-                        let edid = &icc.edid[..icc.edid_n];
-                        edid_log(&mut log, edid);
-                        if let Some(name) = pick(edid) {
+                        if let Some(name) = pick(&icc.edid[..icc.edid_n]) {
                             mode.load(name.as_bytes());
                             icc.video = mode.video;
                         }
@@ -751,6 +766,13 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                 "" => log.s(" the recipe's mode"),
                 name => log.s(" mode ").s(name).s(", ").dec(mode.n as u64).s(" registers"),
             };
+            let recipe = matches!(mode.name, "" | "2160p60");
+            when = asked_hdcp.unwrap_or(if recipe { Hdcp::After } else { Hdcp::None });
+            icc.stop_on_fail = when == Hdcp::None;
+            log.at().s("HDCP stopped: ").s(when.name());
+            if asked_hdcp.is_some() {
+                log.s(" (psboot.ps5.shim_hdcp=)");
+            }
             let total;
             (fb, pitch, w, h, total) = surface(&mode);
             log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(", ").dec(w).s("x").dec(h);
