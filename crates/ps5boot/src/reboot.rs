@@ -88,7 +88,8 @@ pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) 
 }
 
 /// psboot's UKI of `new` where a PC's UEFI and bootctl look, on a PS5's ESP that the loader does not boot from
-/// (an M.2 SSD's: it starts /data's files): over the systemd-boot that bootc put there, or an earlier psboot.
+/// (an M.2 SSD's: it starts /data's files): over the systemd-boot that bootc put there, or an earlier psboot. `new`
+/// is the running deployment's: stage-1 from /data boots it when it is newer ([`crate::chain`]).
 pub fn update_esp(new: &(PathBuf, PathBuf)) {
     let esp = ["/boot/efi", "/boot"].into_iter().map(Path::new).find(|d| d.join("EFI").is_dir());
     let Some(esp) = esp.filter(|d| !d.join("bzImage").exists() && ps5_platform::is_ps5()) else { return };
@@ -121,11 +122,15 @@ fn replaceable(head: &[u8]) -> bool {
     loader_info(head).is_some_and(|i| i.starts_with("systemd-boot ") || i.starts_with("psboot-stub "))
 }
 
-/// The UKI of a kernel and stage-1, on the psboot-stub beside stage-1.
+/// The UKI of a kernel and stage-1, on the psboot-stub beside stage-1, with [`crate::chain::SECTION`] when this
+/// build knows its commit and the stub's headers have room for it.
 fn uki((kernel, stage1): &(PathBuf, PathBuf)) -> Option<Vec<u8>> {
     let stub = fs::read(stage1.with_file_name("psboot-stub.efi")).ok()?;
     let (linux, initrd) = (fs::read(kernel).ok()?, fs::read(stage1).ok()?);
-    psboot_core::uki::build(&stub, &[(".initrd", &initrd), (".linux", &linux)]).ok()
+    let parts = [(".initrd", &initrd[..]), (".linux", &linux[..])];
+    let id = crate::chain::section();
+    let with = id.as_deref().map(|id| [&[(crate::chain::SECTION, id)][..], &parts].concat());
+    with.and_then(|p| psboot_core::uki::build(&stub, &p).ok()).or_else(|| psboot_core::uki::build(&stub, &parts).ok())
 }
 
 /// What an EFI binary's `#### LoaderInfo: … ####` marker says, as bootctl reads it.

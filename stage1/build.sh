@@ -79,6 +79,12 @@ if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
     fi
 fi
 args+=(-v "$SHIM:/shim:ro")
+# Which stage-1 this is, for ps5boot: one started from /data boots a newer one on the M.2 SSD's ESP.
+# nightly.<commit's UTC time>-g<commit>: a shallow checkout has no commit count.
+if build="$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M%S --format=nightly.%cd-g%h 2>/dev/null)"; then
+    git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null || build="$build-dirty"
+    args+=(-e "PS5BOOT_BUILD=$build")
+fi
 
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
     docker.io/library/alpine:3.25 \
