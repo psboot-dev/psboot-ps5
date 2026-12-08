@@ -93,7 +93,7 @@ fn main() {
     let mut plugins: Vec<&'static dyn Plugin> =
         vec![&display_debug::DisplayDebug, &PS5, &installer::Installer, &firmware::Handed];
     plugins.extend(psboot::builtin());
-    psboot::run("ps5-bootc", plugins)
+    psboot::run("psboot", plugins)
 }
 
 /// The driver list for a group: the menu's is stage-1's, Wi-Fi's is the network's.

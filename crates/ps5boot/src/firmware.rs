@@ -16,7 +16,7 @@ const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 const ROOT: &str = "/run/ps5boot-root";
 const ROOT_C: &std::ffi::CStr = c"/run/ps5boot-root";
 const BT_SYNC: &str = "/ps5-bt-sync.json";
-pub const KEPT_CONNECTION: &str = "lib/ps5-bootc/connection.json";
+pub const KEPT_CONNECTION: &str = "lib/ps5boot/connection.json";
 
 /// The deployment's /var: in ostree's tree, or in composefs' state on the root, which `root=` names.
 /// Found once per boot: the plugins that keep files share it.
@@ -25,7 +25,7 @@ pub fn var(options: &[String]) -> Option<PathBuf> {
     VAR.get_or_init(|| find_var(options)).clone()
 }
 
-/// Only a ps5-bootc root's: ostree's deployment, which `ostree=` links to, has stage-1. composefs' is in an
+/// Only an ostree deployment, which `ostree=` links to, has stage-1. composefs' is in an
 /// EROFS image, not looked into.
 fn find_var(options: &[String]) -> Option<PathBuf> {
     if let Some(o) = options.iter().find_map(|a| a.strip_prefix("ostree=/")).filter(|o| o.starts_with("ostree/boot.")) {
@@ -128,7 +128,7 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
         return None;
     }
     let fw = Path::new("/lib/firmware/amdgpu");
-    let kept = var.map(|v| (v, v.join("lib/ps5-bootc/firmware/amdgpu")));
+    let kept = var.map(|v| (v, v.join("lib/ps5boot/firmware/amdgpu")));
     let src = if has_viola(fw, None) {
         if let Some((v, k)) = kept.as_ref().filter(|(_, k)| !has_viola(k, Some(fw))) {
             let ok = writable(k)
@@ -159,7 +159,7 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
 
 pub fn keep_wifi(var: Option<&Path>) {
     let iw = Path::new("/lib/firmware").join(IW620);
-    let to = format!("lib/ps5-bootc/firmware/{IW620}");
+    let to = format!("lib/ps5boot/firmware/{IW620}");
     if iw.metadata().is_ok_and(|m| m.len() > 0) && var.is_some_and(|v| !same(&iw, &v.join(&to))) {
         keep(var, "the Wi-Fi firmware", &iw, &to, 0o644);
     }
@@ -178,7 +178,7 @@ impl Plugin for Handed {
         let var = var(&b.options);
         let var = var.as_deref();
         if Path::new(BT_SYNC).exists() {
-            keep(var, "the Bluetooth pairings", Path::new(BT_SYNC), "lib/ps5-bootc/ps5-bt-sync.json", 0o600);
+            keep(var, "the Bluetooth pairings", Path::new(BT_SYNC), "lib/ps5boot/ps5-bt-sync.json", 0o600);
             let _ = fs::remove_file(BT_SYNC);
         }
         let handed = Path::new("/").join(ps5_platform::root::CONNECTION);
@@ -208,8 +208,8 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
         fs::write(t.join("from"), "x").unwrap();
         let from = t.join("from");
-        copy(&var, &from, &var.join("lib/ps5-bootc/a/kept"), 0o600).unwrap();
-        assert_eq!(fs::read_to_string(var.join("lib/ps5-bootc/a/kept")).unwrap(), "x");
+        copy(&var, &from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
+        assert_eq!(fs::read_to_string(var.join("lib/ps5boot/a/kept")).unwrap(), "x");
         symlink(&out, var.join("lib/out")).unwrap();
         assert!(copy(&var, &from, &var.join("lib/out/new/kept"), 0o600).is_err());
         assert!(!out.join("new").exists());

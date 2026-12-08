@@ -79,7 +79,7 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
     HOME.get().cloned()
 }
 
-/// systemd.mount-extra= for a ps5-bootc or composefs deployment: the ESP of the root's disk (bootc's composefs
+/// systemd.mount-extra= for an ostree or composefs deployment: the ESP of the root's disk (bootc's composefs
 /// backend keeps the entries there), else `fat`, on /boot/efi or on composefs' empty /boot. psboot.efi= and
 /// ps5boot.efi= go: older images' generator would mount it again.
 pub fn esp_mount(b: &mut Boot, fat: Option<&str>) {
