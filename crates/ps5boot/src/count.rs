@@ -249,12 +249,13 @@ fn mark(uuid: &str, path: &Path) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The FAT's boot files become this deployment's, as a bootloader update would, when they are `was`'s: a test
-/// build placed there stays. So does psboot on an ESP without them. False when the FAT's could not be written.
+/// The FAT's boot files become this deployment's, as a bootloader update would, when they are `was`'s (an M.2
+/// SSD's always): a test build placed there stays. So does psboot on an ESP without them. False when the FAT's
+/// could not be written.
 fn boot_files(was: Option<&Next>) -> bool {
     let new = reboot::running();
     let was = was.and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_platform::root::STAGE1))));
-    let ok = was.as_ref().is_none_or(|was| reboot::update_fat(&reboot::fat_dir(), &new, was));
+    let ok = reboot::update_fat(&reboot::fat_dir(), &new, was.as_ref());
     reboot::update_esp(&new);
     ok
 }

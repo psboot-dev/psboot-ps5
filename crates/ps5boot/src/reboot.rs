@@ -79,15 +79,18 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
     }
 }
 
-/// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay.
-/// False when they could not be written.
-pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) -> bool {
+/// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay. An
+/// M.2 SSD's always follow: the loader does not start them, `reboot psboot-shim` does. False when they could not
+/// be written.
+pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: Option<&(PathBuf, PathBuf)>) -> bool {
     let files = [b.join("bzImage"), b.join(UKI), new.0.clone(), new.1.clone()];
-    if !files.iter().all(|f| f.is_file()) {
+    let was = if on_m2(b) { None } else { Some(was) };
+    if !files.iter().all(|f| f.is_file()) || was.is_some_and(|w| w.is_none()) {
         return true;
     }
     let installer = Path::new("/").join(INSTALLER);
-    let args = [b, &new.0, &new.1, &was.0, &was.1];
+    let mut args = vec![b, new.0.as_path(), new.1.as_path()];
+    args.extend(was.flatten().into_iter().flat_map(|w| [w.0.as_path(), w.1.as_path()]));
     let r = Command::new(&installer).arg("boot-files").args(args).status();
     if !r.as_ref().is_ok_and(|s| s.success()) {
         log!("{}: boot files not updated: {r:?}", b.display());
