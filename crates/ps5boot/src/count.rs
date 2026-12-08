@@ -218,8 +218,7 @@ pub fn bless() -> Result<(), String> {
         return Err("the boot files are not this deployment's yet".into());
     }
     let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
-    ps5_platform::replace(Path::new(BLESSED), with(list, &me, there).as_bytes())
-        .map_err(|e| format!("{BLESSED}: {e}"))
+    ps5_platform::replace(Path::new(BLESSED), with(list, &me, there).as_bytes()).map_err(|e| format!("{BLESSED}: {e}"))
 }
 
 fn mark(uuid: &str, path: &Path) -> Result<(), String> {

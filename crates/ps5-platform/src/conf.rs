@@ -1,8 +1,8 @@
-//! key=value settings: the payload's /data/ps5-bootc.conf, and the
+//! key=value settings: the payload's, and the
 //! installer's, which the payload puts at the front of its initramfs.
 
 /// The installer's settings in its initramfs.
-pub const INSTALL: &str = "ps5-bootc-install.conf";
+pub const INSTALL: &str = "ps5-install.conf";
 
 /// The first `key=`, unless it is empty.
 pub fn get<'a>(conf: &'a str, key: &str) -> Option<&'a str> {

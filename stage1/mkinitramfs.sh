@@ -1,5 +1,5 @@
 #!/bin/sh
-# In Alpine: mkinitramfs.sh <out.img> <extra.img>|"" <modules root>|none
+# In Alpine: mkinitramfs.sh <out.img> <install.img>|"" <modules root>|none
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
@@ -129,6 +129,16 @@ pack "$R" "$1"
 install -m 0755 "$PS5BOOT" "$(dirname "$1")/"
 
 [ -n "${2:-}" ] || exit 0
-# shellcheck disable=SC1091 # EXTEND's
-. "/ext/$EXTEND_SH"
+# The installer: stage-1 with ps5-install, e2fsprogs and its modules.
+build ps5-install
+apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null
+for b in e2fsck tune2fs resize2fs; do
+    p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
+    copy_bin "$R" "$p"
+done
+mkdir -p "$R/usr/bin"
+for d in "$R/usr/bin" "$(dirname "$2")"; do
+    install -m 0755 "$T/ps5-install" "$d/"
+done
+add_modules /src/stage1/modules.installer installer.list "$3"
 pack "$R" "$2"

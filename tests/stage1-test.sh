@@ -324,16 +324,16 @@ fi
 losetup -d "$GPT"
 GPT=
 
-# The installer (ps5-bootc-install auto), here a stub that records its
+# The installer (ps5-install auto), here a stub that records its
 # arguments, runs only when the root is missing and the payload's
-# /ps5-bootc-install.conf is there.
+# /ps5-install.conf is there.
 cat > "$W/installer" <<'EOF2'
 #!/bin/busybox sh
 echo "$*" >> /out/installer.log
 EOF2
 chmod +x "$W/installer"
 echo image=ghcr.io/test/ps5-test:latest > "$W/install.conf"
-inst=(-v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/install.conf:/ps5-bootc-install.conf:ro")
+inst=(-v "$W/installer:/usr/bin/ps5-install:ro" -v "$W/install.conf:/ps5-install.conf:ro")
 rm -f "$W/installer.log"
 run "psboot.root=LABEL=$LABEL psboot.wait=3" "${inst[@]}"
 expect "root there: boots, with the installer in" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
@@ -347,7 +347,7 @@ fi
 # dryrun=1: the installer runs first even with the root there, then it boots.
 printf 'image=ghcr.io/test/ps5-test:latest\ndryrun=1\n' > "$W/dry.conf"
 rm -f "$W/installer.log"
-run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/dry.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/installer:/usr/bin/ps5-install:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
 expect "dryrun: boots after the installer" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=$LABEL" ]; then
     echo "ok   dryrun: installer ran once"
@@ -355,7 +355,7 @@ else
     echo "FAIL dryrun installer: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "psboot.root=LABEL=missing$$ psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/dry.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=missing$$ psboot.wait=1" -v "$W/installer:/usr/bin/ps5-install:ro" -v "$W/dry.conf:/ps5-install.conf:ro"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=missing$$" ]; then
     echo "ok   dryrun with no root: installer only once"
 else
@@ -364,7 +364,7 @@ fi
 # target=usb: the USB drive's root, whatever psboot.root= says.
 printf 'image=ghcr.io/test/ps5-test:latest\ntarget=usb\n' > "$W/usb.conf"
 rm -f "$W/installer.log"
-run "psboot.root=LABEL=ps5root-m2 psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/usb.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=ps5root-m2 psboot.wait=1" -v "$W/installer:/usr/bin/ps5-install:ro" -v "$W/usb.conf:/ps5-install.conf:ro"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=ps5root" ]; then
     echo "ok   target=usb: installer for LABEL=ps5root"
 else
@@ -373,18 +373,18 @@ fi
 # label=: the root it installs, on either target.
 printf 'image=ghcr.io/test/ps5-test:latest\nlabel=ps5games\n' > "$W/label.conf"
 rm -f "$W/installer.log"
-run "psboot.root=LABEL=ps5root-m2 psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro" -v "$W/label.conf:/ps5-bootc-install.conf:ro"
+run "psboot.root=LABEL=ps5root-m2 psboot.wait=1" -v "$W/installer:/usr/bin/ps5-install:ro" -v "$W/label.conf:/ps5-install.conf:ro"
 if [ "$(cat "$W/installer.log" 2>/dev/null)" = "auto LABEL=ps5games" ]; then
     echo "ok   label=: installer for LABEL=ps5games"
 else
     echo "FAIL label=: $(cat "$W/installer.log" 2>&1)"; fail=1
 fi
 rm -f "$W/installer.log"
-run "psboot.root=LABEL=missing$$ psboot.wait=1" -v "$W/installer:/usr/bin/ps5-bootc-install:ro"
+run "psboot.root=LABEL=missing$$ psboot.wait=1" -v "$W/installer:/usr/bin/ps5-install:ro"
 if [ -e "$W/installer.log" ]; then
-    echo "FAIL installer ran without /ps5-bootc-install.conf"; fail=1
+    echo "FAIL installer ran without /ps5-install.conf"; fail=1
 else
-    echo "ok   no installer without /ps5-bootc-install.conf"
+    echo "ok   no installer without /ps5-install.conf"
 fi
 
 # ps5boot load, before a reboot: the FAT's files, cmdline.txt on one line;
