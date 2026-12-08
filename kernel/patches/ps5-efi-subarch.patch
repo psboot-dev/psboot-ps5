@@ -1,0 +1,57 @@
+x86/ps5: detect the PS5 by CPUID when the boot loader did not say so
+
+ps5-linux-loader sets boot_params.hdr.hardware_subarch = X86_SUBARCH_PS5.
+The EFI stub (U-Boot UEFI on the PS5) builds new boot_params with subarch 0,
+and kexec_file_load copies the running kernel's value, so the PS5 setup
+(TSC frequency, no PIC/RTC, ICC reboot) was skipped. Oberon (PS5) and
+Viola (PS5 Pro) CPUs now set it.
+
+diff --git a/arch/x86/kernel/head64.c b/arch/x86/kernel/head64.c
+index 569fc764d..b0e3abb2a 100644
+--- a/arch/x86/kernel/head64.c
++++ b/arch/x86/kernel/head64.c
+@@ -23,6 +23,7 @@
+ #include <asm/asm.h>
+ #include <asm/page_64.h>
+ #include <asm/processor.h>
++#include <asm/cpu.h>
+ #include <asm/proto.h>
+ #include <asm/smp.h>
+ #include <asm/setup.h>
+@@ -291,12 +292,36 @@ asmlinkage __visible void __init __noreturn x86_64_start_kernel(char * real_mode
+ 	x86_64_start_reservations(real_mode_data);
+ }
+ 
++#ifdef CONFIG_X86_PS5
++/*
++ * ps5-linux-loader sets hardware_subarch; boot loaders that only speak the
++ * generic protocols (the EFI stub, kexec from such a kernel) leave it 0.
++ * Oberon (PS5) and Viola (PS5 Pro) CPUs.
++ */
++static bool __init ps5_cpu(void)
++{
++	u32 eax, ebx, ecx, edx, model;
++
++	cpuid(0, &eax, &ebx, &ecx, &edx);
++	if (ebx != 0x68747541 || edx != 0x69746e65 || ecx != 0x444d4163)
++		return false;
++	eax = cpuid_eax(1);
++	model = x86_model(eax);
++	return x86_family(eax) == 0x17 && ((model >= 0x46 && model <= 0x48) || model == 0x4d);
++}
++#endif
++
+ void __init __noreturn x86_64_start_reservations(char *real_mode_data)
+ {
+ 	/* version is always not zero if it is copied */
+ 	if (!boot_params.hdr.version)
+ 		copy_bootdata(__va(real_mode_data));
+ 
++#ifdef CONFIG_X86_PS5
++	if (boot_params.hdr.hardware_subarch == X86_SUBARCH_PC && ps5_cpu())
++		boot_params.hdr.hardware_subarch = X86_SUBARCH_PS5;
++#endif
++
+ 	x86_early_init_platform_quirks();
+ 
+ 	switch (boot_params.hdr.hardware_subarch) {

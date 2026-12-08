@@ -1,0 +1,111 @@
+name: boot
+
+# psboot's PS5 kernel (ps5-psboot-kernel, built when kernel/ changes) and ps5-boot: the boot files a payload puts
+# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot and ps5-install.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A cancelled check is a red X on its commit, so main queues instead of cancelling.
+concurrency:
+  group: boot-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Tagged by kernel/: a change elsewhere reuses the kernel built for it.
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.key.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Key
+        id: key
+        run: |
+          key="$(find kernel -type f | sort | xargs cat | sha256sum | cut -c1-12)"
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-psboot-kernel:$key"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          if skopeo inspect --raw "docker://$ref" >/dev/null 2>&1; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.key.outputs.have != 'true'
+        with:
+          path: work/kernel/ccache
+          key: ccache-${{ hashFiles('kernel/**') }}
+          restore-keys: ccache-
+      - name: Build
+        if: steps.key.outputs.have != 'true'
+        env:
+          REF: ${{ steps.key.outputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo bash kernel/build.sh work/kmod
+          printf 'FROM scratch\nCOPY lib /lib\n' |
+            sudo podman build -q -t "$REF" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/kmod
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          sudo podman push "$REF"
+
+  boot:
+    needs: kernel
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: work/stage1-cache
+          key: stage1-${{ hashFiles('Cargo.lock', 'shim/**') }}
+          restore-keys: stage1-
+      - name: Build
+        env:
+          KERNEL: ${{ needs.kernel.outputs.ref }}
+        run: |
+          sudo podman pull -q "$KERNEL"
+          mkdir -p work/kmod out
+          sudo cp -a "$(sudo podman image mount "$KERNEL")/lib" work/kmod/
+          kver="$(ls work/kmod/lib/modules)"
+          sudo env STAGE1_CACHE="$PWD/work/stage1-cache" \
+            bash stage1/build.sh out/initrd.img out/install.img "work/kmod/lib/modules/$kver"
+          sudo cp "work/kmod/lib/modules/$kver/vmlinuz" out/bzImage
+          # A UKI of the kernel and stage-1, which U-Boot starts, for UEFI.
+          sudo out/ps5-install boot-files work/esp out/bzImage out/initrd.img
+          sudo mv work/esp/EFI/BOOT/BOOTX64.EFI out/psboot.efi
+          ls -l out
+      - name: Push
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          PR: ${{ github.event.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-boot"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then tags="pr-$PR"; else tags="${GITHUB_SHA::12} latest"; fi
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          cd out
+          for t in $tags; do
+            sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi ps5boot ps5-install
+            sudo podman artifact push "$image:$t"
+          done
+
+  boot-ok:
+    if: ${{ !cancelled() }}
+    needs: [kernel, boot]
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"

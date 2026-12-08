@@ -1,0 +1,131 @@
+drm/amd/display: dcn201: take a running display over after kexec
+
+With the display kept on across kexec, amdgpu.seamless=1 lets the next
+kernel take the running pipes over without a modeset, so the TV never
+blanks:
+
+- dcn201_init_hw() leaves the pipes alone (no golden init, DPG blank,
+  DPP/MPC/HUBP reset or TG init) when seamless boot is requested and an OTG
+  is on, leaves accelerated mode, and marks links with an enabled DIG active.
+- dc_validate_boot_timing() takes DP SST on the PS5 (its HDMI goes through
+  a DP to HDMI bridge) and skips the VSC SDP colorimetry check there: the
+  kernel before was this driver and sent the same VSC SDP.
+- The PS5 commit hooks leave the HDMI bridge as the last kernel set it up
+  for a stream that takes the boot timing over.
+
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+index 5ef722a76..ecd97e4fc 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+@@ -5266,7 +5266,9 @@ static void amdgpu_dm_atomic_commit_tail(struct drm_atomic_commit *state)
+ 		    (old_crtc_state->active &&
+ 		    (!new_crtc_state->active ||
+ 		     drm_atomic_crtc_needs_modeset(new_crtc_state)))) {
++			/* A taken over display keeps the bridge as the last kernel set it up. */
+ 			if (dm_new_crtc_state->stream &&
++			    !dm_new_crtc_state->stream->apply_seamless_boot_optimization &&
+ 			    !dm_new_crtc_state->stream->link->ps5_usbc &&
+ 			    dc_is_dp_signal(dm_new_crtc_state->stream->signal)) {
+ 				connector =
+@@ -5316,6 +5318,10 @@ static void amdgpu_dm_atomic_commit_tail(struct drm_atomic_commit *state)
+ 			    !dm_ps5_is_hdmi_connector(connector) ||
+ 			    !dc_is_dp_signal(dm_new_crtc_state->stream->signal))
+ 				continue;
++			if (dm_new_crtc_state->stream->apply_seamless_boot_optimization) {
++				drm_info(dev, "PS5 HDMI: kept from the last kernel\n");
++				continue;
++			}
+ 			{
+ 				struct dm_connector_state *conn =
+ 					to_dm_connector_state(new_con_state);
+diff --git a/drivers/gpu/drm/amd/display/dc/core/dc.c b/drivers/gpu/drm/amd/display/dc/core/dc.c
+index cd0575525..2793ed824 100644
+--- a/drivers/gpu/drm/amd/display/dc/core/dc.c
++++ b/drivers/gpu/drm/amd/display/dc/core/dc.c
+@@ -1875,7 +1875,12 @@ bool dc_validate_boot_timing(const struct dc *dc,
+ 	unsigned int tg_inst = 0;
+ 
+ 	/* Support seamless boot on EDP displays only */
++#ifdef CONFIG_X86_PS5
++	/* And on the PS5's DP to its HDMI bridge, after a kexec that kept the display. */
++	if (!dc_is_dp_sst_signal(sink->sink_signal)) {
++#else
+ 	if (sink->sink_signal != SIGNAL_TYPE_EDP) {
++#endif
+ 		return false;
+ 	}
+ 
+@@ -2136,10 +2141,13 @@ bool dc_validate_boot_timing(const struct dc *dc,
+ 	}
+ 
+ 
++#ifndef CONFIG_X86_PS5
++	/* On the PS5 the kernel before was this driver: its VSC SDP is what this one sends. */
+ 	if (link->dpcd_caps.dprx_feature.bits.VSC_SDP_COLORIMETRY_SUPPORTED) {
+ 		DC_LOG_DEBUG("boot timing validation failed due to VSC SDP colorimetry\n");
+ 		return false;
+ 	}
++#endif
+ 
+ 	if (link->dpcd_caps.channel_coding_cap.bits.DP_128b_132b_SUPPORTED) {
+ 		DC_LOG_DEBUG("boot timing validation failed due to DP 128b/132b\n");
+diff --git a/drivers/gpu/drm/amd/display/dc/hwss/dcn201/dcn201_hwseq.c b/drivers/gpu/drm/amd/display/dc/hwss/dcn201/dcn201_hwseq.c
+index 7b820bdae..17c9495b2 100644
+--- a/drivers/gpu/drm/amd/display/dc/hwss/dcn201/dcn201_hwseq.c
++++ b/drivers/gpu/drm/amd/display/dc/hwss/dcn201/dcn201_hwseq.c
+@@ -230,6 +230,20 @@ void dcn201_init_hw(struct dc *dc)
+ 	struct dce_hwseq *hws = dc->hwseq;
+ 	struct resource_pool *res_pool = dc->res_pool;
+ 	struct dc_state  *context = dc->current_state;
++	bool seamless = false;
++
++#ifdef CONFIG_X86_PS5
++	/* amdgpu.seamless=1 after a kexec that kept the display (amdgpu.keep_display):
++	 * leave the running pipes alone, the first commit takes them over.
++	 */
++	for (i = 0; dc->config.seamless_boot_edp_requested && i < res_pool->timing_generator_count; i++)
++		seamless |= res_pool->timing_generators[i]->funcs->is_tg_enabled(res_pool->timing_generators[i]);
++	dc->config.seamless_boot_edp_requested = seamless;
++	if (seamless) {
++		pr_info("dcn201: taking over the running display\n");
++		dc_disable_accelerated_mode(dc);
++	}
++#endif
+ 
+ 	if (res_pool->dccg->funcs->dccg_init)
+ 		res_pool->dccg->funcs->dccg_init(res_pool->dccg);
+@@ -237,7 +251,8 @@ void dcn201_init_hw(struct dc *dc)
+ 	if (dc->clk_mgr && dc->clk_mgr->funcs->init_clocks)
+ 		dc->clk_mgr->funcs->init_clocks(dc->clk_mgr);
+ 
+-	hws->funcs.bios_golden_init(dc);
++	if (!seamless)
++		hws->funcs.bios_golden_init(dc);
+ 
+ 	if (dc->ctx->dc_bios->fw_info_valid) {
+ 		res_pool->ref_clocks.xtalin_clock_inKhz =
+@@ -267,10 +282,15 @@ void dcn201_init_hw(struct dc *dc)
+ 		struct dc_link *link = dc->links[i];
+ 
+ 		link->link_enc->funcs->hw_init(link->link_enc);
++		if (seamless && link->link_enc->funcs->is_dig_enabled(link->link_enc))
++			link->link_status.link_active = true;
+ 	}
+ 	if (hws->fb_offset.quad_part == 0)
+ 		read_mmhub_vm_setup(hws);
+ 
++	if (seamless)
++		goto pipes_done;
++
+ 	/* Blank pixel data with OPP DPG */
+ 	for (i = 0; i < res_pool->timing_generator_count; i++) {
+ 		struct timing_generator *tg = res_pool->timing_generators[i];
+@@ -355,6 +375,8 @@ void dcn201_init_hw(struct dc *dc)
+ 		tg->funcs->tg_init(tg);
+ 	}
+ 
++pipes_done:
++
+ 	for (i = 0; i < res_pool->audio_count; i++) {
+ 		struct audio *audio = res_pool->audios[i];
+ 

@@ -1,0 +1,36 @@
+ACPI: BGRT: keep /sys/firmware/acpi/bgrt when the interpreter fails
+
+On the PS5 the ACPI interpreter does not start ("SCI (IRQ9) allocation
+failed"), so acpi_init() drops /sys/firmware/acpi, but left acpi_kobj
+pointing at the freed kobject. The BGRT from the PS5 boot shim is still
+parsed early (efi_bgrt_init); bgrt_init() now makes /sys/firmware/acpi
+itself when it is gone, so Plymouth's bgrt theme finds the logo.
+
+diff --git a/drivers/acpi/bus.c b/drivers/acpi/bus.c
+index 808c674..e9d4321 100644
+--- a/drivers/acpi/bus.c
++++ b/drivers/acpi/bus.c
+@@ -1486,6 +1486,7 @@ static int __init acpi_init(void)
+ 	result = acpi_bus_init();
+ 	if (result) {
+ 		kobject_put(acpi_kobj);
++		acpi_kobj = NULL;
+ 		disable_acpi();
+ 		return result;
+ 	}
+diff --git a/drivers/acpi/bgrt.c b/drivers/acpi/bgrt.c
+index 0fdd581..7877323 100644
+--- a/drivers/acpi/bgrt.c
++++ b/drivers/acpi/bgrt.c
+@@ -73,6 +73,10 @@ static int __init bgrt_init(void)
+ 	bin_attr_image.private = bgrt_image;
+ 	bin_attr_image.size = bgrt_image_size;
+ 
++	/* The interpreter may have failed to start (no SCI on the PS5). */
++	if (!acpi_kobj)
++		acpi_kobj = kobject_create_and_add("acpi", firmware_kobj);
+-	bgrt_kobj = kobject_create_and_add("bgrt", acpi_kobj);
++	/* Without a parent it would be /sys/bgrt. */
++	bgrt_kobj = acpi_kobj ? kobject_create_and_add("bgrt", acpi_kobj) : NULL;
+ 	if (!bgrt_kobj) {
+ 		ret = -EINVAL;
