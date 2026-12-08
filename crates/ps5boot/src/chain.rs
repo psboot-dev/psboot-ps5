@@ -69,12 +69,15 @@ pub fn section() -> Option<Vec<u8>> {
     Version::own().map(|v| v.text.into_bytes())
 }
 
-/// In stage-1: boots the M.2 SSD ESP's UKI when its stage-1 is from a later build, or the same with another
-/// kernel: the loader starts /data's, which Linux cannot update. Returns when it does not.
+/// In stage-1 from /data, which Linux cannot update: boots the M.2 SSD ESP's UKI when its stage-1 is from a later
+/// build, or the same with another kernel. The loader looks on USB drives first, so it started /data's when none
+/// has boot files. Returns when it does not.
 pub fn boot_newer() {
     let off = psboot_core::option("ps5.chain").as_deref().and_then(psboot_core::boolean) == Some(false);
     let chained = psboot_core::kernel_cmdline().split_whitespace().any(|a| a == CHAINED);
-    if off || chained || psboot_core::kexec::locked_down() {
+    let m2 = |d: &Path| d.file_name().is_some_and(|n| crate::m2(&n.to_string_lossy()));
+    let usb = crate::fat::home().is_some_and(|(dev, _)| !m2(&dev));
+    if off || chained || usb || psboot_core::kexec::locked_down() {
         return;
     }
     let Some(me) = Version::own() else { return };
