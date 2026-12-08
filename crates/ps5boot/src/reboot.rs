@@ -96,11 +96,12 @@ pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: &(PathBuf, PathBuf)) 
 }
 
 /// psboot's UKI of `new` where a PC's UEFI and bootctl look, on a PS5's ESP that the loader does not boot from
-/// (an M.2 SSD's: it starts /data's files): over the systemd-boot that bootc put there, or an earlier psboot. `new`
-/// is the running deployment's: stage-1 from /data boots it when it is newer ([`crate::chain`]).
+/// (an M.2 SSD's: it starts /data's files; its bzImage is `reboot psboot-shim`'s): over the systemd-boot that
+/// bootc put there, or an earlier psboot. `new` is the running deployment's: stage-1 from /data boots it when it is
+/// newer ([`crate::chain`]).
 pub fn update_esp(new: &(PathBuf, PathBuf)) {
     let esp = ["/boot/efi", "/boot"].into_iter().map(Path::new).find(|d| d.join("EFI").is_dir());
-    let Some(esp) = esp.filter(|d| !d.join("bzImage").exists() && ps5_platform::is_ps5()) else { return };
+    let Some(esp) = esp.filter(|d| on_m2(d) && ps5_platform::is_ps5()) else { return };
     let to = esp.join(UKI);
     match head(&to) {
         Ok(h) if !replaceable(&h) => return,
@@ -116,6 +117,14 @@ pub fn update_esp(new: &(PathBuf, PathBuf)) {
         Ok(()) => log!("{}: psboot of this deployment", to.display()),
         Err(e) => log!("{}: {e}", to.display()),
     }
+}
+
+/// Whether the file system at dir is on an M.2 SSD.
+fn on_m2(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(dev) = fs::metadata(dir).map(|m| m.dev()) else { return false };
+    let sys = format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev));
+    fs::canonicalize(sys).is_ok_and(|p| p.file_name().is_some_and(|n| crate::m2(&n.to_string_lossy())))
 }
 
 /// The start of an EFI binary, where its own sections are: a UKI's kernel and initrd come after the stub's.
@@ -209,7 +218,11 @@ pub fn load() -> Result<(), String> {
             format!("psboot.root={root}")
         }
     };
-    let args = with_param(&args, &param).unwrap_or(args);
+    let mut args = with_param(&args, &param).unwrap_or(args);
+    if shim && on_fat {
+        // Its stage-1 is the one to test, not the ESP UKI's it would boot over itself.
+        args += " psboot.ps5.chain=0";
+    }
     let kept = Path::new("/var").join(KEPT_CONNECTION);
     let joined = Path::new("/run/ps5boot-initrd.img");
     let loaded = kexec::load(&kernel, &with_connection(&initrd, &kept, joined), &args);
