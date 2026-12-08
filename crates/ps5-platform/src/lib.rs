@@ -53,8 +53,8 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
 /// psboot's UKI on a FAT, where UEFI looks for a boot loader and bootctl lists it; the loader (uefi-initrd.patch)
 /// starts it with [`SHIM`], else with a bzImage beside it.
 pub const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
-/// psboot's uboot-shim on a FAT, which the loader starts first when [`UKI`] is there too; the bzImage at the top is
-/// for loaders from before it.
+/// psboot's uboot-shim on a FAT, which the loader starts first when [`UKI`] is there too; a bzImage at the top is
+/// from before it.
 pub const SHIM: &str = "psboot/uboot-shim";
 
 /// What an EFI binary's `#### LoaderInfo: … ####` marker says, as bootctl reads it.
@@ -81,12 +81,11 @@ pub fn boot_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     psboot.then_some((shim, uki))
 }
 
-/// `dir`'s boot files become `uki` as [`UKI`], then `shim` as [`SHIM`], which starts it, and as the bzImage at the
-/// top, which older loaders start. A file that holds the same already stays, so a run that was cut short is
-/// finished by the next. Whether anything changed.
+/// `dir`'s boot files become `uki` as [`UKI`], then `shim` as [`SHIM`], which starts it. A file that holds the
+/// same already stays, so a run that was cut short is finished by the next. Whether anything changed.
 pub fn write_boot_files(dir: &Path, shim: &[u8], uki: &[u8]) -> io::Result<bool> {
     let mut changed = false;
-    for (name, data) in [(UKI, uki), (SHIM, shim), ("bzImage", shim)] {
+    for (name, data) in [(UKI, uki), (SHIM, shim)] {
         let to = dir.join(name);
         if fs::read(&to).ok().as_deref() != Some(data) {
             replace(&to, data)?;
@@ -112,16 +111,17 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         // From an earlier layout: the loader starts the UKI, whatever this is.
         std::fs::write(d.join("initrd.img"), b"stage1").unwrap();
+        std::fs::write(d.join("bzImage"), b"old").unwrap();
         assert!(write(&d, b"shim", b"uki").unwrap());
         assert_eq!(
-            (read("bzImage"), read(SHIM), read(UKI), read("initrd.img")),
-            (Some(b"shim".to_vec()), Some(b"shim".to_vec()), Some(b"uki".to_vec()), Some(b"stage1".to_vec()))
+            (read(SHIM), read(UKI), read("bzImage"), read("initrd.img")),
+            (Some(b"shim".to_vec()), Some(b"uki".to_vec()), Some(b"old".to_vec()), Some(b"stage1".to_vec()))
         );
         assert!(!write(&d, b"shim", b"uki").unwrap(), "the same again");
         // Cut short after the UKI: the next run writes the rest.
         std::fs::write(d.join(UKI), b"uki2").unwrap();
         assert!(write(&d, b"shim2", b"uki2").unwrap());
-        assert_eq!((read(SHIM), read("bzImage")), (Some(b"shim2".to_vec()), Some(b"shim2".to_vec())));
+        assert_eq!(read(SHIM), Some(b"shim2".to_vec()));
         assert!(!write(&d, b"shim2", b"uki2").unwrap());
         std::fs::remove_dir_all(&d).unwrap();
     }
