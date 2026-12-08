@@ -145,18 +145,12 @@ pub fn find() -> Option<Next> {
     open(d, "next")
 }
 
-/// bootc's rollback slot: the first deployment that is neither booted nor staged, so the one before this one
-/// only while this one is the default.
-pub fn rollback() -> Option<Next> {
-    open(deployment(&status()?["status"]["rollback"])?, "previous")
-}
-
 fn status() -> Option<Value> {
     let out = Command::new("bootc").args(["status", "--json"]).output().ok()?;
     serde_json::from_slice(&out.stdout).ok()
 }
 
-pub fn open(deployment: Deployment, name: &str) -> Option<Next> {
+fn open(deployment: Deployment, name: &str) -> Option<Next> {
     match &deployment {
         Deployment::Ostree(root) => {
             let root = root.clone();

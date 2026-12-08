@@ -1,13 +1,13 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
-use ps5_platform::UKI;
 use ps5_platform::cmdline::{old, set};
-use ps5_platform::root::{CONNECTION, INSTALLER, STAGE1};
+use ps5_platform::root::{CONNECTION, STAGE1};
+use ps5_platform::{UKI, boot_files, efi_head, loader_info};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,62 +79,36 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
     }
 }
 
-/// The FAT's boot files become `new`'s kernel and stage-1 when they are `was`'s; others (a test build) stay. An
-/// M.2 SSD's always follow: the loader does not start them, `reboot psboot-shim` does. False when they could not
-/// be written.
-pub fn update_fat(b: &Path, new: &(PathBuf, PathBuf), was: Option<&(PathBuf, PathBuf)>) -> bool {
-    let files = [b.join("bzImage"), b.join(UKI), new.0.clone(), new.1.clone()];
-    let was = if on_m2(b) { None } else { Some(was) };
-    if !files.iter().all(|f| f.is_file()) || was.is_some_and(|w| w.is_none()) {
-        return true;
-    }
-    let installer = Path::new("/").join(INSTALLER);
-    let mut args = vec![b, new.0.as_path(), new.1.as_path()];
-    args.extend(was.flatten().into_iter().flat_map(|w| [w.0.as_path(), w.1.as_path()]));
-    let r = Command::new(&installer).arg("boot-files").args(args).status();
-    if !r.as_ref().is_ok_and(|s| s.success()) {
-        log!("{}: boot files not updated: {r:?}", b.display());
-    }
-    r.is_ok_and(|s| s.success())
-}
-
-/// psboot's UKI of `new` where a PC's UEFI and bootctl look, on a PS5's ESP that the loader does not boot from
-/// (an M.2 SSD's: it starts /data's files; its bzImage is `reboot psboot-shim`'s): over the systemd-boot that
-/// bootc put there, or an earlier psboot. `new` is the running deployment's: stage-1 from /data boots it when it is
-/// newer ([`crate::chain`]).
-pub fn update_esp(new: &(PathBuf, PathBuf)) {
-    let esp = ["/boot/efi", "/boot"].into_iter().map(Path::new).find(|d| d.join("EFI").is_dir());
-    let Some(esp) = esp.filter(|d| on_m2(d) && ps5_platform::is_ps5()) else { return };
-    let to = esp.join(UKI);
-    match head(&to) {
-        Ok(h) if !replaceable(&h) => return,
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return log!("{}: {e}", to.display()),
+/// The FAT's boot files become `new`'s, as a bootloader update would: psboot's UKI and uboot-shim, where the
+/// loader looks first. Over bootc's systemd-boot or an earlier psboot only; the bzImage at the top stays as it was
+/// installed. On a USB drive the loader starts them; on an M.2 SSD's ESP `reboot psboot-shim` does, and stage-1
+/// from /data boots the UKI when it is newer ([`crate::chain`]). False when they could not be written.
+pub fn update_boot_files(new: &(PathBuf, PathBuf)) -> bool {
+    let fat = ["/boot/efi", "/boot"]
+        .into_iter()
+        .map(Path::new)
+        .find(|d| d.join("EFI").is_dir() || d.join("bzImage").is_file());
+    let Some(fat) = fat.filter(|_| ps5_platform::is_ps5()) else { return true };
+    let to = fat.join(UKI);
+    match efi_head(&to) {
+        Ok(h) if !replaceable(&h) => return true,
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            log!("{}: {e}", to.display());
+            return false;
+        }
         _ => {}
     }
-    let Some(ours) = uki(new) else { return };
-    if fs::metadata(&to).is_ok_and(|m| m.len() == ours.len() as u64) && fs::read(&to).is_ok_and(|h| h == ours) {
-        return;
+    let (Some(uki), Ok(shim)) = (uki(new), fs::read(new.1.with_file_name("uboot-shim"))) else { return true };
+    let sync = || File::open(fat)?.sync_all();
+    match ps5_platform::write_boot_files(fat, &shim, &uki).and_then(|c| sync().map(|()| c)) {
+        Ok(true) => log!("{}: the boot files of this deployment", fat.display()),
+        Ok(false) => {}
+        Err(e) => {
+            log!("{}: boot files not updated: {e}", fat.display());
+            return false;
+        }
     }
-    let dir = || File::open(to.parent().unwrap())?.sync_all();
-    match ps5_platform::replace(&to, &ours).and_then(|()| dir()) {
-        Ok(()) => log!("{}: psboot of this deployment", to.display()),
-        Err(e) => log!("{}: {e}", to.display()),
-    }
-}
-
-/// Whether the file system at dir is on an M.2 SSD.
-fn on_m2(dir: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(dev) = fs::metadata(dir).map(|m| m.dev()) else { return false };
-    let sys = format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev));
-    fs::canonicalize(sys).is_ok_and(|p| p.file_name().is_some_and(|n| crate::m2(&n.to_string_lossy())))
-}
-
-/// The start of an EFI binary, where its own sections are: a UKI's kernel and initrd come after the stub's.
-fn head(file: &Path) -> io::Result<Vec<u8>> {
-    let mut h = vec![];
-    File::open(file)?.take(1 << 20).read_to_end(&mut h)?;
-    Ok(h)
+    true
 }
 
 /// Whether an EFI binary is one to put psboot over: bootc's systemd-boot, or psboot.
@@ -153,14 +127,6 @@ fn uki((kernel, stage1): &(PathBuf, PathBuf)) -> Option<Vec<u8>> {
     with.and_then(|p| psboot_core::uki::build(&stub, &p).ok()).or_else(|| psboot_core::uki::build(&stub, &parts).ok())
 }
 
-/// What an EFI binary's `#### LoaderInfo: … ####` marker says, as bootctl reads it.
-fn loader_info(b: &[u8]) -> Option<&str> {
-    const MARK: &[u8] = b"#### LoaderInfo: ";
-    let at = b.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
-    let len = b[at..].windows(5).take(256).position(|w| w == b" ####")?;
-    std::str::from_utf8(&b[at..at + len]).ok()
-}
-
 /// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
 pub fn fat_dir() -> PathBuf {
     match std::env::var("PS5BOOT_EFI") {
@@ -168,7 +134,7 @@ pub fn fat_dir() -> PathBuf {
         Err(_) => ["/boot/efi", "/boot"]
             .into_iter()
             .map(PathBuf::from)
-            .find(|b| b.join("bzImage").is_file())
+            .find(|b| boot_files(b).is_some())
             .unwrap_or("/boot/efi".into()),
     }
 }
@@ -193,8 +159,9 @@ pub fn load() -> Result<(), String> {
         log!("reboot ps5: firmware reboot");
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
-    let (mut kernel, mut initrd) = (b.join("bzImage"), b.join(UKI));
-    let on_fat = kernel.is_file() && initrd.is_file();
+    let files = boot_files(&b);
+    let on_fat = files.is_some();
+    let (mut kernel, mut initrd) = files.unwrap_or_default();
     let shim = param.split_whitespace().any(|w| w == SHIM);
     if shim {
         cold_display(on_fat, &b);
@@ -239,7 +206,7 @@ pub fn load() -> Result<(), String> {
 /// reset by a rest-mode resume.
 fn cold_display(on_fat: bool, b: &Path) {
     if !on_fat {
-        log!("reboot psboot-shim: no bzImage and {UKI} in {}; stage-1 as usual", b.display());
+        log!("reboot psboot-shim: no psboot boot files in {}; stage-1 as usual", b.display());
         return;
     }
     let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
@@ -248,7 +215,7 @@ fn cold_display(on_fat: bool, b: &Path) {
     {
         log!("reboot psboot-shim: {}: {e}", p.display());
     }
-    log!("reboot psboot-shim: {}'s bzImage, the display off first", b.display());
+    log!("reboot psboot-shim: {}'s shim, the display off first", b.display());
 }
 
 /// Drops a kernel loaded earlier, so the reboot is the firmware's.
@@ -283,9 +250,6 @@ mod tests {
 
     #[test]
     fn marker() {
-        assert_eq!(loader_info(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####\0.."), Some("systemd-boot 258.2"));
-        assert_eq!(loader_info(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"), Some("psboot-stub 0.1.0"));
-        assert_eq!(loader_info(b"MZ no marker"), None);
         assert!(replaceable(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####"));
         assert!(replaceable(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"));
         assert!(!replaceable(b"MZ #### LoaderInfo: rEFInd 0.14 ####") && !replaceable(b"MZ no marker"));

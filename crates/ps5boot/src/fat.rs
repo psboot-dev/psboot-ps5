@@ -2,7 +2,7 @@
 use crate::firmware;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{Disks, Sysfs};
-use ps5_platform::{UKI, entries};
+use ps5_platform::{boot_files, entries};
 use psboot::Boot;
 use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
 use psboot::log;
@@ -23,10 +23,7 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
         if mount_at(&dev, FAT, libc::MS_RDONLY).is_err() {
             continue;
         }
-        let dir = ["", "PS5/Linux"].into_iter().find(|d| {
-            let at = Path::new(FAT).join(d);
-            at.join("bzImage").is_file() && at.join(UKI).is_file()
-        });
+        let dir = ["", "PS5/Linux"].into_iter().find(|d| boot_files(&Path::new(FAT).join(d)).is_some());
         if let Some(d) = dir {
             let name = spec(&dev, parts.iter().find(|p| p.dev == dev), &f);
             return Some((dev, d, name));

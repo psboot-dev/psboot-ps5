@@ -10,8 +10,8 @@ pub mod root;
 pub mod udev;
 
 use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::Path;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 
 /// Sony's Salina, the PS5's south bridge, is on the PCI bus.
 pub fn is_ps5() -> bool {
@@ -51,19 +51,51 @@ pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 /// psboot's UKI on a FAT, where UEFI looks for a boot loader and bootctl lists it; the loader (uefi-initrd.patch)
-/// starts it beside bzImage.
+/// starts it with [`SHIM`], else with a bzImage beside it.
 pub const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
+/// psboot's uboot-shim on a FAT, which the loader starts first when [`UKI`] is there too; the bzImage at the top is
+/// for loaders from before it.
+pub const SHIM: &str = "psboot/uboot-shim";
 
-/// `dir`'s boot files become `uki` as [`UKI`], then `bzimage`, which starts it. A file that holds the same
-/// already stays, so a run that was cut short is finished by the next. Whether anything changed.
-pub fn write_boot_files(dir: &Path, bzimage: &[u8], uki: &[u8]) -> io::Result<bool> {
+/// What an EFI binary's `#### LoaderInfo: … ####` marker says, as bootctl reads it.
+pub fn loader_info(b: &[u8]) -> Option<&str> {
+    const MARK: &[u8] = b"#### LoaderInfo: ";
+    let at = b.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
+    let len = b[at..].windows(5).take(256).position(|w| w == b" ####")?;
+    std::str::from_utf8(&b[at..at + len]).ok()
+}
+
+/// The start of an EFI binary, where its own sections are: a UKI's kernel and initrd come after the stub's.
+pub fn efi_head(file: &Path) -> io::Result<Vec<u8>> {
+    let mut h = vec![];
+    File::open(file)?.take(1 << 20).read_to_end(&mut h)?;
+    Ok(h)
+}
+
+/// The shim and UKI the loader starts from `dir`, as it picks them: [`SHIM`], else bzImage, with [`UKI`]. None
+/// without both, or when UKI is not psboot (bootc's systemd-boot on an M.2 SSD's ESP).
+pub fn boot_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let uki = dir.join(UKI);
+    let shim = [SHIM, "bzImage"].into_iter().map(|f| dir.join(f)).find(|f| f.is_file())?;
+    let psboot = efi_head(&uki).is_ok_and(|h| loader_info(&h).is_some_and(|i| i.starts_with("psboot-stub ")));
+    psboot.then_some((shim, uki))
+}
+
+/// `dir`'s boot files become `uki` as [`UKI`], then `shim` as [`SHIM`], which starts it; a bzImage at the top
+/// too when there is none, for older loaders. A file that holds the same already stays, so a run that was cut
+/// short is finished by the next. Whether anything changed.
+pub fn write_boot_files(dir: &Path, shim: &[u8], uki: &[u8]) -> io::Result<bool> {
     let mut changed = false;
-    for (name, data) in [(UKI, uki), ("bzImage", bzimage)] {
+    for (name, data) in [(UKI, uki), (SHIM, shim)] {
         let to = dir.join(name);
         if fs::read(&to).ok().as_deref() != Some(data) {
             replace(&to, data)?;
             changed = true;
         }
+    }
+    if !dir.join("bzImage").exists() {
+        replace(&dir.join("bzImage"), shim)?;
+        changed = true;
     }
     Ok(changed)
 }
@@ -78,7 +110,7 @@ mod tests {
 
     #[test]
     fn write_boot_files() {
-        use super::{UKI, write_boot_files as write};
+        use super::{SHIM, UKI, write_boot_files as write};
         let d = std::env::temp_dir().join(format!("ps5-boot-files-{}", std::process::id()));
         let read = |n: &str| std::fs::read(d.join(n)).ok();
         std::fs::create_dir_all(&d).unwrap();
@@ -86,15 +118,42 @@ mod tests {
         std::fs::write(d.join("initrd.img"), b"stage1").unwrap();
         assert!(write(&d, b"shim", b"uki").unwrap());
         assert_eq!(
-            (read("bzImage"), read(UKI), read("initrd.img")),
-            (Some(b"shim".to_vec()), Some(b"uki".to_vec()), Some(b"stage1".to_vec()))
+            (read("bzImage"), read(SHIM), read(UKI), read("initrd.img")),
+            (Some(b"shim".to_vec()), Some(b"shim".to_vec()), Some(b"uki".to_vec()), Some(b"stage1".to_vec()))
         );
         assert!(!write(&d, b"shim", b"uki").unwrap(), "the same again");
-        // Cut short after the UKI: the next run writes the rest.
+        // Cut short after the UKI: the next run writes the rest. The bzImage is the first one's.
         std::fs::write(d.join(UKI), b"uki2").unwrap();
         assert!(write(&d, b"shim2", b"uki2").unwrap());
-        assert_eq!(read("bzImage"), Some(b"shim2".to_vec()));
+        assert_eq!((read(SHIM), read("bzImage")), (Some(b"shim2".to_vec()), Some(b"shim".to_vec())));
         assert!(!write(&d, b"shim2", b"uki2").unwrap());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn boot_files() {
+        use super::{SHIM, UKI, boot_files};
+        let d = std::env::temp_dir().join(format!("ps5-boot-pick-{}", std::process::id()));
+        let put = |n: &str, b: &[u8]| {
+            std::fs::create_dir_all(d.join(n).parent().unwrap()).unwrap();
+            std::fs::write(d.join(n), b).unwrap();
+        };
+        put("bzImage", b"old");
+        assert_eq!(boot_files(&d), None, "no UKI");
+        put(UKI, b"MZ #### LoaderInfo: systemd-boot 262.2 ####");
+        assert_eq!(boot_files(&d), None, "not psboot");
+        put(UKI, b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####");
+        assert_eq!(boot_files(&d), Some((d.join("bzImage"), d.join(UKI))));
+        put(SHIM, b"new");
+        assert_eq!(boot_files(&d), Some((d.join(SHIM), d.join(UKI))));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn loader_info() {
+        use super::loader_info;
+        assert_eq!(loader_info(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####\0.."), Some("systemd-boot 258.2"));
+        assert_eq!(loader_info(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"), Some("psboot-stub 0.1.0"));
+        assert_eq!(loader_info(b"MZ no marker"), None);
     }
 }
