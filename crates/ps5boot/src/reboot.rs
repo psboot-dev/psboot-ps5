@@ -80,8 +80,8 @@ fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
 }
 
 /// The FAT's boot files become `new`'s, as a bootloader update would: psboot's UKI and uboot-shim, where the
-/// loader looks first. Over bootc's systemd-boot or an earlier psboot only; the bzImage at the top stays as it was
-/// installed. On a USB drive the loader starts them; on an M.2 SSD's ESP `reboot psboot-shim` does, and stage-1
+/// loader looks first, and the bzImage older loaders start. Over bootc's systemd-boot or an earlier psboot only.
+/// On a USB drive the loader starts them; on an M.2 SSD's ESP `reboot psboot-shim` does, and stage-1
 /// from /data boots the UKI when it is newer ([`crate::chain`]). False when they could not be written.
 pub fn update_boot_files(new: &(PathBuf, PathBuf)) -> bool {
     let fat = ["/boot/efi", "/boot"]

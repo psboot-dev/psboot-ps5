@@ -81,21 +81,17 @@ pub fn boot_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     psboot.then_some((shim, uki))
 }
 
-/// `dir`'s boot files become `uki` as [`UKI`], then `shim` as [`SHIM`], which starts it; a bzImage at the top
-/// too when there is none, for older loaders. A file that holds the same already stays, so a run that was cut
-/// short is finished by the next. Whether anything changed.
+/// `dir`'s boot files become `uki` as [`UKI`], then `shim` as [`SHIM`], which starts it, and as the bzImage at the
+/// top, which older loaders start. A file that holds the same already stays, so a run that was cut short is
+/// finished by the next. Whether anything changed.
 pub fn write_boot_files(dir: &Path, shim: &[u8], uki: &[u8]) -> io::Result<bool> {
     let mut changed = false;
-    for (name, data) in [(UKI, uki), (SHIM, shim)] {
+    for (name, data) in [(UKI, uki), (SHIM, shim), ("bzImage", shim)] {
         let to = dir.join(name);
         if fs::read(&to).ok().as_deref() != Some(data) {
             replace(&to, data)?;
             changed = true;
         }
-    }
-    if !dir.join("bzImage").exists() {
-        replace(&dir.join("bzImage"), shim)?;
-        changed = true;
     }
     Ok(changed)
 }
@@ -122,10 +118,10 @@ mod tests {
             (Some(b"shim".to_vec()), Some(b"shim".to_vec()), Some(b"uki".to_vec()), Some(b"stage1".to_vec()))
         );
         assert!(!write(&d, b"shim", b"uki").unwrap(), "the same again");
-        // Cut short after the UKI: the next run writes the rest. The bzImage is the first one's.
+        // Cut short after the UKI: the next run writes the rest.
         std::fs::write(d.join(UKI), b"uki2").unwrap();
         assert!(write(&d, b"shim2", b"uki2").unwrap());
-        assert_eq!((read(SHIM), read("bzImage")), (Some(b"shim2".to_vec()), Some(b"shim".to_vec())));
+        assert_eq!((read(SHIM), read("bzImage")), (Some(b"shim2".to_vec()), Some(b"shim2".to_vec())));
         assert!(!write(&d, b"shim2", b"uki2").unwrap());
         std::fs::remove_dir_all(&d).unwrap();
     }
