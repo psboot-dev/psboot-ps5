@@ -201,7 +201,7 @@ fn with(list: Vec<String>, me: &str, there: impl Fn(&str) -> bool) -> String {
 
 /// `ps5boot bless`: this boot reached boot-complete.target. The entry psboot counted loses its counter. When
 /// this deployment is the default entry's (not one picked in the menu while another is), the boot files
-/// follow it, once: over those of the deployment they followed before.
+/// follow it, once ([`reboot::update_boot_files`]).
 pub fn bless() -> Result<(), String> {
     if let Some((uuid, path)) = counted(&psboot_core::kernel_cmdline()) {
         mark(&uuid, &path)?;
@@ -214,14 +214,7 @@ pub fn bless() -> Result<(), String> {
     if list.last() == Some(&me) {
         return Ok(());
     }
-    let was = match list.last() {
-        Some(id) => Deployment::named(id).and_then(|d| next::open(d, "previous")),
-        None => next::rollback(),
-    };
-    if let (Some(id), None) = (list.last(), &was) {
-        log!("{id}, whose boot files the FAT followed, is gone: the FAT's are left alone");
-    }
-    if !boot_files(was.as_ref()) {
+    if !reboot::update_boot_files(&reboot::running()) {
         return Err("the boot files are not this deployment's yet".into());
     }
     let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
@@ -247,16 +240,6 @@ fn mark(uuid: &str, path: &Path) -> Result<(), String> {
         log!("{}: good", to.display());
     }
     r.map(|_| ()).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// The FAT's boot files become this deployment's, as a bootloader update would, when they are `was`'s: a test
-/// build placed there stays. So does psboot on an ESP without them. False when the FAT's could not be written.
-fn boot_files(was: Option<&Next>) -> bool {
-    let new = reboot::running();
-    let was = was.and_then(|p| Some((next::kernel(&p.root)?, p.root.join(ps5_platform::root::STAGE1))));
-    let ok = was.as_ref().is_none_or(|was| reboot::update_fat(&reboot::fat_dir(), &new, was));
-    reboot::update_esp(&new);
-    ok
 }
 
 /// Runs one check: an error when it fails, or has not ended after `limit` (it is killed).
