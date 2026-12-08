@@ -13,22 +13,29 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become psboot.*
-/// for that start; None for `ps5`, a firmware reboot.
+/// for that start, psboot.*= words go on as they are (psboot.ps5.shim_mode= for the shim); None for `ps5`, a
+/// firmware reboot. `shim` is [`load`]'s.
 fn with_param(args: &str, param: &str) -> Option<String> {
     let mut args = args.to_string();
     for w in param.split_whitespace() {
         match w.split_once('=') {
             None if w == "ps5" => return None,
+            None if w == SHIM => {}
             Some((k @ ("entry" | "root" | "menu"), v)) => {
                 let key = format!("psboot.{k}");
                 // The FAT's stage-1 may be from before psboot.<key>: both spellings.
                 args = format!("{} {}", set(&args, &key, v), old(&key, v));
             }
+            Some((k, v)) if k.starts_with("psboot.") => args = set(&args, k, v),
             _ => log!("reboot parameter {w} not known"),
         }
     }
     Some(args)
 }
+
+/// `systemctl reboot shim`: through the FAT's shim, U-Boot and psboot.efi as a cold boot from the loader goes, with
+/// the display off first, also without a cmdline.txt there: tests a shim without going back to the PS5 OS.
+const SHIM: &str = "shim";
 
 /// The targets a shutdown ends in.
 const OFF: [&str; 2] = ["poweroff.target", "halt.target"];
@@ -174,11 +181,18 @@ pub fn load() -> Result<(), String> {
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
     let (mut kernel, mut initrd) = (b.join("bzImage"), b.join(UKI));
+    let on_fat = kernel.is_file() && initrd.is_file();
+    let shim = param.split_whitespace().any(|w| w == SHIM);
+    if shim {
+        cold_display(on_fat, &b);
+    }
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
-    let args = match fat.filter(|_| kernel.is_file() && initrd.is_file()) {
+    let args = match fat.filter(|_| on_fat) {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
         None => {
-            (kernel, initrd) = (next_kernel, next_stage1);
+            if !(shim && on_fat) {
+                (kernel, initrd) = (next_kernel, next_stage1);
+            }
             let cmdline = cmdline();
             let root = cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back();
             let Some(root) = root.filter(|_| kernel.is_file() && initrd.is_file()) else {
@@ -201,6 +215,22 @@ pub fn load() -> Result<(), String> {
     // The kernel has its copy: the Wi-Fi passphrases and link keys do not stay in a file.
     let _ = fs::remove_file(joined);
     loaded.map_err(|e| format!("kexec: {e}"))
+}
+
+/// For `reboot shim`: amdgpu shuts the display down at the kexec (the OS may keep it, psboot.ps5.keep_display), so
+/// the shim lights it from off as at a cold boot. Not quite one: the bridge was not reset by a rest-mode resume.
+fn cold_display(on_fat: bool, b: &Path) {
+    if !on_fat {
+        log!("reboot shim: no bzImage and {UKI} in {}; stage-1 as usual", b.display());
+        return;
+    }
+    let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
+    if p.exists()
+        && let Err(e) = fs::write(p, "0")
+    {
+        log!("reboot shim: {}: {e}", p.display());
+    }
+    log!("reboot shim: {}'s bzImage, the display off first", b.display());
 }
 
 /// Drops a kernel loaded earlier, so the reboot is the firmware's.
@@ -250,6 +280,11 @@ mod tests {
         assert_eq!(with_param("a psboot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some(both.into()));
         assert_eq!(with_param("a", " ps5\n"), None);
+        let shim = "shim psboot.ps5.shim_mode=1080p120 psboot.ps5.shim_hdcp=none";
+        assert_eq!(
+            with_param("a psboot.ps5.shim_mode=2160p60", shim),
+            Some("a psboot.ps5.shim_mode=1080p120 psboot.ps5.shim_hdcp=none".into())
+        );
     }
 
     #[test]
