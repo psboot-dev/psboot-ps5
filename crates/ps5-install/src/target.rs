@@ -1,0 +1,63 @@
+//! Where an install goes: the M.2 SSD (m2.rs) or a USB drive (usb.rs).
+use crate::root::{Root, write_root};
+use crate::{Dev, Res};
+use ps5_platform::filesystem::Filesystem;
+use ps5_platform::probe::probe;
+use ps5_platform::root::PENDING;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+pub trait Target {
+    /// The root partition's GPT name, and the root's label unless the settings name one.
+    fn name(&self) -> &'static str;
+    /// For `auto`: finds the disk and makes it ready, partitioning it when it has to.
+    fn prepare(&mut self, image: &str, root: &Root) -> Res;
+    /// The root partition opened for writing, and the ESP for a backend that uses one. Writes nothing.
+    fn open_root(&self, root: &Root) -> Res<(String, Dev, Option<String>)>;
+    /// With the new root mounted at dir: what stage-1 boots, onto the FAT partition.
+    fn boot_files(&mut self, dir: &Path, root: &Root) -> Res;
+    fn done(&self, _root: &Root) {}
+}
+
+pub fn install(t: &mut dyn Target, image: &str, yes: bool, root: &Root) -> Res {
+    let (part, p, esp) = t.open_root(root)?;
+    write_root(image, &part, p, root, esp.as_deref(), yes, |d| t.boot_files(d, root))?;
+    t.done(root);
+    Ok(())
+}
+
+/// Nothing there, or a root without its label yet.
+pub fn unfinished(t: &str, l: &str) -> bool {
+    l.is_empty() && (t == "?" || Filesystem::named(t).is_ok())
+}
+
+/// The payload's mark on a root it emptied for the installer.
+pub fn pending(part: &str) -> bool {
+    let mut b = [0; PENDING.len()];
+    File::open(part).and_then(|mut f| f.read_exact(&mut b)).is_ok() && b == PENDING
+}
+
+/// The file system's type and label, "?" for none it knows.
+pub fn fs_on(part: &str) -> (&'static str, String) {
+    match probe(Path::new(part)) {
+        Some(f) => (f.kind, f.label),
+        None => (other_signature(part).unwrap_or("?"), String::new()),
+    }
+}
+
+/// Data the probe does not know as a file system but that is someone's: (offset, magic, blkid's name).
+const OTHER_SIGNATURES: [(usize, &[u8], &str); 6] = [
+    (0, b"LUKS\xba\xbe", "crypto_LUKS"),
+    (0, b"SKUL\xba\xbe", "crypto_LUKS"),
+    (0, b"LABELONE", "LVM2_member"),
+    (512, b"LABELONE", "LVM2_member"),
+    (4086, b"SWAPSPACE2", "swap"),
+    (4086, b"SWAP-SPACE", "swap"),
+];
+
+fn other_signature(part: &str) -> Option<&'static str> {
+    let mut b = vec![0; 4096];
+    File::open(part).ok()?.read_exact(&mut b).ok()?;
+    OTHER_SIGNATURES.iter().find(|(at, magic, _)| b[*at..].starts_with(magic)).map(|s| s.2)
+}

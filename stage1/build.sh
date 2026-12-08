@@ -1,8 +1,7 @@
 #!/bin/bash
-# Usage: stage1/build.sh <out.img> [<extra.img>] [<modules dir>|none]
-# Beside <out.img>: ps5boot, uboot-shim and psboot-stub.efi. <extra.img>: stage-1 with more in it, from
-# EXTEND=<dir>, which $EXTEND/$EXTEND_SH (extend.sh) adds: sourced in mkinitramfs.sh, its helpers at hand,
-# <dir> at /ext. EXTEND_ENV names variables it gets.
+# Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
+# Beside <out.img>: ps5boot, uboot-shim and psboot-stub.efi. <install.img>: stage-1 with the installer
+# (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -13,13 +12,11 @@ ROOT="$(dirname "$HERE")"
 args=(-v "$ROOT:/src:ro" -v "$(dirname "$OUT"):/out")
 cmd=("/out/$(basename "$OUT")")
 if [ $# -ge 3 ]; then
-    EXTRA="$(abs "$2")"
+    INSTALL="$(abs "$2")"
     shift
-    [ "$(dirname "$EXTRA")" = "$(dirname "$OUT")" ] || { echo "both images go into one directory" >&2; exit 1; }
-    [ -n "${EXTEND:-}" ] || { echo "<extra.img> needs EXTEND=<dir>" >&2; exit 1; }
-    args+=(-v "$(cd "$EXTEND" && pwd):/ext:ro" -e "EXTEND_SH=${EXTEND_SH:-extend.sh}")
-    for v in ${EXTEND_ENV:-}; do [ -z "${!v:-}" ] || args+=(-e "$v=${!v}"); done
-    cmd+=("/out/$(basename "$EXTRA")")
+    [ "$(dirname "$INSTALL")" = "$(dirname "$OUT")" ] || { echo "both images go into one directory" >&2; exit 1; }
+    args+=(-e "PS5_INSTALL_RUNTIME=${PS5_INSTALL_RUNTIME:-}")
+    cmd+=("/out/$(basename "$INSTALL")")
 else
     cmd+=("")
 fi

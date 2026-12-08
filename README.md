@@ -8,8 +8,10 @@ lights the TV before U-Boot, and stage-1, the initramfs the PS5 loader starts wi
 |---|---|
 | `crates/ps5boot` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `ps5boot load`, `bless`, `health` in the OS |
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt`, kernel modules |
+| `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's root, the disk image, stage-1's `auto`; a library an image list's installer builds on |
+| `crates/ps5-registry` | pulls disk images, boot files and runtimes from an OCI registry |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
-| `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`) |
+| `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 
 ## Build
 
@@ -17,9 +19,19 @@ lights the TV before U-Boot, and stage-1, the initramfs the PS5 loader starts wi
 sudo stage1/build.sh out/initrd.img <kernel>/lib/modules/<version>   # or none
 ```
 
-Beside `initrd.img`: `ps5boot`, `uboot-shim` and `psboot-stub.efi`. A second image with more in it:
-`stage1/build.sh out/initrd.img out/extra.img <modules>` with `EXTEND=<dir>`, whose `extend.sh` (or
-`EXTEND_SH`) `stage1/mkinitramfs.sh` sources after stage-1 is packed.
+Beside `initrd.img`: `ps5boot`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
+`stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
+
+## The installer and an image list
+
+`ps5-install` writes an image's disk image (ext4 on ostree) itself. Other roots (btrfs, xfs, bootc's composefs
+backend) come from the image list's runtime, an OCI image that `ps5-install` unpacks into RAM and chroots into:
+its `/usr/libexec/ps5-install/method install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend
+BACKEND --label LABEL [-- ARGS]` makes the file systems, mounts the root on `/target`, installs the image and
+writes the installed tree's path to `/run/ps5-install/tree`. `ps5-install` labels the root last and writes the
+boot files. `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands.
+The PS5_INSTALL_ settings reach the method. The runtime comes from the settings (`runtime=`), `PS5_INSTALL_RUNTIME`, or `PS5_INSTALL_RUNTIME`
+at build time.
 
 ## psboot's version
 

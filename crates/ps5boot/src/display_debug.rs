@@ -95,13 +95,9 @@ impl Plugin for DisplayDebug {
         let var = var.as_deref();
         if on("ps5.trace_display") {
             match regtrace::stop(Path::new(TRACE)) {
-                Ok(()) => firmware::keep(
-                    var,
-                    "amdgpu's registers",
-                    Path::new(TRACE),
-                    "lib/ps5boot/amdgpu-psboot.txt",
-                    0o644,
-                ),
+                Ok(()) => {
+                    firmware::keep(var, "amdgpu's registers", Path::new(TRACE), "lib/ps5boot/amdgpu-psboot.txt", 0o644)
+                }
                 Err(e) => log!("trace_display: {e}"),
             }
         }
@@ -117,13 +113,7 @@ impl Plugin for DisplayDebug {
             // Where it went, or why not; on the FAT with the boot files when there is no /var.
             let text = notes.iter().map(|n| format!("trace_modes: {n}\n")).collect::<String>();
             if fs::write(MODES_LOG, &text).is_ok() && var.is_some() {
-                firmware::keep(
-                    var,
-                    "the trace_modes log",
-                    Path::new(MODES_LOG),
-                    "lib/ps5boot/trace-modes.log",
-                    0o644,
-                );
+                firmware::keep(var, "the trace_modes log", Path::new(MODES_LOG), "lib/ps5boot/trace-modes.log", 0o644);
             } else {
                 fat::write("trace-modes.log", &text);
             }

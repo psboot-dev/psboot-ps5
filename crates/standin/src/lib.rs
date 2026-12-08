@@ -1,0 +1,252 @@
+//! For the ps5-install and payload tests: a stand-in ghcr.io
+//! and helpers. The registry's first blob download stops a third of the
+//! way, as ghcr.io's blob host does.
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const MIB: usize = 1 << 20;
+
+pub struct State {
+    pub blob: Vec<u8>,
+    pub digest: String,
+    pub boot: Option<PathBuf>,
+    pub cut: bool,
+    pub slow: bool,
+    pub manifests: Vec<String>,
+    /// Served as /images.json, as on the Pages site.
+    pub images: String,
+    /// Served as /ps5-linux-loader.elf.
+    pub loader: Vec<u8>,
+}
+
+pub struct Registry {
+    pub url: String,
+    state: Arc<Mutex<State>>,
+}
+
+pub fn sha256(b: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(b))
+}
+
+impl Registry {
+    /// The disk image `blob` under any name, ps5-boot's layers from the files in `boot`.
+    pub fn start(blob: Vec<u8>, boot: Option<PathBuf>) -> Registry {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let state = State {
+            digest: sha256(&blob),
+            blob,
+            boot,
+            cut: true,
+            slow: false,
+            manifests: vec![],
+            images: String::new(),
+            loader: vec![],
+        };
+        let state = Arc::new(Mutex::new(state));
+        let (s, u) = (state.clone(), url.clone());
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let s = s.clone();
+                let u = u.clone();
+                std::thread::spawn(move || serve(c, &s, &u));
+            }
+        });
+        Registry { url, state }
+    }
+
+    pub fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        f(&mut self.state.lock().unwrap())
+    }
+}
+
+impl State {
+    /// The manifest every name but ps5-boot has: the blob as its one layer.
+    pub fn manifest(&self) -> Vec<u8> {
+        let title = json!({"org.opencontainers.image.title": "test.img.zst"});
+        json!({ "layers": [{"digest": self.digest, "size": self.blob.len(), "annotations": title}] })
+            .to_string()
+            .into_bytes()
+    }
+}
+
+fn boot_layers(dir: &Path) -> Vec<(String, String, Vec<u8>)> {
+    let mut names: Vec<String> =
+        fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| {
+            let b = fs::read(dir.join(&n)).unwrap();
+            (sha256(&b), n, b)
+        })
+        .collect()
+}
+
+fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<()> {
+    let mut r = BufReader::new(c.try_clone()?);
+    let mut line = String::new();
+    r.read_line(&mut line)?;
+    let path = line.split(' ').nth(1).unwrap_or("").to_string();
+    let (mut auth, mut start) = (false, 0);
+    loop {
+        let mut h = String::new();
+        r.read_line(&mut h)?;
+        let Some((k, v)) = h.trim_end().split_once(": ") else { break };
+        match k.to_ascii_lowercase().as_str() {
+            "authorization" => auth = v == "Bearer t",
+            "range" => start = v.trim_start_matches("bytes=").trim_end_matches('-').parse().unwrap(),
+            _ => {}
+        }
+    }
+    fn head<'a>(c: &'a mut TcpStream, status: &str, len: usize, extra: &str) -> std::io::Result<&'a mut TcpStream> {
+        write!(c, "HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n{extra}\r\n").map(|_| c)
+    }
+    let mut s = state.lock().unwrap();
+    let body = if path == "/images.json" && !s.images.is_empty() {
+        s.images.clone().into_bytes()
+    } else if path == "/ps5-linux-loader.elf" && !s.loader.is_empty() {
+        s.loader.clone()
+    } else if path.starts_with("/token") && path.contains("service=standin") {
+        json!({"token": "t"}).to_string().into_bytes()
+    } else if !auth && !path.starts_with("/storage") {
+        let name = path.strip_prefix("/v2/").and_then(|p| p.rsplit_once("/manifests/").or(p.rsplit_once("/blobs/")));
+        let name =
+            name.map(|n| n.0).or(path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")).map(|n| n.0));
+        let challenge = format!(
+            "WWW-Authenticate: Bearer realm=\"{url}/token\",service=\"standin\",scope=\"repository:{}:pull\"\r\n",
+            name.unwrap_or("")
+        );
+        return head(&mut c, "401 Unauthorized", 0, &challenge).map(drop);
+    } else if let Some((name, query)) = path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")) {
+        // Two to a page, as ?n=2&last=… in the Link header.
+        let all = if name.contains("/ps5-fedora-") { vec!["43", "latest", "44"] } else { vec!["latest"] };
+        let from = query.split_once("last=").and_then(|(_, l)| all.iter().position(|t| *t == l)).map_or(0, |i| i + 1);
+        let page = &all[from..all.len().min(from + 2)];
+        let link = match page.last() {
+            Some(l) if from + 2 < all.len() => format!("Link: </v2/{name}/tags/list?n=2&last={l}>; rel=\"next\"\r\n"),
+            _ => String::new(),
+        };
+        drop(s);
+        let body = json!({ "name": name, "tags": page }).to_string();
+        return head(&mut c, "200 OK", body.len(), &link)?.write_all(body.as_bytes());
+    } else if path.contains("/ps5-boot/manifests/") {
+        s.manifests.push(path.clone());
+        let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())
+            .into_iter()
+            .map(
+                |(d, n, b)| json!({"digest": d, "size": b.len(), "annotations": {"org.opencontainers.image.title": n}}),
+            )
+            .collect();
+        json!({ "layers": layers }).to_string().into_bytes()
+    } else if path.contains("/ps5-boot/blobs/") {
+        let want = path.rsplit('/').next().unwrap();
+        boot_layers(s.boot.as_ref().unwrap()).into_iter().find(|l| l.0 == want).unwrap().2
+    } else if path.contains("/manifests/") {
+        s.manifests.push(path.clone());
+        s.manifest()
+    } else if path.contains("/blobs/") {
+        return head(&mut c, "307 Temporary Redirect", 0, "Location: /storage/blob\r\n").map(drop);
+    } else if path == "/storage/blob" {
+        let body = s.blob[start..].to_vec();
+        let (cut, slow) = (s.cut, s.slow);
+        s.cut = false;
+        drop(s);
+        let c = head(&mut c, if start > 0 { "206 Partial Content" } else { "200 OK" }, body.len(), "")?;
+        if cut {
+            return c.write_all(&body[..body.len() / 3]);
+        }
+        for chunk in body.chunks(if slow { MIB } else { body.len().max(1) }) {
+            c.write_all(chunk)?;
+            if slow {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        return Ok(());
+    } else {
+        return head(&mut c, "404 Not Found", 0, "").map(drop);
+    };
+    drop(s);
+    head(&mut c, "200 OK", body.len(), "")?.write_all(&body)
+}
+
+/// A scratch directory, removed afterwards unless KEEP is set.
+pub struct Work(pub PathBuf);
+
+impl Work {
+    pub fn new(name: &str) -> Work {
+        let d = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        Work(d)
+    }
+    pub fn p(&self, rel: &str) -> PathBuf {
+        self.0.join(rel)
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if std::env::var_os("KEEP").is_none() {
+            let _ = fs::remove_dir_all(&self.0);
+        } else {
+            eprintln!("kept {}", self.0.display());
+        }
+    }
+}
+
+/// Runs `prog` in `dir` with `input` on stdin; its stdout, or a panic if it fails.
+pub fn pipe(dir: &Path, prog: &str, args: &[&str], input: &[u8]) -> Vec<u8> {
+    let mut c = Command::new(prog)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{prog}: {e}"));
+    let mut stdin = c.stdin.take().unwrap();
+    let input = input.to_vec();
+    let w = std::thread::spawn(move || stdin.write_all(&input));
+    let out = c.wait_with_output().unwrap();
+    w.join().unwrap().unwrap();
+    assert!(out.status.success(), "{prog} {args:?}: {}", out.status);
+    out.stdout
+}
+
+pub fn cmd(dir: &Path, prog: &str, args: &[&str]) -> String {
+    String::from_utf8(pipe(dir, prog, args, b"")).unwrap()
+}
+
+pub fn random(n: usize) -> Vec<u8> {
+    let mut v = vec![0; n];
+    File::open("/dev/urandom").unwrap().read_exact(&mut v).unwrap();
+    v
+}
+
+pub fn write_at(path: &Path, off: u64, data: &[u8]) {
+    File::options().write(true).open(path).unwrap().write_all_at(data, off).unwrap();
+}
+
+pub fn sized(path: &Path, len: u64) {
+    File::create(path).unwrap().set_len(len).unwrap();
+}
+
+pub fn until(secs: u64, mut f: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}

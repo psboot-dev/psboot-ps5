@@ -18,12 +18,8 @@ const WORK: &str = "/run/ps5boot-chain";
 /// On the command line of the stage-1 booted so: it boots no other.
 const CHAINED: &str = "psboot.ps5.chained=1";
 /// What the loader hands over in front of initrd.img (the payload's handoff), as stage-1's root has it.
-const HANDED: [&str; 4] = [
-    "ps5-bt-sync.json",
-    "ps5-bootc-install.time",
-    "psboot/connection.json",
-    "lib/firmware/nxp/pcieuartiw620_combo_v1.bin",
-];
+const HANDED: [&str; 4] =
+    ["ps5-bt-sync.json", "ps5-install.time", "psboot/connection.json", "lib/firmware/nxp/pcieuartiw620_combo_v1.bin"];
 const VIOLA: &str = "lib/firmware/amdgpu";
 
 /// A stage-1's version, `<crate version>+nightly.<build>-g<commit>`: the build is the commit's UTC time
