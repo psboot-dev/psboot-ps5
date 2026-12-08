@@ -150,17 +150,25 @@ enum Hdcp {
 }
 
 impl Hdcp {
-    const ALL: [(&'static str, Hdcp); 4] =
-        [("after", Hdcp::After), ("first", Hdcp::First), ("quiet", Hdcp::Quiet), ("none", Hdcp::None)];
-
-    /// psboot.ps5.shim_hdcp=, if it names one.
+    /// psboot.ps5.shim_hdcp=, if it names one. Matches, not a table of names: the shim relocates only its GOT, so a
+    /// table holding pointers would point at the link address.
     unsafe fn asked(bp: u64) -> Option<Hdcp> {
-        let a = option(bp, b"psboot.ps5.shim_hdcp=")?;
-        Self::ALL.iter().find(|(n, _)| n.as_bytes() == a).map(|&(_, h)| h)
+        match option(bp, b"psboot.ps5.shim_hdcp=")? {
+            b"after" => Some(Hdcp::After),
+            b"first" => Some(Hdcp::First),
+            b"quiet" => Some(Hdcp::Quiet),
+            b"none" => Some(Hdcp::None),
+            _ => None,
+        }
     }
 
-    fn name(self) -> &'static str {
-        Self::ALL.iter().find(|&&(_, h)| h == self).map_or("", |(n, _)| n)
+    unsafe fn log(self, log: &mut Log) {
+        match self {
+            Hdcp::After => log.s("after"),
+            Hdcp::First => log.s("first"),
+            Hdcp::Quiet => log.s("quiet"),
+            Hdcp::None => log.s("none"),
+        };
     }
 }
 
@@ -786,7 +794,8 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
             };
             when = asked_hdcp.unwrap_or(if scrambled(mode.name) { Hdcp::After } else { Hdcp::None });
             icc.stop_on_fail = when == Hdcp::None;
-            log.at().s("HDCP stopped: ").s(when.name());
+            log.at().s("HDCP stopped: ");
+            when.log(&mut log);
             if asked_hdcp.is_some() {
                 log.s(" (psboot.ps5.shim_hdcp=)");
             }
