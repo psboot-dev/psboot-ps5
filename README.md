@@ -22,10 +22,10 @@ sudo stage1/build.sh out/initrd.img work/kmod/lib/modules/<version>   # or none
 ```
 
 CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5-boot` (`latest`, the commit, `pr-<n>`): `bzImage`,
-`initrd.img`, `install.img`, `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot` and `ps5-install`. An image
+`initrd.img`, `install.img`, `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install` and `psbootctl`. An image
 list's OS kernel is its own; psboot's needs nothing from it.
 
-Beside `initrd.img`: `ps5boot`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
+Beside `initrd.img`: `ps5boot`, `psbootctl`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
 
 ## The installer and an image list
