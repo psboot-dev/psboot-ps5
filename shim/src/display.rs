@@ -19,9 +19,9 @@ use core::arch::{asm, global_asm};
 use core::ptr;
 use uboot_shim::{bda, bp, rd, si, wr};
 
-/// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen. logo.svg 1000 px high, black below to put
-/// the power button in the middle: `rsvg-convert -h 1000 -b black logo.svg | convert - -gravity north
-/// -background black -extent 672x1298 -dither None -colors 64 -compress RLE BMP3:logo.bmp`.
+/// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen: logo.svg 804 px high, on black 1298 px
+/// high so a 1080p screen gets it at half size: `rsvg-convert -h 1100 logo.svg | convert - -trim -gravity center
+/// -background black -extent 680x1298 -dither None -colors 128 -compress RLE BMP3:logo.bmp`.
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;

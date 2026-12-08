@@ -20,11 +20,11 @@ const MNT: &str = "/run/ps5boot-bless";
 const ENTRIES: &str = "/run/ps5boot-entries";
 /// How long a health check may take: systemd's default for a unit's start.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
-const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5-bootc-bless.service";
+const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5boot-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
-const BLESSED: &str = "/var/lib/ps5-bootc/blessed";
+const BLESSED: &str = "/var/lib/ps5boot/blessed";
 /// The deployments that got tries, the latest last.
-const TRIED: &str = "/var/lib/ps5-bootc/tried";
+const TRIED: &str = "/var/lib/ps5boot/tried";
 
 /// psboot.ps5.boot_tries= on this boot's command line, else /etc/kernel/tries as kernel-install reads it; 0
 /// turns counting off.
@@ -260,10 +260,10 @@ fn check(file: &Path, limit: Duration) -> Result<(), String> {
     }
 }
 
-/// `ps5boot health`: what /usr/lib/ps5-bootc/health.d and /etc/ps5-bootc/health.d hold (/etc's in place of
+/// `ps5boot health`: what /usr/lib/ps5boot/health.d and /etc/ps5boot/health.d hold (/etc's in place of
 /// one of the same name) runs before boot-complete.target; one that fails keeps the boot from counting as good.
 pub fn health() -> Result<(), String> {
-    health_in(&["/usr/lib/ps5-bootc/health.d", "/etc/ps5-bootc/health.d"].map(Path::new), CHECK_TIMEOUT)
+    health_in(&["/usr/lib/ps5boot/health.d", "/etc/ps5boot/health.d"].map(Path::new), CHECK_TIMEOUT)
 }
 
 fn health_in(dirs: &[&Path], limit: Duration) -> Result<(), String> {

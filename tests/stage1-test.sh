@@ -38,7 +38,7 @@ ln -s loader.1 "$B/loader"
 # The default entry's ostree= link to its deployment, as ostree makes it.
 mkdir -p "$W/mnt/ostree/boot.1/default/new" "$W/mnt/ostree/deploy/default/deploy/c0ffee.0"
 ln -s ../../../deploy/default/deploy/c0ffee.0 "$W/mnt/ostree/boot.1/default/new/0"
-# A ps5-bootc deployment: ps5boot keeps files only in its /var.
+# An ostree deployment: ps5boot keeps files only in its /var.
 mkdir -p "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5-boot"
 touch "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5-boot/stage1.img"
 for d in new old; do
@@ -209,9 +209,9 @@ echo '{"version":2,"devices":[]}' > "$W/pairings.json"
 run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/pairings.json:/ps5-bt-sync.json"
 expect "boots with pairings" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
-f="$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/ps5-bt-sync.json"
+f="$W/mnt/ostree/deploy/default/var/lib/ps5boot/ps5-bt-sync.json"
 if cmp -s "$f" "$W/pairings.json" && [ "$(stat -c %a "$f")" = 600 ]; then
-    echo "ok   pairings handed to /var/lib/ps5-bootc, mode 600"
+    echo "ok   pairings handed to /var/lib/ps5boot, mode 600"
 else
     echo "FAIL pairings: $(ls -l "$f" 2>&1)"; fail=1
 fi
@@ -227,7 +227,7 @@ done
 mkdir -p "$W/viola"
 for n in ce me mec mec2 pfp rlc sdma sdma1; do echo "viola $n" > "$W/viola/viola_$n.bin"; done
 viola=(-v "$W/viola:/lib/firmware/amdgpu:ro")
-kept="$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/firmware/amdgpu"
+kept="$W/mnt/ostree/deploy/default/var/lib/ps5boot/firmware/amdgpu"
 check_viola() { # <name>
     if [ "$(grep -c '^usr/lib/firmware/amdgpu/viola_.*\.bin$' "$W/initrd.list" 2>/dev/null)" = 8 ] &&
         [ "$(cat "$W/initrd.tail")" = initrd-new ]; then
@@ -261,7 +261,7 @@ run "psboot.root=LABEL=$LABEL psboot.wait=3" \
     -v "$W/iw620.bin:/lib/firmware/nxp/pcieuartiw620_combo_v1.bin:ro"
 expect "boots with the Wi-Fi firmware" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
-if cmp -s "$W/iw620.bin" "$W/mnt/ostree/deploy/default/var/lib/ps5-bootc/firmware/nxp/pcieuartiw620_combo_v1.bin"; then
+if cmp -s "$W/iw620.bin" "$W/mnt/ostree/deploy/default/var/lib/ps5boot/firmware/nxp/pcieuartiw620_combo_v1.bin"; then
     echo "ok   Wi-Fi firmware kept in /var"
 else
     echo "FAIL Wi-Fi firmware not kept"; fail=1

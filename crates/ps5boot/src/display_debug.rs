@@ -99,7 +99,7 @@ impl Plugin for DisplayDebug {
                     var,
                     "amdgpu's registers",
                     Path::new(TRACE),
-                    "lib/ps5-bootc/amdgpu-psboot.txt",
+                    "lib/ps5boot/amdgpu-psboot.txt",
                     0o644,
                 ),
                 Err(e) => log!("trace_display: {e}"),
@@ -108,7 +108,7 @@ impl Plugin for DisplayDebug {
         if on("ps5.trace_modes") {
             let mut notes = vec![format!("/var: {}", var.map_or("not found".into(), |v| v.display().to_string()))];
             let keep = |tmp: &Path, name: &str| {
-                let to = format!("lib/ps5-bootc/amdgpu-{name}.txt");
+                let to = format!("lib/ps5boot/amdgpu-{name}.txt");
                 firmware::keep(var, &format!("the {name} trace"), tmp, &to, 0o644);
             };
             if let Err(e) = modeset::trace(&mut notes, keep) {
@@ -121,7 +121,7 @@ impl Plugin for DisplayDebug {
                     var,
                     "the trace_modes log",
                     Path::new(MODES_LOG),
-                    "lib/ps5-bootc/trace-modes.log",
+                    "lib/ps5boot/trace-modes.log",
                     0o644,
                 );
             } else {
@@ -129,7 +129,7 @@ impl Plugin for DisplayDebug {
             }
         }
         // A warm reboot finds the same log again: copied only when it changed.
-        let to = "lib/ps5-bootc/shim.log";
+        let to = "lib/ps5boot/shim.log";
         if let (Some(v), Ok(text)) = (var, shim_log())
             && fs::write(SHIM_TMP, text).is_ok()
             && !firmware::same(Path::new(SHIM_TMP), &v.join(to))
@@ -140,10 +140,10 @@ impl Plugin for DisplayDebug {
         if let (Some(_), Ok(text)) = (var, dmesg())
             && fs::write(DMESG_TMP, text).is_ok()
         {
-            firmware::keep(var, "psboot's kernel log", Path::new(DMESG_TMP), "lib/ps5-bootc/psboot-dmesg.txt", 0o644);
+            firmware::keep(var, "psboot's kernel log", Path::new(DMESG_TMP), "lib/ps5boot/psboot-dmesg.txt", 0o644);
         }
         if Path::new(DUMP).exists() {
-            firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5-bootc/display-psboot.txt", 0o644);
+            firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5boot/display-psboot.txt", 0o644);
         }
     }
 }
