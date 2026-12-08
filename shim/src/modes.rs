@@ -83,12 +83,6 @@ pub fn table() -> impl Iterator<Item = (&'static str, [u64; 5])> {
     })
 }
 
-/// Above HDMI 1.4's 340 MHz the link is scrambled (HDMI 2.0, and the bridge's HDCP 2.2): the mode named, or the
-/// recipe's (the table's first) for "".
-pub fn scrambled(name: &str) -> bool {
-    table().find(|(n, _)| name.is_empty() || *n == name).is_some_and(|(_, v)| v[4] > 340_000)
-}
-
 /// Mode's registers, out of the shim's 16 KB stack.
 static mut MODE_REGS: [(u32, u32, u64); 128] = [(0, 0, 0); 128];
 
@@ -190,12 +184,6 @@ pub fn surface(mode: &Mode) -> (u64, u64, u64, u64, u64) {
 mod tests {
     use super::*;
     use crate::edid::tests::{HDMI, HDMI_FORUM, P1080, edid, timing};
-
-    #[test]
-    fn scrambled_modes() {
-        assert!(scrambled("") && scrambled("2160p60"));
-        assert!(!scrambled("1080p60") && !scrambled("1080p120") && !scrambled("1440p60"));
-    }
 
     /// Not Mode::new(): tests run side by side.
     fn mode(name: &str) -> Mode {

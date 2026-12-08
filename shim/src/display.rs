@@ -6,13 +6,13 @@
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. psboot.ps5.shim_hdcp= (after, first, quiet, none) moves
-//! when the bridge's HDCP is stopped ([`Hdcp`]): after the replay on a scrambled link (4K60), else only on event 4.
+//! when the bridge's HDCP is stopped ([`Hdcp`]): by default only on event 4, as Linux does.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::bgrt;
 use crate::edid::{self, dtd, takes};
 use crate::logo::{self, Place};
-use crate::modes::{Mode, TRACE, Video, hex8, hex32, pick, scrambled, steps, surface, table};
+use crate::modes::{Mode, TRACE, Video, hex8, hex32, pick, steps, surface, table};
 use crate::ps5::{TSC_KHZ, bar, led, ms, pci32, send, take};
 use core::arch::x86_64::{__cpuid, _mm_sfence, _mm_stream_si32, _rdtsc};
 use core::arch::{asm, global_asm};
@@ -134,18 +134,17 @@ unsafe fn asked(bp: u64) -> Option<&'static [u8]> {
 }
 
 /// When the shim stops the bridge's HDCP (psboot.ps5.shim_hdcp=). At 1080p120 the bridge held it 10 s whenever it
-/// came, relinking the TV meanwhile; without it, done in 3 s with no relink. At 2160p60 it takes 1 ms, and without
-/// it the signal is lost after the shim. Which one by the link: scrambled (above 340 MHz) or not.
+/// came, relinking the TV meanwhile; without it, done in 3 s with no relink. At 2160p60 both work alike (the signal
+/// lost there came from a forced mode set before the EDID), and psboot's kernel stops it at once anyway: None.
 #[derive(Clone, Copy, PartialEq)]
 enum Hdcp {
-    /// Right after the replay, with both unmutes: a scrambled link's.
+    /// Right after the replay, with both unmutes.
     After,
     /// Before the mode's bridge steps (the first `replug` one); the unmutes after the replay.
     First,
     /// Once the bridge has sent nothing for 1 s after the replay (at most 5 s), then both unmutes.
     Quiet,
-    /// Not unless the bridge says HDCP failed (event 4), as Linux does; the unmutes after the replay: the other
-    /// links'.
+    /// Not unless the bridge says HDCP failed (event 4), as Linux does; the unmutes after the replay. The default.
     None,
 }
 
@@ -792,7 +791,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                 "" => log.s(" the recipe's mode"),
                 name => log.s(" mode ").s(name).s(", ").dec(mode.n as u64).s(" registers"),
             };
-            when = asked_hdcp.unwrap_or(if scrambled(mode.name) { Hdcp::After } else { Hdcp::None });
+            when = asked_hdcp.unwrap_or(Hdcp::None);
             icc.stop_on_fail = when == Hdcp::None;
             log.at().s("HDCP stopped: ");
             when.log(&mut log);
