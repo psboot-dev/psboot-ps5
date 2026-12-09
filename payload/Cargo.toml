@@ -1,0 +1,42 @@
+[package]
+name = "psboot-payload"
+version = "0.2.45"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/psboot-dev/psboot-ps5"
+publish = false
+
+[[bin]]
+name = "psboot"
+path = "src/main.rs"
+
+# Without these (on a PC) it runs as is, for tests.
+[target.'cfg(target_vendor = "sie")'.dependencies]
+ps5 = { path = "deps/ps5-rust/crates/ps5", features = ["notify", "system"] }
+ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
+
+[dependencies]
+ps5-platform = { path = "../crates/ps5-platform" }
+ps5-registry = { path = "../crates/ps5-registry" }
+ruzstd = "0.9.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zeroize = "1"
+
+[build-dependencies]
+ruzstd = "0.9.1"
+
+[dev-dependencies]
+standin = { path = "../crates/standin" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("sie"))'] }

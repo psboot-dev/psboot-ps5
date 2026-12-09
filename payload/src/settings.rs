@@ -1,0 +1,180 @@
+//! The settings, /data/psboot.conf: what the page saves and the installer gets.
+use crate::config::{CONF, DATA_DIR};
+use crate::{log, sys};
+use ps5_platform::backend::Backend;
+use ps5_platform::filesystem::Filesystem;
+use ps5_platform::root::M2_ROOT;
+use ps5_platform::{cmdline, conf};
+use std::path::PathBuf;
+
+/// The M.2 SSD's root: label= in the settings, else ps5root-m2.
+fn root() -> String {
+    format!("LABEL={}", conf::get(&conf(), "label").unwrap_or(M2_ROOT))
+}
+
+fn conf_path() -> PathBuf {
+    sys(CONF)
+}
+
+/// A folder for the boot files: under /data/, plain characters.
+pub fn valid_data_dir(d: &str) -> bool {
+    d.starts_with("/data/")
+        && !d.split('/').any(|c| c == ".." || c == ".")
+        && d.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
+}
+
+/// data_dir= in the settings, with a slash at the end.
+pub fn data_dir_str() -> String {
+    let conf = conf();
+    let d = conf::get(&conf, "data_dir").filter(|d| valid_data_dir(d)).unwrap_or(DATA_DIR);
+    format!("{}/", d.trim_end_matches('/'))
+}
+
+pub fn data_dir() -> PathBuf {
+    sys(&data_dir_str())
+}
+
+/// One line, with the M.2 SSD's root unless it names one.
+pub fn with_root(text: &str) -> String {
+    match cmdline::get(text, cmdline::ROOT) {
+        Some(_) => format!("{}\n", cmdline::one_line(text)),
+        None => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),
+    }
+}
+
+/// One line that boots the root the installer makes: label= when set, else as [`with_root`].
+pub fn with_label(text: &str) -> String {
+    match conf::get(&conf(), "label") {
+        Some(_) => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),
+        None => with_root(text),
+    }
+}
+
+/// The settings' key=value lines.
+pub fn conf() -> String {
+    let text = std::fs::read_to_string(conf_path()).unwrap_or_default();
+    lines(&text)
+}
+
+/// A Wi-Fi name or passphrase keeps the spaces at its end.
+fn lines(text: &str) -> String {
+    text.lines()
+        .map(|l| l.trim_start().trim_end_matches('\r'))
+        .map(|l| if l.starts_with("wifi_") { l } else { l.trim_end() })
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#') && l.contains('='))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+pub fn install_conf() -> Result<(String, String), String> {
+    let conf = conf();
+    let image = conf::get(&conf, "image").map(str::to_string);
+    image.map(|i| (conf, i)).ok_or_else(|| "no image picked for the M.2 SSD (image= in /data/psboot.conf)".into())
+}
+
+/// Settings that stay in /data/psboot.conf: Linux gets the Wi-Fi and the time in memory ([`typed_wifi`],
+/// [`crate::handoff`]).
+const NOT_FOR_INSTALLER: [&str; 3] = ["time", "wifi_ssid", "wifi_psk"];
+
+/// The installer's settings from the payload's, without the Wi-Fi.
+pub fn installer(conf: &str) -> String {
+    let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !NOT_FOR_INSTALLER.contains(&k.trim()));
+    let mut text: String = conf.lines().filter(keep).map(|l| format!("{l}\n")).collect();
+    // The installer knows no image list: the runtime the list's method is in, when the list names one.
+    if conf::get(&text, "runtime").is_none()
+        && let Ok(r) = crate::images::runtime()
+    {
+        text += &format!("runtime={r}\n");
+    }
+    text
+}
+
+/// The Wi-Fi typed on the page: (name, passphrase).
+pub fn typed_wifi() -> Option<(String, Option<String>)> {
+    let conf = conf();
+    let ssid = conf::get(&conf, "wifi_ssid")?.to_string();
+    Some((ssid, conf::get(&conf, "wifi_psk").map(str::to_string)))
+}
+
+/// The Wi-Fi Linux tries first: the one typed on the page, else the one PS5 OS uses.
+pub fn first_wifi() -> Option<String> {
+    typed_wifi().map(|(ssid, _)| ssid).or_else(crate::wifi)
+}
+
+/// What the page saves; a key it leaves out stays as it is, and an empty one goes.
+#[derive(serde::Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    image: Option<String>,
+    boot: Option<String>,
+    dryrun: Option<bool>,
+    wifi_ssid: Option<String>,
+    wifi_psk: Option<String>,
+    filesystem: Option<String>,
+    backend: Option<String>,
+    label: Option<String>,
+    data_dir: Option<String>,
+}
+
+impl Settings {
+    /// Each key with its value as the file has it.
+    fn values(&self) -> [(&'static str, Option<String>); 9] {
+        let trim = |v: &Option<String>| v.as_deref().map(|v| v.trim().to_string());
+        [
+            ("image", self.image.as_deref().map(crate::images::normalize)),
+            ("boot", trim(&self.boot)),
+            ("dryrun", self.dryrun.map(|on| if on { "1" } else { "" }.to_string())),
+            ("wifi_ssid", self.wifi_ssid.clone()),
+            ("wifi_psk", self.wifi_psk.clone()),
+            ("filesystem", trim(&self.filesystem)),
+            ("backend", trim(&self.backend)),
+            ("label", trim(&self.label)),
+            ("data_dir", trim(&self.data_dir)),
+        ]
+    }
+}
+
+pub fn save(settings: &Settings) -> Result<(), String> {
+    let path = conf_path();
+    let mut lines: Vec<String> =
+        std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
+    for (key, v) in settings.values() {
+        let Some(v) = v else { continue };
+        if v.contains(['\n', '\r']) {
+            return Err(format!("{key} has a line break"));
+        }
+        if key == "filesystem" && !v.is_empty() {
+            Filesystem::named(&v)?;
+        }
+        if key == "backend" && !v.is_empty() {
+            v.parse::<Backend>()?;
+        }
+        if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
+            return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));
+        }
+        if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {
+            return Err(format!("folder {v}: under /data/, letters, digits, -, _, . or /"));
+        }
+        lines.retain(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != key));
+        if !v.is_empty() {
+            lines.push(format!("{key}={v}"));
+        }
+    }
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    ps5_platform::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+    log(&format!("saved {}", path.display()));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_keep_their_spaces() {
+        let conf = lines("  image=a \r\n# x\n\nwifi_ssid= my net \nwifi_psk=pass word  \nnoise\n");
+        assert_eq!(conf, "image=a\nwifi_ssid= my net \nwifi_psk=pass word  \n");
+        assert_eq!(conf::get(&conf, "wifi_ssid"), Some(" my net "));
+        assert_eq!(conf::get(&conf, "wifi_psk"), Some("pass word  "));
+    }
+}

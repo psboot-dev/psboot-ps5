@@ -1,8 +1,9 @@
 # psboot-ps5
 
 [psboot](https://github.com/psboot-dev/psboot) on the PlayStation 5: its plugins for the PS5, the shim that
-lights the TV before U-Boot, its kernel, and stage-1, the initramfs the PS5 loader starts with that kernel. Used by
-[ps5-bootc](https://github.com/eseiker/ps5-bootc).
+lights the TV before U-Boot, its kernel, stage-1, the initramfs the PS5 loader starts with that kernel, the
+installer and the payload that starts it all. Images come from an image list, such as
+[ps5-bootc](https://github.com/eseiker/ps5-bootc)'s.
 
 | Path | |
 |---|---|
@@ -12,6 +13,7 @@ lights the TV before U-Boot, its kernel, and stage-1, the initramfs the PS5 load
 | `crates/ps5-registry` | pulls disk images, boot files and runtimes from an OCI registry |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
 | `kernel/` | psboot's kernel: ps5-linux-patches with `kernel/patches` and `kernel/psboot.config` |
+| `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 
 ## Build
@@ -59,4 +61,4 @@ Tux is Larry Ewing's, drawn in vector by Garrett LeSage ([garrett/Tux](https://g
 
 ## License
 
-Apache-2.0.
+Apache-2.0; `payload/` GPL-3.0-or-later (ps5-payload-sdk, ps5-rust and the loader built into it).

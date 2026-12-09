@@ -1,0 +1,26 @@
+# psboot payload
+
+A PS5 payload that installs Linux from an image list and starts it with psboot. Run it from ps5-payload-manager
+(`https://<owner>.github.io/psboot-ps5/payloads.json` as a custom repository): it opens its page in
+the PS5 browser, also at `http://<PS5>:8085/` on the LAN, where it needs the code in the address the page in
+the PS5 browser shows (`?token=`). It reinstalls the USB drive from
+the image list's images, puts the boot files (this repository's `ghcr.io/<owner>/ps5boot`) for the M.2 SSD into
+`/data/ps5-linux/`, edits `cmdline.txt`,
+and starts Linux with the built-in ps5-linux-loader. The payload finds the boot files (`psboot/uboot-shim` and
+`EFI/BOOT/BOOTX64.EFI`, else `bzImage` with `initrd.img`; on a USB drive, else in `data_dir`, or as
+`psboot.ps5.from=usb|data_dir` says), reads them with `cmdline.txt` and `vram.txt` (both optional) and sends them after
+the loader on the ELF loader's connection, the loader's stdin (`loader/handoff.patch`). The Wi-Fi networks reach Linux only
+in memory, as `/psboot/connection.json`, with the Bluetooth pairings.
+
+The image list is a JSON file at the `CATALOG` repository variable's URL (`PSBOOT_CATALOG` at build time or when it
+runs): `prefix` (what the names go after, e.g. `ghcr.io/<owner>/ps5-`), `runtime` (where `ps5-install` runs the
+list's method for roots its disk images do not make) and `images` / `per_release`, each with a `name`.
+
+Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=`, `wifi_psk=`,
+`filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).
+
+Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk):
+`PSBOOT_LOADER=ps5-linux-loader.elf ./build.sh`; without it the payload downloads the loader from Pages and runs it
+only if its sha256 is `PSBOOT_LOADER_SHA256` at build time.
+
+Test on a Linux host: `./deps.sh && cargo test` (needs `cpio`, `zstd`, `mke2fs`, `sfdisk`, `mkfs.vfat`, `mcopy`).

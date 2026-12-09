@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>psboot</title>
+<style>
+  :root { color-scheme: dark; --bg: #111418; --fg: #e8eaed; --dim: #9aa0a6; --accent: #4c8dff; --card: #1b1f24; --danger: #c0392b; --on: #1f3352; }
+  body { margin: 0 auto; max-width: 1100px; padding: 24px; background: var(--bg); color: var(--fg); font: 18px/1.45 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  h1 { margin: 0; font-size: 28px; }
+  h2 { margin: 0 0 8px; font-size: 21px; }
+  .dim { color: var(--dim); }
+  section { background: var(--card); border-radius: 12px; padding: 16px; margin: 16px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 0 16px; }
+  #next { font-size: 21px; margin: 4px 0 12px; }
+  ol { margin: 0; padding-left: 28px; }
+  ol li { padding: 6px 10px; border-radius: 8px; }
+  ol li.on { background: var(--on); }
+  ol li.on::after { content: "  ← starts"; color: var(--accent); font-weight: bold; }
+  button { font: inherit; padding: 12px 20px; margin: 12px 8px 0 0; border: 0; border-radius: 10px; background: var(--accent); color: #fff; transition: filter .15s, box-shadow .15s; }
+  button:focus { outline: 4px solid #fff; }
+  button:not(:disabled):hover { filter: brightness(1.25); box-shadow: 0 0 0 3px #ffffff80, 0 4px 14px #0008; cursor: pointer; }
+  button.danger { background: var(--danger); }
+  button:disabled { opacity: .4; }
+  #linux { font-size: 22px; padding: 16px 32px; }
+  input, textarea, select { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #0c0e11; color: var(--fg); width: 100%; box-sizing: border-box; }
+  input[type=radio], input[type=checkbox] { width: auto; margin: 0 10px 0 0; transform: scale(1.4); }
+  textarea { font: 15px/1.4 ui-monospace, monospace; min-height: 72px; }
+  label { display: block; margin-top: 12px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 4px; }
+  .tabs label { margin: 0; padding: 10px 18px; border-radius: 10px; background: #0c0e11; border: 1px solid #444; cursor: pointer; }
+  .tabs label.on { background: var(--on); border-color: var(--accent); }
+  .choice { padding: 10px 12px; border-radius: 10px; border: 1px solid #333; cursor: pointer; }
+  .choice.on { border-color: var(--accent); background: var(--on); }
+  .choice .dim { display: block; margin: 4px 0 0 34px; font-size: 16px; }
+  .note { font-size: 16px; margin-top: 8px; }
+  details { margin: 16px 0; }
+  summary { font-size: 21px; cursor: pointer; padding: 8px 0; }
+  progress { width: 100%; height: 22px; accent-color: var(--accent); }
+  #lan { margin-top: 8px; }
+  #lan code { font: 22px ui-monospace, monospace; user-select: all; }
+  pre { margin: 0; max-height: 40vh; overflow: auto; font-size: 15px; white-space: pre-wrap; }
+</style>
+<header><h1>psboot</h1><span class="dim" id="status">…</span></header>
+<div id="lan" hidden><span class="dim">On a phone or PC:</span> <code id="lan-url"></code></div>
+
+<section id="job" hidden>
+  <div id="job-text"></div>
+  <progress id="bar"></progress>
+  <button class="danger" id="cancel" onclick="cancelJob()">Cancel</button>
+</section>
+
+<section>
+  <h2>Start Linux</h2>
+  <div id="next"></div>
+  <div class="dim">Boot order:</div>
+  <ol>
+    <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
+    <li id="o-data-dir"><b class="data-dir"></b> <span class="dim"></span></li>
+  </ol>
+  <label>From <select id="from" onchange="show()"><option value="">The boot order</option><option value="usb">The USB drive</option><option value="data_dir"></option></select></label>
+  <label>Boot <select id="entry"></select></label>
+  <div class="dim note" id="entry-info"></div>
+  <button id="linux" onclick="startLinux()">Start Linux</button>
+</section>
+
+<section>
+  <h2>Install Linux</h2>
+  <div class="tabs">
+    <label id="tab-usb"><input type="radio" name="target" value="usb" onchange="pick(this.value)">USB drive</label>
+    <label id="tab-m2"><input type="radio" name="target" value="m2" onchange="pick(this.value)">M.2 SSD</label>
+  </div>
+
+  <div id="t-m2">
+    <label class="choice" id="c-install"><input type="radio" name="m2" value="install" onchange="m2mode(this.value)">Install an image
+      <span class="dim">When Linux starts and the M.2 SSD has no Linux yet, it ERASES the SSD (games too) after a 30 s countdown, installs the image and boots it.</span></label>
+    <label class="choice" id="c-keep"><input type="radio" name="m2" value="keep" onchange="m2mode(this.value)">Keep the Linux on the M.2 SSD
+      <span class="dim">Gets psboot from ghcr.io, without the installer.</span></label>
+  </div>
+
+  <label id="image-box">Image
+    <select id="image" onchange="chosen[target] = imageValue(); otherBox()"></select>
+    <input id="image-other" placeholder="ghcr.io/owner/ps5-name:tag" oninput="chosen[target] = imageValue()">
+  </label>
+  <label id="fs-box">File system
+    <select id="filesystem" onchange="texts()"><option>ext4</option><option>btrfs</option><option>xfs</option></select>
+  </label>
+
+  <div id="t-usb">
+    <div class="dim note" id="usb-info"></div>
+    <button class="danger" id="reinstall" onclick="reinstall()">Erase the USB drive and install</button>
+  </div>
+  <div id="t-m2-go">
+    <div class="dim note" id="m2-info"></div>
+    <button id="data-dir-boot" onclick="dataDirBoot()"></button>
+  </div>
+</section>
+
+<details>
+  <summary>Advanced</summary>
+  <div class="grid">
+    <section>
+      <h2>Installer on the M.2 SSD</h2>
+      <label><input type="checkbox" id="dryrun">Dry run: only try the network and ghcr.io, write nothing</label>
+      <label>Wi-Fi name <input id="wifi-ssid" autocomplete="off"></label>
+      <label>Wi-Fi password <input id="wifi-psk" type="password" autocomplete="off"></label>
+      <label>Root label <input id="label" placeholder="ps5root-m2" autocomplete="off"></label>
+      <div class="dim note" id="wifi-info"></div>
+      <button onclick="saveInstaller()">Save</button>
+    </section>
+    <section>
+      <h2>bootc backend</h2>
+      <select id="backend" onchange="saveBackend()"><option>ostree</option><option>composefs</option></select>
+      <div class="dim note">composefs puts the kernels and boot entries on an ESP: the USB drive's FAT partition, or on the M.2 SSD a 1 GiB one at its end (the installer partitions an SSD without one again). It always goes through the installer at the next start of Linux.</div>
+    </section>
+    <section>
+      <h2>Boot files</h2>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow this tag whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
+      <label>Tag <input id="boot-ref" placeholder="latest"></label>
+      <button id="boot-files" onclick="bootFiles()">Update boot files</button>
+      <label>Folder without a USB drive <input id="data-dir" placeholder="/data/ps5-linux/" autocomplete="off"></label>
+      <div class="dim note">Under /data. The files already there stay: get the boot files again after a change.</div>
+      <button onclick="saveDataDir()">Save folder</button>
+    </section>
+    <section>
+      <h2>Kernel command line</h2>
+      <select id="which" onchange="loadCmdline()">
+        <option value="data_dir/cmdline.txt"></option>
+        <option value="usb/cmdline.txt">cmdline.txt on the USB drive</option>
+      </select>
+      <textarea id="cmdline"></textarea>
+      <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
+    </section>
+  </div>
+</details>
+
+<details open>
+  <summary>Log</summary>
+  <section><pre id="log"></pre></section>
+</details>
+
+<script>
+  var PREFIX, DEFAULT;
+  var next = 0, s = null, job = null, target = null, mode = null, images = null;
+  var chosen = { usb: '', m2: '' };
+  function $(id) { return document.getElementById(id); }
+  function v(id) { return $(id).value; }
+  // From another device: the code in the address the PS5's page shows, or typed when asked.
+  var token = sessionStorage.getItem('token') || '';
+  var given = /[?&]token=([^&#]*)/.exec(location.search);
+  if (given) { token = decodeURIComponent(given[1]); sessionStorage.setItem('token', token); history.replaceState(null, '', location.pathname); }
+  // A request with the code, which is asked for once when the payload wants one.
+  var declined = false;
+  function request(url, body, again) {
+    var sent = token, opts = { headers: {} };
+    if (sent) opts.headers.Authorization = 'Bearer ' + sent;
+    if (body) { opts.method = 'POST'; opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch(url, opts).then(function (r) {
+      if (r.status != 401 || again) return r.json();
+      if (token == sent && !declined) {
+        var typed = prompt('The code on the PS5 screen (http://…/?token=CODE):');
+        declined = typed === null;
+        if (!declined) { token = typed.trim(); sessionStorage.setItem('token', token); }
+      }
+      return token == sent ? r.json() : request(url, body, true);
+    });
+  }
+  function get(url) {
+    return request(url).then(function (j) { if (j.error) throw new Error(j.error); return j; });
+  }
+  function post(url, body) {
+    return request(url, body || {}).then(function (j) { if (j.error) alert(j.error); return j; });
+  }
+  function short(ref) {
+    if (!ref) return '?';
+    if (ref.indexOf(PREFIX) != 0) return ref;
+    var r = ref.slice(PREFIX.length);
+    return r.slice(-7) == ':latest' ? r.slice(0, -7) : r.replace(':', ' ');
+  }
+  function has(f) { return s.data_dir_files.indexOf(f) >= 0; }
+
+  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the USB drive', 'data-dir-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
+  function run(name, args) {
+    showJob(name, null);
+    return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); status(); return j; });
+  }
+  function cancelJob() {
+    var warn = job == 'reinstall' ? ' The USB drive will not boot until a reinstall finishes.' : '';
+    if (confirm('Cancel ' + (names[job] || job).toLowerCase() + '?' + warn)) post('/api/cancel');
+  }
+  function mib(b) { return Math.round(b / 1048576); }
+  function showJob(name, p) {
+    job = name;
+    $('job').hidden = !name;
+    $('cancel').hidden = name == 'linux';
+    buttons();
+    if (!name) return;
+    var t = names[name] || name;
+    if (!p) { $('job-text').textContent = t + '…'; $('bar').removeAttribute('value'); return; }
+    var rate = p.mib_s.toFixed(1) + ' MiB/s';
+    if (p.total) {
+      var left = Math.round((p.total - p.done) / 1048576 / Math.max(p.mib_s, 0.01) / 60);
+      $('job-text').textContent = t + ': ' + mib(p.done) + ' of ' + mib(p.total) + ' MiB · ' + rate + ' · about ' + left + ' min left';
+      $('bar').max = p.total; $('bar').value = p.done;
+    } else {
+      $('job-text').textContent = t + ': ' + mib(p.done) + ' MiB · ' + rate;
+      $('bar').removeAttribute('value');
+    }
+  }
+  function buttons() {
+    if (!s) return;
+    $('linux').disabled = !!job || !plan().from;
+    $('reinstall').disabled = !!job || !s.usb;
+    $('data-dir-boot').disabled = !!job;
+    $('boot-files').disabled = !!job;
+  }
+
+  function plan() {
+    var i = s.install, from = v('from');
+    if (s.fat && from != 'data_dir') {
+      var root = s.usb_root ? 'the Linux on the M.2 SSD' : 'the Linux on the USB drive' + (s.usb && s.usb.image ? ' (' + short(s.usb.image) + ')' : '');
+      return { from: 'usb', text: 'Boots ' + root + '.' };
+    }
+    if (!s.data_dir_boot || from == 'usb') return { from: null, text: 'Nothing to start yet: install Linux below.' };
+    if (!s.installer) return { from: 'data_dir', text: 'Boots the Linux on the M.2 SSD.' };
+    if (i.dryrun) return { from: 'data_dir', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
+    return { from: 'data_dir', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
+  }
+  // What cmdline.txt boots, its previous deployment, the menu on the TV, or an entry stage-1 listed at the last start.
+  var entriesKey = null;
+  function fillEntries() {
+    var key = JSON.stringify(s.entries);
+    if (key == entriesKey) return;
+    entriesKey = key;
+    var sel = $('entry'), was = sel.value, groups = {};
+    sel.innerHTML = '';
+    sel.add(new Option('Default: what cmdline.txt boots', ''));
+    sel.add(new Option('Its previous deployment (rollback)', 'rollback'));
+    sel.add(new Option('The boot menu on the TV', 'menu'));
+    s.entries.forEach(function (e, n) {
+      if (!groups[e.root]) {
+        groups[e.root] = document.createElement('optgroup');
+        groups[e.root].label = e.name;
+        sel.appendChild(groups[e.root]);
+      }
+      groups[e.root].appendChild(new Option(e.title, String(n)));
+    });
+    if (Array.prototype.some.call(sel.options, function (o) { return o.value == was; })) sel.value = was;
+    $('entry-info').textContent = s.entries.length ? 'For this start only. The list is from the last start of Linux with the USB drive in.' : 'For this start only.';
+  }
+  function entryArgs() {
+    var c = v('entry');
+    if (c == 'rollback') return { rollback: true };
+    if (c == 'menu') return { menu: true };
+    var e = c === '' ? null : s.entries[+c];
+    return e ? { root: e.root, entry: e.id } : {};
+  }
+  function startLinux() {
+    var i = s.install, warn = '';
+    if (plan().from == 'data_dir' && s.installer && !i.dryrun) warn = '\n\nIf the M.2 SSD has no Linux yet, it will be ERASED for ' + short(i.image) + '. Turn the PS5 off during the countdown to keep it.';
+    var pick = $('entry').selectedOptions[0];
+    var what = v('entry') === '' ? '' : ' (' + pick.textContent + ')';
+    var args = entryArgs();
+    if (v('from')) args.from = v('from');
+    if (confirm('Start Linux now' + what + '?' + warn)) run('linux', args);
+  }
+
+  function fillImages() {
+    var sel = $('image'), want = chosen[target], list = (images || []).slice();
+    if (!want && images && images.length) want = chosen[target] = images[0].ref;
+    [chosen.usb, chosen.m2].forEach(function (r) {
+      if (r && !list.some(function (i) { return i.ref == r; })) list.unshift({ ref: r });
+    });
+    sel.innerHTML = '';
+    list.forEach(function (i) { sel.add(new Option(short(i.ref), i.ref)); });
+    if (!images) sel.add(new Option(images === null ? 'Looking up the images on ghcr.io…' : 'Could not list the images on ghcr.io', '-'));
+    sel.add(new Option('Other…', ''));
+    sel.value = want;
+    if (sel.selectedIndex < 0 || !want) sel.value = '';
+    $('image-other').value = sel.value ? '' : want;
+    otherBox();
+  }
+  function otherBox() { $('image-other').hidden = v('image') !== ''; }
+  function imageValue() { var x = v('image'); return x === '' ? v('image-other').trim() : x == '-' ? '' : x; }
+
+  function pick(t) {
+    target = t;
+    document.getElementsByName('target').forEach(function (r) { r.checked = r.value == t; });
+    $('tab-usb').className = t == 'usb' ? 'on' : '';
+    $('tab-m2').className = t == 'm2' ? 'on' : '';
+    $('t-usb').hidden = t != 'usb';
+    $('t-m2').hidden = $('t-m2-go').hidden = t != 'm2';
+    fillImages();
+    m2mode(mode);
+  }
+  function m2mode(m) {
+    mode = m;
+    document.getElementsByName('m2').forEach(function (r) { r.checked = r.value == m; });
+    $('c-install').className = 'choice' + (m == 'install' ? ' on' : '');
+    $('c-keep').className = 'choice' + (m == 'keep' ? ' on' : '');
+    $('image-box').hidden = $('fs-box').hidden = target == 'm2' && m == 'keep';
+    texts();
+  }
+  function texts() {
+    var i = s.install;
+    $('usb-info').textContent = s.usb
+      ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
+      : 'No USB drive with Linux on it (' + s.usb_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
+    if (s.usb && v('filesystem') != 'ext4') $('usb-info').textContent += ' PS5 OS cannot make ' + v('filesystem') + ': it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
+    else if (s.usb && v('backend') == 'composefs') $('usb-info').textContent += ' composefs (Advanced): it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
+    var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
+    $('m2-info').textContent = mode == 'keep' ? ''
+      : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
+        + (s.installer ? ' The installer is in ' + s.data_dir + ' already: saving changes the image it installs.' : '')
+        + (i.dryrun ? ' Dry run is on (Advanced): it writes nothing.' : '');
+    $('data-dir-boot').textContent = mode == 'keep' ? 'Get the boot files' : s.installer ? 'Save' : 'Get the installer';
+    $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts.' + (i.wifi_psk ? ' A password is saved; leave it empty to keep it.' : '');
+  }
+
+  function reinstall() {
+    var image = imageValue() || (s.usb && s.usb.image);
+    var fs = v('filesystem'), backend = v('backend');
+    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?')) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, erase_ok: true });
+  }
+  function dataDirBoot() {
+    if (mode == 'keep') return run('data-dir-boot', { install: false });
+    var image = imageValue();
+    if (!image) return alert('Pick an image.');
+    var erase = 'Get the installer for ' + short(image) + '?\n\nWhen Linux starts and the M.2 SSD has no Linux yet, it ERASES the whole SSD: the games and apps on it are lost.';
+    if (!s.installer && !confirm(erase)) return;
+    post('/api/settings', { image: image, filesystem: v('filesystem') }).then(function (j) {
+      if (j.error) return;
+      if (s.installer) status(); else run('data-dir-boot', { install: true, erase_ok: true });
+    });
+  }
+  function saveInstaller() {
+    var ssid = v('wifi-ssid'), psk = v('wifi-psk');
+    post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : ''), label: v('label').trim() }).then(function () { $('wifi-psk').value = ''; status(); });
+  }
+  function saveBackend() {
+    post('/api/settings', { backend: v('backend') }).then(function () { status(); });
+  }
+  function saveDataDir() {
+    post('/api/settings', { data_dir: v('data-dir').trim() }).then(function () { status(); loadCmdline(); });
+  }
+  function bootFiles() {
+    post('/api/settings', { boot: v('boot-ref') }).then(function (j) { if (!j.error) run('boot-files', { ref: v('boot-ref') }); });
+  }
+  function save(name, text) { return post('/api/file?name=' + name, { text: text }); }
+  function load(name) {
+    return request('/api/file?name=' + name).then(function (j) { return j.text; });
+  }
+  function loadCmdline() { load(v('which')).then(function (t) { $('cmdline').value = t || ''; }); }
+  function log(line) { var el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight; }
+
+  function show(first) {
+    PREFIX = s.prefix || ''; DEFAULT = s.default_image || '';
+    var p = plan(), i = s.install;
+    $('status').textContent = 'v' + s.version + ' · http://' + s.ip + (location.port ? ':' + location.port : '') + (s.job ? ' · running ' + s.job : '');
+    $('lan').hidden = !s.lan;
+    $('lan-url').textContent = s.lan || '';
+    $('next').textContent = p.text;
+    $('o-usb').className = p.from == 'usb' ? 'on' : '';
+    $('o-data-dir').className = p.from == 'data_dir' ? 'on' : '';
+    $('o-usb').lastElementChild.textContent = !s.fat ? '· none'
+      : '· ' + (s.usb_root ? 'M.2 SSD' : s.usb && s.usb.image ? short(s.usb.image) : 'Linux');
+    $('o-data-dir').lastElementChild.textContent = !s.data_dir_boot ? '· empty'
+      : '· M.2 SSD' + (s.installer ? ', or installs ' + short(i.image) + ' if it has none' + (i.dryrun ? ' (dry run)' : '') : '');
+    $('which').options[1].disabled = !s.fat;
+    $('from').options[1].disabled = !s.fat;
+    $('from').options[2].disabled = !s.data_dir_boot;
+    $('from').options[2].textContent = s.data_dir;
+    if ($('from').selectedOptions[0].disabled) $('from').value = '';
+    fillEntries();
+    $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
+    $('cmdline').placeholder = 'None: ' + s.default_cmdline;
+    document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });
+    if (first) {
+      $('boot-repo').textContent = s.boot_repo;
+      chosen.usb = (s.usb && s.usb.image) || DEFAULT;
+      chosen.m2 = i.image || DEFAULT;
+      $('dryrun').checked = i.dryrun;
+      $('wifi-ssid').value = i.wifi_ssid || '';
+      $('filesystem').value = i.filesystem || 'ext4';
+      $('backend').value = i.backend || 'ostree';
+      $('label').value = i.label || '';
+      $('boot-ref').value = i.boot || '';
+      $('data-dir').value = s.data_dir == '/data/ps5-linux/' ? '' : s.data_dir;
+      if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
+      loadCmdline();
+      mode = s.installer || !s.data_dir_boot ? 'install' : 'keep';
+      pick(s.usb ? 'usb' : 'm2');
+    }
+    texts();
+    buttons();
+  }
+  var polling = false;
+  function poll() {
+    if (polling) return;
+    polling = true;
+    get('/api/log?from=' + next).then(function (j) {
+      polling = false;
+      if (j.lines.length) log(j.lines.join('\n'));
+      next = j.next;
+      if (j.job || job) showJob(j.job, j.progress);
+    }).catch(function () { polling = false; });
+  }
+  function status() {
+    return get('/api/status').then(function (j) { var first = !s; s = j; show(first); })
+      .catch(function (e) { $('status').textContent = declined ? e.message : 'offline'; });
+  }
+  function loadImages() {
+    request('/api/images').then(function (j) {
+      if (j.pending) return setTimeout(loadImages, 2000);
+      images = j.images || false;
+      if (s) fillImages();
+    });
+  }
+  status().then(loadImages);
+  poll();
+  setInterval(poll, 1000); setInterval(status, 3000);
+</script>

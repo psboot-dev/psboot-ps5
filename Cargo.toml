@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Its own workspace: the PS5 target, a nightly toolchain and GPL-3.0.
+exclude = ["payload"]
 
 [workspace.package]
 version = "0.1.0"

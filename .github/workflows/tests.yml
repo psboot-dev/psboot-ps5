@@ -53,9 +53,26 @@ jobs:
       - name: The shim's EDID and mode choice
         run: cargo test --locked --manifest-path shim/Cargo.toml
 
+  payload:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Toolchain
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd cpio dosfstools mtools fdisk e2fsprogs >/dev/null
+          rustup toolchain install
+        working-directory: payload
+      - name: The payload on the host, against a stand-in registry, then this repository's ps5boot on ghcr.io
+        working-directory: payload
+        run: |
+          ./deps.sh
+          boot="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot:latest"
+          skopeo inspect --raw "docker://$boot" >/dev/null 2>&1 || boot=
+          GHCR_BOOT="$boot" cargo test --locked
+
   tests-ok:
     if: always()
-    needs: [stage1, crates]
+    needs: [stage1, crates, payload]
     runs-on: ubuntu-26.04
     steps:
       - env:

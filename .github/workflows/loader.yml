@@ -1,0 +1,232 @@
+name: loader
+
+# The psboot payload with ps5-linux-loader built in, as a ps5-payload-manager repository on Pages:
+# https://<owner>.github.io/<repo>/payloads.json. Its image list is the CATALOG variable's URL.
+
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/loader.yml", "payload/**", "crates/**", "Cargo.toml"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: deploy even if Pages already has this build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loader-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # What the payload is built from. on.push.paths and the changes job list them too: they cannot read env.
+  PAYLOAD_PATHS: payload crates Cargo.toml .github/workflows/loader.yml
+  # Bumped by hand: ps5-linux-loader's commit, ps5-payload-sdk's release and the sha256 of its ps5-payload-sdk.zip.
+  UPSTREAM: ps5-linux/ps5-linux-loader
+  LOADER_REF: 14276a7bdbd735c3b87dcd80a7deabbf351aa0b3
+  SDK_REPO: ps5-payload-dev/sdk
+  SDK: v0.50
+  SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      pull-requests: read
+    with:
+      paths: payload/*|crates/*|Cargo.toml|.github/workflows/loader.yml
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    outputs:
+      skip: ${{ steps.v.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ env.LOADER_REF }}
+          path: loader
+          fetch-depth: 0   # for git describe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: self
+          fetch-depth: 0   # for the last commit that changed the payload
+
+      - name: Resolve versions
+        id: v
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          sha="$(git -C loader rev-parse HEAD)"
+          # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
+          version="$(git -C loader describe --tags --long --always)-psboot.$GITHUB_RUN_NUMBER"
+          read -ra paths <<<"$PAYLOAD_PATHS"
+          rsha="$(git -C self log -1 --format=%H -- "${paths[@]}")"
+          # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
+          rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
+          rdate="$( { git -C self log -1 --format=%cs -- "${paths[@]}"; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          {
+            echo "sha=$sha"
+            echo "version=$version"
+            echo "rsha=$rsha"
+            echo "rversion=$rversion"
+            echo "rdate=$rdate"
+          } >> "$GITHUB_OUTPUT"
+          echo "### ps5-linux-loader $version, psboot payload $rversion, SDK $SDK" >> "$GITHUB_STEP_SUMMARY"
+
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
+             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK" ]; then
+            echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the SDK and Rust
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xxd libclang-dev >/dev/null
+          (cd self/payload && rustup toolchain install)
+          gh release download "$SDK" -R "$SDK_REPO" \
+            -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
+          sum="$(sha256sum "$RUNNER_TEMP/ps5-payload-sdk.zip" | cut -d' ' -f1)"
+          if [ -z "$SDK_SHA256" ]; then
+            echo "::warning::ps5-payload-sdk.zip $SDK is not pinned: SDK_SHA256 is empty (this one: $sum)"
+          elif [ "$sum" != "$SDK_SHA256" ]; then
+            echo "::error::ps5-payload-sdk.zip $SDK is $sum, not SDK_SHA256"; exit 1
+          fi
+          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
+          echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
+
+      - name: Build
+        if: steps.v.outputs.skip != 'true'
+        env:
+          CATALOG: ${{ vars.CATALOG }}
+          PR: ${{ github.event.number }}
+          SHA: ${{ steps.v.outputs.sha }}
+          VERSION: ${{ steps.v.outputs.version }}
+          SITE: ${{ steps.v.outputs.site }}
+          RSHA: ${{ steps.v.outputs.rsha }}
+          RVERSION: ${{ steps.v.outputs.rversion }}
+          RDATE: ${{ steps.v.outputs.rdate }}
+        run: |
+          # Committed, so the source tarball below has the patches.
+          for p in self/payload/loader/*.patch; do
+            git -C loader apply "$PWD/$p"
+            git -C loader -c user.name=psboot -c user.email=psboot@users.noreply.github.com \
+              commit -q -a -m "psboot: $(basename "$p" .patch)"
+          done
+          make -C loader
+          [ -n "$CATALOG" ] || echo "::warning::no CATALOG variable: the payload has no image list unless PSBOOT_CATALOG names one"
+          # A pull request's payload takes that pull request's boot files.
+          boot_tag=
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then boot_tag="pr-$PR"; fi
+          PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
+            PSBOOT_LOADER_SHA256="$(sha256sum loader/bin/ps5-linux-loader.elf | cut -d' ' -f1)" \
+            PSBOOT_CATALOG="$CATALOG" PSBOOT_BOOT_TAG="$boot_tag" PS5_LINUX_LOADER_SRC="$PWD/loader" \
+            self/payload/build.sh
+          mkdir site
+          # Versioned for the catalog (no stale CDN cache), fixed name for socat.
+          cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
+          rversioned="psboot_${RVERSION//+/_}.elf"
+          cp self/payload/psboot.elf "site/$rversioned"
+          cp self/payload/psboot.elf site/psboot.elf
+          rsum="$(sha256sum site/psboot.elf | cut -d' ' -f1)"
+
+          # GPL-3.0 corresponding source.
+          git -C loader archive --format=tar.gz --prefix="ps5-linux-loader-$VERSION/" \
+            -o "$PWD/site/ps5-linux-loader_$VERSION-source.tar.gz" HEAD
+          git clone -q --depth 1 --branch "$SDK" "https://github.com/$SDK_REPO" "$RUNNER_TEMP/sdk-src"
+          git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
+            -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
+          (cd self/payload && cargo vendor --locked -q "$RUNNER_TEMP/src/vendor" > /dev/null)
+          git -C self archive "$RSHA" payload crates Cargo.toml Cargo.lock LICENSE | tar -x -C "$RUNNER_TEMP/src"
+          cp -r self/payload/deps "$RUNNER_TEMP/src/payload/"
+          tar -czf "site/psboot_${RVERSION//+/_}-source.tar.gz" -C "$RUNNER_TEMP/src" --exclude=.git \
+            --transform "s,^\.,psboot-$RVERSION," .
+          cp loader/LICENSE site/LICENSE
+          (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
+          cat site/SHA256SUMS
+
+          # icon.png: psboot-ps5's shim/logo.svg without its text, 128x128. Its key follows the image: the PS5 refreshes
+          # a cached icon only for a key it lacks.
+          icon="psboot-$(sha256sum self/payload/icon.png | cut -c1-8)"
+          jq -n --arg k "$icon" --arg v "data:image/png;base64,$(base64 -w0 self/payload/icon.png)" \
+            '{icons: {($k): $v}}' > site/icons.json
+
+          # https://github.com/itsPLK/ps5-payload-manager/blob/main/CUSTOM_REPOSITORIES.md
+          jq -n --arg rurl "$SITE/$rversioned" --arg rfile "$rversioned" \
+                --arg rversion "$RVERSION" --arg rdate "$RDATE" --arg rsum "$rsum" \
+                --arg version "$VERSION" --arg sdk "$SDK" --arg icon "$icon" '{
+            name: "psboot",
+            payloads: [{
+              id: "psboot",
+              name: "psboot",
+              filename: $rfile,
+              url: $rurl,
+              source: "https://github.com/\(env.GITHUB_REPOSITORY)",
+              description: ("Installs Linux from an image list and starts it with psboot, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB drive from ghcr.io, puts the boot files into /data/ps5-linux/ (or another folder under /data) for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream with the psboot patches, ps5-payload-sdk " + $sdk + "), built in."),
+              last_update: $rdate,
+              version: $rversion,
+              category: "Loaders",
+              checksum: $rsum,
+              details_url: "https://raw.githubusercontent.com/\(env.GITHUB_REPOSITORY)/main/payload/README.md",
+              icon_key: $icon
+            }],
+            icons_url: "icons.json"
+          }' > site/payloads.json
+          jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
+                --arg rc "$RSHA" --arg rv "$RVERSION" \
+                --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+                '{loader_commit: $c, version: $v, sdk: $s, run: $run, license: "GPL-3.0",
+                  source: ("ps5-linux-loader_" + $v + "-source.tar.gz"),
+                  sdk_source: ("ps5-payload-sdk_" + $s + "-source.tar.gz"),
+                  payload_commit: $rc, payload_version: $rv,
+                  payload_source: ("psboot_" + ($rv | sub("\\+"; "_")) + "-source.tar.gz")}' > site/build-info.json
+          cat site/payloads.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.v.outputs.skip != 'true'
+        with:
+          name: ps5-linux-loader-${{ steps.v.outputs.version }}-sdk-${{ env.SDK }}
+          path: site/
+          retention-days: 90
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: steps.v.outputs.skip != 'true' && github.event_name != 'pull_request'
+        with:
+          path: site/
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.skip != 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}payloads.json
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  loader-ok:
+    if: always()
+    needs: [changes, build]
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"
