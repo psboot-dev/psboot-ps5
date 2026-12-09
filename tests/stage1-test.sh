@@ -39,8 +39,8 @@ ln -s loader.1 "$B/loader"
 mkdir -p "$W/mnt/ostree/boot.1/default/new" "$W/mnt/ostree/deploy/default/deploy/c0ffee.0"
 ln -s ../../../deploy/default/deploy/c0ffee.0 "$W/mnt/ostree/boot.1/default/new/0"
 # An ostree deployment: ps5boot keeps files only in its /var.
-mkdir -p "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5-boot"
-touch "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5-boot/stage1.img"
+mkdir -p "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5boot"
+touch "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5boot/psboot.efi"
 for d in new old; do
     echo "kernel-$d" > "$B/ostree/default-$d/vmlinuz-7.3.3"
     echo "initrd-$d" > "$B/ostree/default-$d/initramfs-7.3.3.img"

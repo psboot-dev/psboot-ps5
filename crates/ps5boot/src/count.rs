@@ -3,7 +3,6 @@
 //! left, and `ps5boot bless`, after boot-complete.target, takes the counter off. systemd-bless-boot can't: it
 //! leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
 use crate::next::{self, Deployment, Next};
-use crate::reboot;
 use ps5_platform::bls;
 use psboot::log;
 use psboot_core::bls::{Root, counter};
@@ -21,7 +20,7 @@ const ENTRIES: &str = "/run/ps5boot-entries";
 /// How long a health check may take: systemd's default for a unit's start.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5boot-bless.service";
-/// The deployments that had a good boot as the default entry, the latest last: the FAT's boot files are its.
+/// The deployments that had a good boot as the default entry, the latest last.
 const BLESSED: &str = "/var/lib/ps5boot/blessed";
 /// The deployments that got tries, the latest last.
 const TRIED: &str = "/var/lib/ps5boot/tried";
@@ -199,9 +198,8 @@ fn with(list: Vec<String>, me: &str, there: impl Fn(&str) -> bool) -> String {
     list.join("\n") + "\n"
 }
 
-/// `ps5boot bless`: this boot reached boot-complete.target. The entry psboot counted loses its counter. When
-/// this deployment is the default entry's (not one picked in the menu while another is), the boot files
-/// follow it, once ([`reboot::update_boot_files`]).
+/// `ps5boot bless`: this boot reached boot-complete.target. The entry psboot counted loses its counter, and
+/// this deployment joins [`BLESSED`] when it is the default entry's (not one picked in the menu while another is).
 pub fn bless() -> Result<(), String> {
     if let Some((uuid, path)) = counted(&psboot_core::kernel_cmdline()) {
         mark(&uuid, &path)?;
@@ -213,9 +211,6 @@ pub fn bless() -> Result<(), String> {
     let list = blessed();
     if list.last() == Some(&me) {
         return Ok(());
-    }
-    if !reboot::update_boot_files(&reboot::running()) {
-        return Err("the boot files are not this deployment's yet".into());
     }
     let there = |id: &str| Deployment::named(id).is_some_and(|d| d.there());
     ps5_platform::replace(Path::new(BLESSED), with(list, &me, there).as_bytes()).map_err(|e| format!("{BLESSED}: {e}"))

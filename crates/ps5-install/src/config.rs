@@ -28,8 +28,6 @@ pub struct Config {
     pub part: Option<String>,
     /// PS5_INSTALL_EFI: a directory, or `none`.
     pub fat: Fat,
-    /// PS5_INSTALL_MODULES: the running kernel's modules directory, for its config.
-    pub modules: Option<PathBuf>,
     /// PS5_INSTALL_RUNTIME, else PS5_INSTALL_RUNTIME at build time: the image list's runtime, for roots the
     /// disk image does not make.
     pub runtime: Option<String>,
@@ -57,7 +55,6 @@ impl Config {
                 Some(n) if n == "none" => Fat::None,
                 Some(d) => Fat::Dir(d.into()),
             },
-            modules: v("MODULES").map(PathBuf::from),
             runtime: v("RUNTIME").or(option_env!("PS5_INSTALL_RUNTIME").filter(|r| !r.is_empty()).map(String::from)),
             method_args: v("METHOD_ARGS").map(|a| a.split_whitespace().map(String::from).collect()).unwrap_or_default(),
             init_esp: v("ESP").is_none_or(|e| e != "0"),

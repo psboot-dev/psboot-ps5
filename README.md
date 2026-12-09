@@ -25,6 +25,11 @@ CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commi
 `initrd.img`, `install.img`, `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install` and `psbootctl`. An image
 list's OS kernel is its own; psboot's needs nothing from it.
 
+An image ships `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in `/usr/libexec/ps5/`,
+`ps5-install` and `psbootctl` in `/usr/bin/`. The installer writes the boot files from there, a warm reboot starts
+the next deployment's, and `psbootctl --graceful update /usr/lib/ps5boot/psboot.efi` at every boot puts a newer
+one on the ESP (or the USB drive's FAT), never an older one, as systemd-boot-update.service does.
+
 Beside `initrd.img`: `ps5boot`, `psbootctl`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
 

@@ -1,6 +1,6 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
-use ps5_platform::root::STAGE1;
+use ps5_platform::root::PSBOOT_EFI;
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
 use std::fs::{self, File};
@@ -30,7 +30,7 @@ pub fn var(options: &[String]) -> Option<PathBuf> {
 fn find_var(options: &[String]) -> Option<PathBuf> {
     if let Some(o) = options.iter().find_map(|a| a.strip_prefix("ostree=/")).filter(|o| o.starts_with("ostree/boot.")) {
         let s = o.split('/').nth(2)?;
-        let ours = Path::new(psboot::MNT).join(o).join(STAGE1).is_file();
+        let ours = Path::new(psboot::MNT).join(o).join(PSBOOT_EFI).is_file();
         return Some(Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var")).filter(|v| ours && v.is_dir());
     }
     if !composefs(options) {

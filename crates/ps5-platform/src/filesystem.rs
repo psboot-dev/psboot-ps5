@@ -9,18 +9,10 @@ pub struct Filesystem {
     pub mount_options: &'static str,
     /// Kernel arguments that mount the root with mount_options.
     pub kargs: &'static [&'static str],
-    /// The kernel option stage-1 needs built in to mount it; ext4 it always has.
-    pub kconfig: Option<&'static str>,
 }
 
-pub static EXT4: Filesystem = Filesystem {
-    name: "ext4",
-    label_max: 16,
-    mkfs: &["-F", "-O", "verity"],
-    mount_options: "defaults",
-    kargs: &[],
-    kconfig: None,
-};
+pub static EXT4: Filesystem =
+    Filesystem { name: "ext4", label_max: 16, mkfs: &["-F", "-O", "verity"], mount_options: "defaults", kargs: &[] };
 
 pub static BTRFS: Filesystem = Filesystem {
     name: "btrfs",
@@ -28,17 +20,10 @@ pub static BTRFS: Filesystem = Filesystem {
     mkfs: &["-f"],
     mount_options: "compress=zstd:1",
     kargs: &["rootflags=compress=zstd:1"],
-    kconfig: Some("BTRFS_FS"),
 };
 
-pub static XFS: Filesystem = Filesystem {
-    name: "xfs",
-    label_max: 12,
-    mkfs: &["-f"],
-    mount_options: "defaults",
-    kargs: &[],
-    kconfig: Some("XFS_FS"),
-};
+pub static XFS: Filesystem =
+    Filesystem { name: "xfs", label_max: 12, mkfs: &["-f"], mount_options: "defaults", kargs: &[] };
 
 pub static FILESYSTEMS: [&Filesystem; 3] = [&EXT4, &BTRFS, &XFS];
 

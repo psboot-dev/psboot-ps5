@@ -14,7 +14,9 @@ pub const USB_FAT: &str = "ps5boot";
 pub const PENDING: &[u8] = b"ps5-install: Linux installs the root here at its next start\n";
 
 /// Paths relative to a root.
-pub const STAGE1: &str = "usr/lib/ps5-boot/stage1.img";
+/// psboot as an image ships it, from psboot-ps5's ps5boot: the UKI of psboot's kernel and stage-1, with U-Boot
+/// (uboot-shim) beside it.
+pub const PSBOOT_EFI: &str = "usr/lib/ps5boot/psboot.efi";
 pub const INSTALLER: &str = "usr/bin/ps5-install";
 /// Where Linux mounts the FAT partition, or the ESP.
 pub const EFI_MOUNT: &str = "boot/efi";

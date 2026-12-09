@@ -122,43 +122,25 @@ fn m2() {
     .unwrap();
     let data = random(20 * MIB);
     fs::write(p("tree/data"), &data).unwrap();
-    // The image's kernel and stage-1, for the FAT partition.
-    fs::create_dir_all(p("tree/usr/lib/modules/7.0")).unwrap();
-    fs::create_dir_all(p("tree/usr/lib/ps5-boot")).unwrap();
-    fs::write(p("tree/usr/lib/modules/7.0/vmlinuz"), "new-kernel\n").unwrap();
-    fs::write(p("tree/usr/lib/ps5-boot/stage1.img"), "new-stage1\n").unwrap();
-    fs::write(p("tree/usr/lib/ps5-boot/uboot-shim"), "new-shim\n").unwrap();
-    fs::write(p("tree/usr/lib/ps5-boot/psboot-stub.efi"), stub()).unwrap();
+    // The image's psboot, for the FAT partition.
+    fs::create_dir_all(p("tree/usr/lib/ps5boot")).unwrap();
+    fs::write(p("tree/usr/lib/ps5boot/psboot.efi"), "new-psboot\n").unwrap();
+    fs::write(p("tree/usr/lib/ps5boot/uboot-shim"), "new-shim\n").unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
     write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
     let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
 
     sized(&p("part.img"), 200 << 20);
     fs::create_dir_all(p("efi")).unwrap();
-    fs::create_dir_all(p("modules")).unwrap();
     // A FAT from before UEFI: the kernel and stage-1.
     fs::write(p("efi/bzImage"), "old-kernel\n").unwrap();
     fs::write(p("efi/initrd.img"), "old-stage1\n").unwrap();
     // As it was spelled before psboot.root=.
     fs::write(p("efi/cmdline.txt"), "root=LABEL=ps5root rw ps5boot.root=LABEL=other console=tty0\r\n").unwrap();
-    fs::write(p("modules/vmlinuz"), "running-kernel\n").unwrap();
     let image = "ghcr.io/test/ps5-test:latest";
     let r = reg.url.as_str();
-    let env = |part, efi, modules| {
-        vec![
-            ("PS5_REGISTRY", r),
-            ("PS5_INSTALL_PART", part),
-            ("PS5_INSTALL_EFI", efi),
-            ("PS5_INSTALL_MODULES", modules),
-        ]
-    };
-    let full = env("part.img", "efi", "modules");
-
-    // The image has no kernel config: the running kernel's.
-    fs::write(p("modules/config"), "CONFIG_BLK_DEV_NVME=m\n").unwrap();
-    assert!(!run(&w, &full, &["install", image, "--yes"]));
-    assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "old-kernel\n");
-    fs::write(p("modules/config"), "CONFIG_BLK_DEV_NVME=y\n").unwrap();
+    let env = |part, efi| vec![("PS5_REGISTRY", r), ("PS5_INSTALL_PART", part), ("PS5_INSTALL_EFI", efi)];
+    let full = env("part.img", "efi");
     assert!(run(&w, &full, &["install", image, "--yes"]));
     assert!(!reg.with(|s| s.cut), "the download was not cut");
     assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5root-m2");
@@ -176,7 +158,7 @@ fn m2() {
     assert!(pipe(&w.0, "debugfs", &["-R", "cat /data", "part.img"], b"") == data);
     assert_eq!(fs::read_to_string(p("efi/psboot/uboot-shim")).unwrap(), "new-shim\n");
     assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "old-kernel\n", "left as it was");
-    assert_eq!(uki_parts(&w, &p("efi").join(UKI)), ("new-kernel\n".into(), "new-stage1\n".into()));
+    assert_eq!(fs::read_to_string(p("efi").join(UKI)).unwrap(), "new-psboot\n");
     assert_eq!(fs::read_to_string(p("efi/initrd.img")).unwrap(), "old-stage1\n", "left as it was");
     assert_eq!(
         fs::read_to_string(p("efi/cmdline.txt")).unwrap(),
@@ -188,31 +170,20 @@ fn m2() {
     let efi = |w: &Work| ["psboot/uboot-shim", UKI, "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
     let before = efi(&w);
     reg.with(|s| s.cut = true);
-    assert!(run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "ps5games"]));
+    assert!(run(&w, &env("part.img", "none"), &["install", image, "--yes", "--label", "ps5games"]));
     assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5games");
     let entry = cmd(&w.0, "debugfs", &["-R", "cat /boot/loader/entries/ostree-1.conf", "part.img"]);
     assert!(entry.contains("options root=LABEL=ps5games rw"), "{entry}");
     assert!(efi(&w) == before);
-    assert!(!run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes", "--label", "a b"]));
-
-    eprintln!("=== the image's kernel config goes before the running kernel's ===");
-    fs::write(p("tree/usr/lib/modules/7.0/config"), "CONFIG_BLK_DEV_NVME=m\n").unwrap();
-    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root2.ext4", "64M"]);
-    fs::copy(p("disk.img"), p("disk2.img")).unwrap();
-    write_at(&p("disk2.img"), 4 << 20, &fs::read(p("root2.ext4")).unwrap());
-    let reg2 = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk2.img")).unwrap()), None);
-    let mut full2 = full.clone();
-    full2[0].1 = reg2.url.as_str();
-    assert!(!run(&w, &full2, &["install", image, "--yes"]));
-    assert!(efi(&w) == before);
+    assert!(!run(&w, &env("part.img", "none"), &["install", image, "--yes", "--label", "a b"]));
 
     eprintln!("=== install refuses an image that does not fit ===");
     sized(&p("small.img"), 32 << 20);
-    assert!(!run(&w, &env("small.img", "efi", "modules"), &["install", image, "--yes"]));
+    assert!(!run(&w, &env("small.img", "efi"), &["install", image, "--yes"]));
 
     eprintln!("=== a download that does not match leaves no file system ===");
     let digest = reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
-    assert!(!run(&w, &env("part.img", "none", "/nonexistent"), &["install", image, "--yes"]));
+    assert!(!run(&w, &env("part.img", "none"), &["install", image, "--yes"]));
     assert_eq!(blkid(&w, "TYPE", "part.img"), "");
     reg.with(|s| s.digest = digest);
 
@@ -238,12 +209,9 @@ fn usb() {
     sized(&p("disk.img"), 69 << 20);
     pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
     let dep = "tree/ostree/deploy/default/deploy/x.0/usr/lib";
-    fs::create_dir_all(p(&format!("{dep}/modules/7.0"))).unwrap();
-    fs::create_dir_all(p(&format!("{dep}/ps5-boot"))).unwrap();
-    fs::write(p(&format!("{dep}/modules/7.0/vmlinuz")), "image-kernel\n").unwrap();
-    fs::write(p(&format!("{dep}/ps5-boot/stage1.img")), "image-stage1\n").unwrap();
-    fs::write(p(&format!("{dep}/ps5-boot/uboot-shim")), "image-shim\n").unwrap();
-    fs::write(p(&format!("{dep}/ps5-boot/psboot-stub.efi")), stub()).unwrap();
+    fs::create_dir_all(p(&format!("{dep}/ps5boot"))).unwrap();
+    fs::write(p(&format!("{dep}/ps5boot/psboot.efi")), "image-psboot\n").unwrap();
+    fs::write(p(&format!("{dep}/ps5boot/uboot-shim")), "image-shim\n").unwrap();
     fs::create_dir_all(p("tree/boot/loader/entries")).unwrap();
     fs::write(p("tree/boot/loader/entries/ostree-1.conf"), "title Test\noptions root=LABEL=ps5root rw\n").unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
@@ -274,8 +242,7 @@ fn usb() {
     assert!(size * 512 > 290 << 20, "p1 is {size} sectors");
     let fat_file = |f: &str| cmd(&w.0, "mtype", &["-i", &fat, &format!("::{f}")]);
     assert_eq!(fat_file("psboot/uboot-shim"), "image-shim\n");
-    cmd(&w.0, "mcopy", &["-i", &fat, &format!("::{UKI}"), "uki.efi"]);
-    assert_eq!(uki_parts(&w, &p("uki.efi")), ("image-kernel\n".into(), "image-stage1\n".into()));
+    assert_eq!(fat_file(UKI), "image-psboot\n");
     // Stage-1 looks for LABEL=ps5root unless cmdline.txt says otherwise.
     assert_eq!(fat_file("cmdline.txt"), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=ps5usb\n"));
 
@@ -352,12 +319,6 @@ fn boot_files() {
 }
 
 const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
-
-/// The kernel and stage-1 a UKI holds.
-fn uki_parts(w: &Work, uki: &Path) -> (String, String) {
-    let (k, r) = psboot_core::uki::split(uki, &w.p("split")).unwrap();
-    (fs::read_to_string(k).unwrap(), fs::read_to_string(r).unwrap())
-}
 
 /// A PE32+ EFI application with no sections and room for more.
 fn stub() -> Vec<u8> {
