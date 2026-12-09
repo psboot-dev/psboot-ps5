@@ -37,12 +37,13 @@
   details { margin: 16px 0; }
   summary { font-size: 21px; cursor: pointer; padding: 8px 0; }
   progress { width: 100%; height: 22px; accent-color: var(--accent); }
-  #lan { margin-top: 8px; }
+  #lan { margin-top: 8px; display: flex; align-items: center; gap: 16px; }
+  #lan-qr { width: 160px; height: 160px; image-rendering: pixelated; }
   #lan code { font: 22px ui-monospace, monospace; user-select: all; }
   pre { margin: 0; max-height: 40vh; overflow: auto; font-size: 15px; white-space: pre-wrap; }
 </style>
 <header><h1>psboot</h1><span class="dim" id="status">…</span></header>
-<div id="lan" hidden><span class="dim">On a phone or PC:</span> <code id="lan-url"></code></div>
+<div id="lan" hidden><img id="lan-qr" alt="" hidden><div><span class="dim">On a phone or PC:</span> <code id="lan-url"></code></div></div>
 
 <section id="job" hidden>
   <div id="job-text"></div>
@@ -121,6 +122,11 @@
       <label>Folder without a USB drive <input id="data-dir" placeholder="/data/ps5-linux/" autocomplete="off"></label>
       <div class="dim note">Under /data. The files already there stay: get the boot files again after a change.</div>
       <button onclick="saveDataDir()">Save folder</button>
+    </section>
+    <section id="lan-access" hidden>
+      <h2>Phones and PCs</h2>
+      <label><input type="checkbox" id="lan-token" onchange="saveLanToken()">Ask for the code on the PS5 screen</label>
+      <div class="dim note">Off: anything on this network can start, install and erase Linux without it. Only the PS5 changes this.</div>
     </section>
     <section>
       <h2>Kernel command line</h2>
@@ -340,6 +346,9 @@
   function saveBackend() {
     post('/api/settings', { backend: v('backend') }).then(function () { status(); });
   }
+  function saveLanToken() {
+    post('/api/settings', { lan_token: $('lan-token').checked }).then(function () { status(); });
+  }
   function saveDataDir() {
     post('/api/settings', { data_dir: v('data-dir').trim() }).then(function () { status(); loadCmdline(); });
   }
@@ -359,6 +368,10 @@
     $('status').textContent = 'v' + s.version + ' · http://' + s.ip + (location.port ? ':' + location.port : '') + (s.job ? ' · running ' + s.job : '');
     $('lan').hidden = !s.lan;
     $('lan-url').textContent = s.lan || '';
+    $('lan-qr').hidden = !s.lan_qr;
+    if (s.lan_qr) $('lan-qr').src = 'data:image/svg+xml,' + encodeURIComponent(s.lan_qr);
+    $('lan-access').hidden = !s.lan;
+    $('lan-token').checked = s.lan_token;
     $('next').textContent = p.text;
     $('o-usb').className = p.from == 'usb' ? 'on' : '';
     $('o-data-dir').className = p.from == 'data_dir' ? 'on' : '';

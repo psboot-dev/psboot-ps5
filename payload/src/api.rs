@@ -62,9 +62,12 @@ enum Auth {
     WrongToken,
 }
 
-/// A request from the PS5 itself, or one with the token. PSBOOT_TOKEN_ALL (tests): the token from the PS5 too,
-/// but for its status, which shows the token there.
+/// A request from the PS5 itself, or one with the token; any when the settings turn the token off. PSBOOT_TOKEN_ALL
+/// (tests): the token from the PS5 too, but for its status, which shows the token there.
 fn auth(req: &Request, path: &str) -> Auth {
+    if !settings::lan_token() {
+        return Auth::Ok;
+    }
     if from_ps5(req) && (std::env::var_os("PSBOOT_TOKEN_ALL").is_none() || path == "/api/status") {
         return Auth::Ok;
     }
@@ -142,10 +145,18 @@ pub fn handle(mut req: Request) {
             None => json_reply(404, json!({ "error": "no such file" })),
         },
         (Method::Post, "/api/file") => with(&mut req, |t: Text| save_file(query_arg(query, "name"), &t.text)),
-        (Method::Post, "/api/settings") => with(&mut req, |s| match settings::save(&s) {
-            Ok(()) => json_reply(200, json!({})),
-            Err(e) => json_reply(400, json!({ "error": e })),
-        }),
+        (Method::Post, "/api/settings") => {
+            let local = from_ps5(&req);
+            with(&mut req, |s: settings::Settings| {
+                if s.sets_lan_token() && !local {
+                    return json_reply(403, json!({ "error": "the code is turned on or off on the PS5 only" }));
+                }
+                match settings::save(&s) {
+                    Ok(()) => json_reply(200, json!({})),
+                    Err(e) => json_reply(400, json!({ "error": e })),
+                }
+            })
+        }
         (Method::Post, "/api/reinstall") => install::<method::Reinstall>(&mut req),
         (Method::Post, "/api/data-dir-boot") => install::<method::DataDirBoot>(&mut req),
         (Method::Post, "/api/boot-files") => install::<method::BootFiles>(&mut req),
@@ -220,13 +231,20 @@ fn status(from_ps5: bool) -> Value {
     let entries: Vec<Value> =
         listed.iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect();
     let (prefix, default_image) = images::known();
+    let on = settings::lan_token();
+    let lan = from_ps5.then(|| {
+        let code = if on { format!("?token={}", token()) } else { String::new() };
+        format!("http://{}:{}/{code}", local_ip(), port())
+    });
     json!({
         "version": VERSION,
         "prefix": prefix,
         "default_image": default_image,
         "boot_repo": crate::ps5boot(Some("")).trim_end_matches(':').to_string(),
         "ip": local_ip(),
-        "lan": from_ps5.then(|| format!("http://{}:{}/?token={}", local_ip(), port(), token())),
+        "lan_qr": lan.as_deref().filter(|_| on).and_then(crate::qr::svg),
+        "lan": lan,
+        "lan_token": on,
         "uptime": uptime(),
         "job": STATE.lock().unwrap().job,
         "usb": usb.as_ref().ok(),

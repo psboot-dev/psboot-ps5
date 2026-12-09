@@ -74,7 +74,7 @@ pub fn install_conf() -> Result<(String, String), String> {
 
 /// Settings that stay in /data/psboot.conf: Linux gets the Wi-Fi and the time in memory ([`typed_wifi`],
 /// [`crate::handoff`]).
-const NOT_FOR_INSTALLER: [&str; 3] = ["time", "wifi_ssid", "wifi_psk"];
+const NOT_FOR_INSTALLER: [&str; 4] = ["time", "wifi_ssid", "wifi_psk", "lan_token"];
 
 /// The installer's settings from the payload's, without the Wi-Fi.
 pub fn installer(conf: &str) -> String {
@@ -87,6 +87,11 @@ pub fn installer(conf: &str) -> String {
         text += &format!("runtime={r}\n");
     }
     text
+}
+
+/// Whether a request from another device needs the code on the PS5 screen: lan_token=0 turns it off.
+pub fn lan_token() -> bool {
+    conf::get(&conf(), "lan_token") != Some("0")
 }
 
 /// The Wi-Fi typed on the page: (name, passphrase).
@@ -114,11 +119,17 @@ pub struct Settings {
     backend: Option<String>,
     label: Option<String>,
     data_dir: Option<String>,
+    lan_token: Option<bool>,
 }
 
 impl Settings {
+    /// Whether it turns the code for other devices on or off.
+    pub fn sets_lan_token(&self) -> bool {
+        self.lan_token.is_some()
+    }
+
     /// Each key with its value as the file has it.
-    fn values(&self) -> [(&'static str, Option<String>); 9] {
+    fn values(&self) -> [(&'static str, Option<String>); 10] {
         let trim = |v: &Option<String>| v.as_deref().map(|v| v.trim().to_string());
         [
             ("image", self.image.as_deref().map(crate::images::normalize)),
@@ -130,6 +141,8 @@ impl Settings {
             ("backend", trim(&self.backend)),
             ("label", trim(&self.label)),
             ("data_dir", trim(&self.data_dir)),
+            // On unless turned off.
+            ("lan_token", self.lan_token.map(|on| if on { "" } else { "0" }.to_string())),
         ]
     }
 }

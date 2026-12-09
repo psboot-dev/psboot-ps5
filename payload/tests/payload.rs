@@ -70,8 +70,11 @@ impl Payload {
 
     /// The status code of a request written by hand.
     fn code(&self, method: &str, path: &str, headers: &str) -> u16 {
+        self.code_with(method, path, headers, if method == "POST" { "{}" } else { "" })
+    }
+
+    fn code_with(&self, method: &str, path: &str, headers: &str, body: &str) -> u16 {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        let body = if method == "POST" { "{}" } else { "" };
         write!(
             s,
             "{method} /api/{path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -318,6 +321,20 @@ fn a_post_from_another_address_needs_the_token() {
         assert_eq!(p.code("GET", path, &p.host()), 401, "{path}");
         assert_eq!(p.code("GET", path, &format!("{}Authorization: Bearer {token}\r\n", p.host())), 200, "{path}");
     }
+    let qr = p.json("status")["lan_qr"].as_str().unwrap().to_string();
+    assert!(qr.starts_with("<svg ") && qr.contains("<path d=\"M"), "{qr}");
+
+    eprintln!("=== the code turned off, then on again ===");
+    let bearer = format!("{host}Authorization: Bearer {token}\r\n");
+    assert_eq!(p.code_with("POST", "settings", &bearer, r#"{"lan_token":false}"#), 200);
+    let s = p.json("status");
+    assert_eq!((s["lan_token"].as_bool(), s["lan_qr"].is_null()), (Some(false), true));
+    assert!(!s["lan"].as_str().unwrap().contains("token"), "{s}");
+    assert_eq!(p.code("POST", "cancel", &host), 200);
+    assert_eq!(p.code("GET", "log", &p.host()), 200);
+    assert_eq!(p.code_with("POST", "settings", &host, r#"{"lan_token":true}"#), 200);
+    assert_eq!(p.code("POST", "cancel", &host), 401);
+    assert!(!fs::read_to_string(ps5.p("fs/data/psboot.conf")).unwrap_or_default().contains("lan_token"));
 }
 
 #[test]
