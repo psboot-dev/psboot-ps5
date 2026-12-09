@@ -12,7 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// `systemctl reboot <param>`: `entry=`, `root=` and `menu=` become psboot.*
+/// `reboot <param>` (`systemctl reboot --reboot-argument=<param>`): `entry=`, `root=` and `menu=` become psboot.*
 /// for that start, psboot.*= words go on as they are (psboot.ps5.shim_mode= for the shim); None for `ps5`, a
 /// firmware reboot. `psboot-shim` is [`load`]'s.
 fn with_param(args: &str, param: &str) -> Option<String> {
@@ -33,7 +33,7 @@ fn with_param(args: &str, param: &str) -> Option<String> {
     Some(args)
 }
 
-/// `systemctl reboot psboot-shim`: through the FAT's shim (psboot's uboot-shim), U-Boot and psboot.efi as a cold
+/// `reboot psboot-shim`: through the FAT's shim (psboot's uboot-shim), U-Boot and psboot.efi as a cold
 /// boot from the loader goes, with the display off first, also without a cmdline.txt there: tests the shim without
 /// the PS5 OS.
 const SHIM: &str = "psboot-shim";
@@ -91,7 +91,7 @@ pub fn fat_dir() -> PathBuf {
     }
 }
 
-/// Reboots kexec into stage-1, so they stay in Linux; `systemctl reboot ps5` is a firmware reboot, back to the
+/// Reboots kexec into stage-1, so they stay in Linux; `reboot ps5` is a firmware reboot, back to the
 /// PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
 pub fn load() -> Result<(), String> {
     let b = fat_dir();
