@@ -177,13 +177,6 @@ fn open(deployment: Deployment, name: &str) -> Option<Next> {
     }
 }
 
-/// The kernel in a root's /usr/lib/modules: the one directory there with a vmlinuz.
-pub fn kernel(root: &Path) -> Option<PathBuf> {
-    let dirs = fs::read_dir(root.join("usr/lib/modules")).ok()?;
-    let mut k: Vec<PathBuf> = dirs.flatten().map(|d| d.path().join("vmlinuz")).filter(|v| v.is_file()).collect();
-    (k.len() == 1).then(|| k.remove(0))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

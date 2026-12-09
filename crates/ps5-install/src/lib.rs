@@ -139,6 +139,17 @@ pub fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
     Ok([read(&shim)?, uki])
 }
 
+/// An image's psboot, [`ps5_platform::root::PSBOOT_EFI`] and uboot-shim beside it, into dir as the boot files.
+pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
+    let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let (shim, uki) = (read(&efi.with_file_name("uboot-shim"))?, read(efi)?);
+    if write_boot_files(dir, &shim, &uki).map_err(|e| format!("{}: {e}", dir.display()))? {
+        File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
+        log(&format!("{}: boot files from {}", dir.display(), efi.display()));
+    }
+    Ok(())
+}
+
 /// Writes [`built`] into dir ([`write_boot_files`]). With was, only when dir holds what that kernel and stage-1
 /// make, or already part of the new files: files put there by hand (a test build) stay.
 pub fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {

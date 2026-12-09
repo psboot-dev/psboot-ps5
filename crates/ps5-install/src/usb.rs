@@ -1,7 +1,7 @@
 //! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
 use crate::auto::cancel_point;
 use crate::config::config;
-use crate::root::{Root, image_boot};
+use crate::root::{Root, image_psboot};
 use crate::target::{Target, fs_on, pending, unfinished};
 use crate::{BLKRRPART, Dev, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
 use ps5_platform::gpt;
@@ -130,15 +130,14 @@ impl Target for Usb {
         Ok((s.part.clone(), open(&s.part, "", true)?, None))
     }
 
-    /// The new deployment's kernel and stage-1 replace the installer on the FAT.
+    /// The image's psboot replaces the installer on the FAT.
     /// Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
         let fat = &self.drive()?.fat;
-        let (kdir, stage1) = image_boot(dir)?;
-        let kernel = kdir.join("vmlinuz");
-        log("FAT partition: the image's kernel and stage-1");
+        let efi = image_psboot(dir)?;
+        log("FAT partition: the image's psboot");
         with_mounted(fat, |m| {
-            crate::boot_files(m, &kernel, &stage1, None)?;
+            crate::shipped_boot_files(m, &efi)?;
             if root.label != USB_ROOT {
                 log(&format!("cmdline.txt: {}", set_root_arg(m, &root.label)?));
             }

@@ -38,7 +38,7 @@ pub fn sha256(b: &[u8]) -> String {
 }
 
 impl Registry {
-    /// The disk image `blob` under any name, ps5-boot's layers from the files in `boot`.
+    /// The disk image `blob` under any name, ps5boot's layers from the files in `boot`.
     pub fn start(blob: Vec<u8>, boot: Option<PathBuf>) -> Registry {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -70,7 +70,7 @@ impl Registry {
 }
 
 impl State {
-    /// The manifest every name but ps5-boot has: the blob as its one layer.
+    /// The manifest every name but ps5boot has: the blob as its one layer.
     pub fn manifest(&self) -> Vec<u8> {
         let title = json!({"org.opencontainers.image.title": "test.img.zst"});
         json!({ "layers": [{"digest": self.digest, "size": self.blob.len(), "annotations": title}] })
@@ -139,7 +139,7 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         drop(s);
         let body = json!({ "name": name, "tags": page }).to_string();
         return head(&mut c, "200 OK", body.len(), &link)?.write_all(body.as_bytes());
-    } else if path.contains("/ps5-boot/manifests/") {
+    } else if path.contains("/ps5boot/manifests/") {
         s.manifests.push(path.clone());
         let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())
             .into_iter()
@@ -148,7 +148,7 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
             )
             .collect();
         json!({ "layers": layers }).to_string().into_bytes()
-    } else if path.contains("/ps5-boot/blobs/") {
+    } else if path.contains("/ps5boot/blobs/") {
         let want = path.rsplit('/').next().unwrap();
         boot_layers(s.boot.as_ref().unwrap()).into_iter().find(|l| l.0 == want).unwrap().2
     } else if path.contains("/manifests/") {

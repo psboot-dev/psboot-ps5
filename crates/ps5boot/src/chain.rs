@@ -58,12 +58,6 @@ fn same_kernel(theirs: &str, release: &str, version: &str) -> bool {
     theirs.strip_prefix(release).is_some_and(|r| r.starts_with(" (")) && theirs.ends_with(version)
 }
 
-/// In the OS: the section that says which stage-1 a UKI of this deployment's has. None for a build that does not
-/// know its commit.
-pub fn section() -> Option<Vec<u8>> {
-    Version::own().map(|v| v.text.into_bytes())
-}
-
 /// In stage-1 from /data, which Linux cannot update: boots the M.2 SSD ESP's UKI when its stage-1 is from a later
 /// build, or the same with another kernel. The payload says where the loader took the boot files from when the
 /// page picked it (psboot.ps5.from=usb or data_dir); else the loader looks on USB drives first, so it started /data's

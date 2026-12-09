@@ -1,9 +1,9 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
+use ps5_platform::boot_files;
 use ps5_platform::cmdline::{old, set};
-use ps5_platform::root::{CONNECTION, STAGE1};
-use ps5_platform::{UKI, boot_files, efi_head, loader_info};
+use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
@@ -55,76 +55,28 @@ fn powering_off(show: &str) -> bool {
     queued(&OFF) && !queued(&AGAIN)
 }
 
-/// The running deployment's kernel and stage-1.
-pub fn running() -> (PathBuf, PathBuf) {
-    let kver = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    (format!("/usr/lib/modules/{}/vmlinuz", kver.trim()).into(), Path::new("/").join(STAGE1))
+/// A deployment's psboot: the uboot-shim and psboot.efi it ships, None when it has none.
+fn shipped(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let efi = root.join(PSBOOT_EFI);
+    let shim = efi.with_file_name("uboot-shim");
+    (efi.is_file() && shim.is_file()).then_some((shim, efi))
 }
 
-/// The kernel and stage-1 of the deployment the next boot starts: the staged or queued rollback one's, else
+/// The uboot-shim and psboot.efi of the deployment the next boot starts: the staged or queued rollback one's, else
 /// the running one's. The returned Next keeps a composefs one mounted.
-fn next_boot() -> (PathBuf, PathBuf, Option<next::Next>) {
-    let running = running();
-    let Some(n) = next::find() else { return (running.0, running.1, None) };
-    let stage1 = n.root.join(STAGE1);
-    match next::kernel(&n.root).filter(|_| stage1.is_file()) {
-        Some(k) => {
-            log!("the next deployment's stage-1: {}", n.root.display());
-            (k, stage1, Some(n))
+fn next_boot() -> (Option<(PathBuf, PathBuf)>, Option<next::Next>) {
+    let running = || shipped(Path::new("/"));
+    let Some(n) = next::find() else { return (running(), None) };
+    match shipped(&n.root) {
+        Some(files) => {
+            log!("the next deployment's psboot: {}", n.root.display());
+            (Some(files), Some(n))
         }
         None => {
-            log!("{}: no kernel or stage-1; the running one's", n.root.display());
-            (running.0, running.1, None)
+            log!("{}: no psboot; the running one's", n.root.display());
+            (running(), None)
         }
     }
-}
-
-/// The FAT's boot files become `new`'s, as a bootloader update would: psboot's UKI and uboot-shim, where the
-/// loader looks first. Over bootc's systemd-boot or an earlier psboot only.
-/// On a USB drive the loader starts them; on an M.2 SSD's ESP `reboot psboot-shim` does, and stage-1
-/// from /data boots the UKI when it is newer ([`crate::chain`]). False when they could not be written.
-pub fn update_boot_files(new: &(PathBuf, PathBuf)) -> bool {
-    let fat = ["/boot/efi", "/boot"]
-        .into_iter()
-        .map(Path::new)
-        .find(|d| d.join("EFI").is_dir() || d.join("bzImage").is_file());
-    let Some(fat) = fat.filter(|_| ps5_platform::is_ps5()) else { return true };
-    let to = fat.join(UKI);
-    match efi_head(&to) {
-        Ok(h) if !replaceable(&h) => return true,
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            log!("{}: {e}", to.display());
-            return false;
-        }
-        _ => {}
-    }
-    let (Some(uki), Ok(shim)) = (uki(new), fs::read(new.1.with_file_name("uboot-shim"))) else { return true };
-    let sync = || File::open(fat)?.sync_all();
-    match ps5_platform::write_boot_files(fat, &shim, &uki).and_then(|c| sync().map(|()| c)) {
-        Ok(true) => log!("{}: the boot files of this deployment", fat.display()),
-        Ok(false) => {}
-        Err(e) => {
-            log!("{}: boot files not updated: {e}", fat.display());
-            return false;
-        }
-    }
-    true
-}
-
-/// Whether an EFI binary is one to put psboot over: bootc's systemd-boot, or psboot.
-fn replaceable(head: &[u8]) -> bool {
-    loader_info(head).is_some_and(|i| i.starts_with("systemd-boot ") || i.starts_with("psboot-stub "))
-}
-
-/// The UKI of a kernel and stage-1, on the psboot-stub beside stage-1, with [`crate::chain::SECTION`] when this
-/// build knows its commit and the stub's headers have room for it.
-fn uki((kernel, stage1): &(PathBuf, PathBuf)) -> Option<Vec<u8>> {
-    let stub = fs::read(stage1.with_file_name("psboot-stub.efi")).ok()?;
-    let (linux, initrd) = (fs::read(kernel).ok()?, fs::read(stage1).ok()?);
-    let parts = [(".initrd", &initrd[..]), (".linux", &linux[..])];
-    let id = crate::chain::section();
-    let with = id.as_deref().map(|id| [&[(crate::chain::SECTION, id)][..], &parts].concat());
-    with.and_then(|p| psboot_core::uki::build(&stub, &p).ok()).or_else(|| psboot_core::uki::build(&stub, &parts).ok())
 }
 
 /// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
@@ -145,7 +97,7 @@ pub fn load() -> Result<(), String> {
     let b = fat_dir();
     count::forget_inherited();
     // next keeps the next deployment mounted until the kernel is loaded.
-    let (next_kernel, next_stage1, next) = next_boot();
+    let (next_files, next) = next_boot();
     if let Some(n) = &next {
         count::add_tries(n);
     }
@@ -171,7 +123,7 @@ pub fn load() -> Result<(), String> {
         Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
         None => {
             if !(shim && on_fat) {
-                (kernel, initrd) = (next_kernel, next_stage1);
+                (kernel, initrd) = next_files.unwrap_or_default();
             }
             let cmdline = cmdline();
             let root = cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back();
@@ -247,13 +199,6 @@ fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn marker() {
-        assert!(replaceable(b"MZ..#### LoaderInfo: systemd-boot 258.2 ####"));
-        assert!(replaceable(b"MZ #### LoaderInfo: psboot-stub 0.1.0 ####"));
-        assert!(!replaceable(b"MZ #### LoaderInfo: rEFInd 0.14 ####") && !replaceable(b"MZ no marker"));
-    }
 
     #[test]
     fn param() {
