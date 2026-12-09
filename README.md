@@ -41,7 +41,7 @@ its `/usr/libexec/ps5-install/method install --image IMAGE --part PART [--esp ES
 BACKEND --label LABEL [-- ARGS]` makes the file systems, mounts the root on `/target`, installs the image and
 writes the installed tree's path to `/run/ps5-install/tree`. `ps5-install` labels the root last and writes the
 boot files. `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands.
-The PS5_INSTALL_ settings reach the method. The runtime comes from the settings (`runtime=`), `PS5_INSTALL_RUNTIME`, or `PS5_INSTALL_RUNTIME`
+The PS5_INSTALL_ settings reach the method. The runtime comes from the settings (`runtime=`), `PS5_INSTALL_RUNTIME`, the running image's `/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME`
 at build time.
 
 ## psboot's version
