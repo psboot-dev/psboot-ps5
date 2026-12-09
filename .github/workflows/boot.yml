@@ -1,6 +1,6 @@
 name: boot
 
-X the boot files a payload puts
+# psboot's PS5 kernel (ps5boot-kernel, built when kernel/ changes) and ps5boot: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install and psbootctl.
 
 on:
