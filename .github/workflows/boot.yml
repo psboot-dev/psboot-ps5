@@ -1,6 +1,6 @@
 name: boot
 
-# psboot's PS5 kernel (ps5-psboot-kernel, built when kernel/ changes) and ps5-boot: the boot files a payload puts
+X the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install and psbootctl.
 
 on:
@@ -34,7 +34,7 @@ jobs:
         id: key
         run: |
           key="$(find kernel -type f | sort | xargs cat | sha256sum | cut -c1-12)"
-          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-psboot-kernel:$key"
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot-kernel:$key"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           if skopeo inspect --raw "docker://$ref" >/dev/null 2>&1; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -90,7 +90,7 @@ jobs:
           PR: ${{ github.event.number }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-boot"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then tags="pr-$PR"; else tags="${GITHUB_SHA::12} latest"; fi
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cd out

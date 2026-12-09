@@ -130,8 +130,12 @@ pub fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
         return Err(format!("{}: no uboot-shim and psboot-stub.efi beside it", stage1.display()));
     }
     let (initrd, linux) = (read(stage1)?, read(kernel)?);
-    let uki = psboot_core::uki::build(&read(&stub)?, &[(".initrd", &initrd), (".linux", &linux)])
-        .map_err(|e| format!("{}: {e}", stub.display()))?;
+    let version = ps5_platform::build_version().unwrap_or_default();
+    let mut parts = vec![(".initrd", &initrd[..]), (".linux", &linux[..])];
+    if !version.is_empty() {
+        parts.insert(0, (psboot_core::uki::VERSION, version.as_bytes()));
+    }
+    let uki = psboot_core::uki::build(&read(&stub)?, &parts).map_err(|e| format!("{}: {e}", stub.display()))?;
     Ok([read(&shim)?, uki])
 }
 

@@ -11,8 +11,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-/// The UKI's section with its stage-1's [`Version`].
-pub const SECTION: &str = ".ps5boot";
+/// The UKI's section with its stage-1's [`Version`]: psboot's version section.
+pub const SECTION: &str = psboot_core::uki::VERSION;
 const ESP: &str = "/run/ps5boot-esp";
 const WORK: &str = "/run/ps5boot-chain";
 /// On the command line of the stage-1 booted so: it boots no other.
@@ -33,8 +33,7 @@ pub struct Version {
 impl Version {
     /// This build's; none for one from outside a git checkout.
     fn own() -> Option<Version> {
-        let build = option_env!("PS5BOOT_BUILD").filter(|b| !b.is_empty())?;
-        Version::parse(&format!("{}+{build}", env!("CARGO_PKG_VERSION")))
+        Version::parse(&ps5_platform::build_version()?)
     }
 
     fn parse(text: &str) -> Option<Version> {
