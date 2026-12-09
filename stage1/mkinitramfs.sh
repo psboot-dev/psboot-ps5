@@ -127,6 +127,9 @@ done
 pack "$R" "$1"
 
 install -m 0755 "$PS5BOOT" "$(dirname "$1")/"
+# psboot's psbootctl, which an OS's update unit runs with this psboot.efi.
+build psbootctl /shim/p/Cargo.toml
+install -m 0755 "$T/psbootctl" "$(dirname "$1")/"
 
 [ -n "${2:-}" ] || exit 0
 # The installer: stage-1 with ps5-install, e2fsprogs and its modules.

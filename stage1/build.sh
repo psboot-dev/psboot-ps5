@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
-# Beside <out.img>: ps5boot, uboot-shim and psboot-stub.efi. <install.img>: stage-1 with the installer
+# Beside <out.img>: ps5boot, psbootctl, uboot-shim and psboot-stub.efi. <install.img>: stage-1 with the installer
 # (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 set -euo pipefail
 

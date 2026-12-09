@@ -1,0 +1,102 @@
+ps5: spcie: keep the HDMI bridge a kexec'd kernel left on
+
+The spcie probe resets the HDMI bridge (hdmiSystemResume,
+sceHdmiInitVideoConfig), so the TV loses the signal even when the kernel
+before kept the display on (amdgpu.keep_display).
+
+spcie.keep_display=1 skips that reset when an OTG of the display engine is
+still on, and only enables the bridge's events. On FLAVA3 it also stops the
+HDCP the bridge firmware restarts on its own (as ps5-linux-patches#55) and
+unmutes the output. Default off.
+
+diff --git a/drivers/ps5/hdmi.c b/drivers/ps5/hdmi.c
+index fb85df351..7a430e675 100755
+--- a/drivers/ps5/hdmi.c
++++ b/drivers/ps5/hdmi.c
+@@ -895,6 +895,22 @@ static void sceControlHdmiEvent(u8 enable)
+ 	i2c_exec();
+ }
+ 
++/*
++ * Only HDMI events, for a bridge the previous kernel set up. FLAVA3 firmware
++ * restarts HDCP on its own and mutes the output (event 4, maybe while no
++ * kernel listened): stop HDCP, unmute, and do that again on event 4 for a while.
++ */
++void hdmiControlEvents(void)
++{
++	if (hdmi_ic_type == HDMI_IC_TYPE_FLAVA3) {
++		pr_info("kept output: stopped HDCP (%d)\n", stopHdcpHw());
++		WRITE_ONCE(hdcp_abort_until, jiffies + msecs_to_jiffies(30000));
++	}
++	sceControlHdmiEvent(1);
++	pr_info("kept output: unmuted (%d)\n", sceHdmiDeviceSetVideoMute(0));
++}
++EXPORT_SYMBOL(hdmiControlEvents);
++
+ void hdmiSystemResume(void)
+ {
+ 	int mode = READ_ONCE(hdcp_mode);
+diff --git a/drivers/ps5/spcie.c b/drivers/ps5/spcie.c
+index 6c0538057..fc1b895b3 100644
+--- a/drivers/ps5/spcie.c
++++ b/drivers/ps5/spcie.c
+@@ -11,6 +11,32 @@
+ #include <linux/delay.h>
+ #include <linux/kfifo.h>
+ 
++/* The kernel that kexec'd this one left the picture on (amdgpu.keep_display): no HDMI bridge reset. */
++static bool keep_display;
++module_param(keep_display, bool, 0444);
++MODULE_PARM_DESC(keep_display, "Keep the HDMI output a kexec'd kernel left on (default false)");
++
++#include "../gpu/drm/amd/include/asic_reg/dcn/dcn_2_0_1_offset.h"
++
++/* An OTG of the GPU's display engine is on. */
++static bool display_on(void)
++{
++	struct pci_dev *gpu = pci_get_device(PCI_VENDOR_ID_ATI, 0x13db, NULL);
++	void __iomem *m = gpu ? pci_iomap_range(gpu, 5, 0, 0x80000) : NULL;
++	bool on = false;
++
++	if (m) {
++		u32 otg0 = readl(m + (0x34c0 + mmOTG0_OTG_CONTROL) * 4);
++		u32 otg1 = readl(m + (0x34c0 + mmOTG1_OTG_CONTROL) * 4);
++
++		/* All ones: the BAR does not decode. */
++		on = otg0 != ~0u && ((otg0 | otg1) & 1);
++		pci_iounmap(gpu, m);
++	}
++	pci_dev_put(gpu);
++	return on;
++}
++
+ #define PCI_DEVICE_ID_SPCIE	0x9107
+ #define SPCIE_SUBFUNC_ICC	12
+ #define NUM_IRQS		16
+@@ -759,8 +785,12 @@ static int spcie_icc_init(struct spcie_dev *sdev)
+ 
+ 	/* Initialize HDMI */
+ 	getHdmiConfiguration();
+-	hdmiSystemResume();
+-	sceHdmiInitVideoConfig();
++	if (keep_display && display_on()) {
++		hdmiControlEvents();
++	} else {
++		hdmiSystemResume();
++		sceHdmiInitVideoConfig();
++	}
+ 
+ 	ret = misc_register(&icc_misc_device);
+ 	if (ret)
+diff --git a/include/linux/ps5.h b/include/linux/ps5.h
+index 2d98a4401..7fb83dc26 100755
+--- a/include/linux/ps5.h
++++ b/include/linux/ps5.h
+@@ -68,6 +68,7 @@ int ps5_rtc_register(struct pci_dev *pdev);
+ void ps5_rtc_unregister(struct pci_dev *pdev);
+ 
+ void hdmiSystemResume(void);
++void hdmiControlEvents(void);
+ int sceHdmiInitVideoConfig(void);
+ int sceHdmiSetVideoConfig(const struct drm_display_mode *mode, unsigned int bpc, bool yuv422);
+ struct ps5_hdmi_frl_config {

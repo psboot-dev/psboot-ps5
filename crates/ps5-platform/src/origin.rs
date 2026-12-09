@@ -3,7 +3,11 @@
 /// The registry image an origin's container-image-reference pulls: ostree-rs-ext's
 /// `<signature policy>:<transport>:<image>`, without the first two.
 pub fn image_ref(origin: &str) -> Option<String> {
-    let r = origin.lines().find_map(|l| l.trim().strip_prefix("container-image-reference="))?.trim();
+    // composefs's origin writes `key = value`.
+    let r = origin.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "container-image-reference").then_some(v.trim())
+    })?;
     let (policy, rest) = r.split_once(':')?;
     let image = match policy {
         "ostree-unverified-registry" => Some(rest),
@@ -36,5 +40,7 @@ mod tests {
         assert_eq!(o("ostree-unverified-image:oci:/tmp/x"), None);
         assert_eq!(o("ostree-unverified-registry:"), None);
         assert_eq!(image_ref("[origin]\nrefspec=fedora:fedora/x\n"), None);
+        let spaced = "[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/a/b\n";
+        assert_eq!(image_ref(spaced).as_deref(), Some("ghcr.io/a/b"));
     }
 }

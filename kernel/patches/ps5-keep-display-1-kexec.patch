@@ -1,0 +1,203 @@
+drm/amdgpu: keep the display on across kexec
+
+A boot loader that shows its menu with amdgpu and kexecs the next kernel
+loses the picture: amdgpu's shutdown turns every CRTC off, and the next
+kernel starts from a dark screen until its own driver has set a mode.
+
+amdgpu.keep_display=1 skips amdgpu_pci_shutdown() when a kexec is in
+progress, so the display engine keeps scanning out. Writing the parameter
+also puts the lit framebuffer (the first active CRTC's pinned XRGB8888 VRAM
+buffer inside the visible aperture) into screen_info, which kexec_file_load
+hands to the next kernel, so its simpledrm or efifb draws in the same
+picture until amdgpu probes. The boot loader writes it before
+kexec_file_load. On the PS5 the kept shutdown also detaches the HDMI
+handlers and stops their works, so nothing touches the bridge any more.
+
+kexec_in_progress is exported for amdgpu. Default off.
+
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu.h b/drivers/gpu/drm/amd/amdgpu/amdgpu.h
+index be37522ef..1df09be02 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu.h
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu.h
+@@ -257,6 +257,12 @@ extern int amdgpu_vcnfw_log;
+ extern int amdgpu_sg_display;
+ extern int amdgpu_umsch_mm;
+ extern int amdgpu_seamless;
++extern int amdgpu_keep_display;
++#if defined(CONFIG_DRM_AMD_DC)
++void amdgpu_dm_keep_for_kexec(struct amdgpu_device *adev);
++#else
++static inline void amdgpu_dm_keep_for_kexec(struct amdgpu_device *adev) {}
++#endif
+ extern int amdgpu_umsch_mm_fwlog;
+ 
+ extern int amdgpu_user_partt_mode;
+diff --git a/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c b/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
+index 0b7b266e2..8d6a5995d 100644
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c
+@@ -23,6 +23,12 @@
+  */
+ 
+ #include <drm/amdgpu_drm.h>
++#include <linux/kexec.h>
++#include <linux/screen_info.h>
++#include <linux/sysfb.h>
++#include <drm/drm_framebuffer.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_modeset_lock.h>
+ #include <drm/clients/drm_client_setup.h>
+ #include <drm/drm_drv.h>
+ #include <drm/drm_fbdev_ttm.h>
+@@ -242,6 +248,7 @@ int amdgpu_sg_display = -1; /* auto */
+ int amdgpu_user_partt_mode = AMDGPU_AUTO_COMPUTE_PARTITION_MODE;
+ int amdgpu_umsch_mm;
+ int amdgpu_seamless = -1; /* auto */
++int amdgpu_keep_display;
+ uint amdgpu_debug_mask;
+ int amdgpu_agp = -1; /* auto */
+ int amdgpu_wbrf = -1;
+@@ -1052,6 +1059,92 @@ module_param_named(modeset, amdgpu_modeset, int, 0444);
+ MODULE_PARM_DESC(seamless, "Seamless boot (-1 = auto (default), 0 = disable, 1 = enable)");
+ module_param_named(seamless, amdgpu_seamless, int, 0444);
+ 
++static struct pci_driver amdgpu_kms_pci_driver;
++
++#ifdef CONFIG_X86
++/* The first lit CRTC's framebuffer, in screen_info for the kernel kexec_file_load loads next. */
++static int amdgpu_keep_display_fb(struct device *d, void *data)
++{
++	struct drm_device *dev = dev_get_drvdata(d);
++	struct screen_info *si = &sysfb_primary_display.screen;
++	struct amdgpu_device *adev;
++	struct drm_crtc *crtc;
++	int found = 0;
++
++	if (!dev)
++		return 0;
++	adev = drm_to_adev(dev);
++	drm_modeset_lock_all(dev);
++	drm_for_each_crtc(crtc, dev) {
++		struct drm_framebuffer *fb = crtc->primary->state->fb;
++		struct amdgpu_bo *bo;
++		u64 off, base;
++		u32 w, h;
++
++		if (!crtc->state->active || !fb || fb->format->format != DRM_FORMAT_XRGB8888)
++			continue;
++		bo = gem_to_amdgpu_bo(fb->obj[0]);
++		if (!bo->tbo.resource || bo->tbo.resource->mem_type != TTM_PL_VRAM || !bo->tbo.pin_count)
++			continue;
++		w = crtc->state->mode.hdisplay;
++		h = crtc->state->mode.vdisplay;
++		off = amdgpu_bo_gpu_offset(bo) - adev->gmc.vram_start + fb->offsets[0];
++		if (off + (u64)fb->pitches[0] * h > adev->gmc.visible_vram_size)
++			continue;
++		base = adev->gmc.aper_base + off;
++		memset(si, 0, sizeof(*si));
++		si->orig_video_isVGA = VIDEO_TYPE_EFI;
++		si->lfb_width = w;
++		si->lfb_height = h;
++		si->lfb_depth = 32;
++		si->lfb_linelength = fb->pitches[0];
++		si->lfb_base = lower_32_bits(base);
++		si->ext_lfb_base = upper_32_bits(base);
++		si->capabilities = VIDEO_CAPABILITY_64BIT_BASE;
++		si->lfb_size = fb->pitches[0] * h;
++		si->red_size = 8;
++		si->red_pos = 16;
++		si->green_size = 8;
++		si->green_pos = 8;
++		si->blue_size = 8;
++		si->blue_pos = 0;
++		si->rsvd_size = 8;
++		si->rsvd_pos = 24;
++		dev_info(adev->dev, "kexec: %ux%u framebuffer at 0x%llx for the next kernel\n", w, h, base);
++		found = 1;
++		break;
++	}
++	drm_modeset_unlock_all(dev);
++	return found;
++}
++#endif
++
++static int amdgpu_keep_display_set(const char *val, const struct kernel_param *kp)
++{
++	int r = param_set_int(val, kp);
++
++#ifdef CONFIG_X86
++	if (!r && amdgpu_keep_display &&
++	    driver_for_each_device(&amdgpu_kms_pci_driver.driver, NULL, NULL, amdgpu_keep_display_fb) <= 0)
++		pr_info("amdgpu: kexec: no lit framebuffer for the next kernel\n");
++#endif
++	return r;
++}
++
++static const struct kernel_param_ops amdgpu_keep_display_ops = {
++	.set = amdgpu_keep_display_set,
++	.get = param_get_int,
++};
++
++/**
++ * DOC: keep_display (int)
++ * Leave the display running for the kernel a kexec starts: the GPU is not
++ * shut down. Setting it also puts the lit framebuffer in screen_info, which
++ * kexec_file_load passes on, so set it before kexec_file_load.
++ */
++MODULE_PARM_DESC(keep_display, "Keep the display on across kexec (0 = off (default), 1 = on)");
++module_param_cb(keep_display, &amdgpu_keep_display_ops, &amdgpu_keep_display, 0644);
++
+ /**
+  * DOC: debug_mask (uint)
+  * Debug options for amdgpu, work as a binary mask with the following options:
+@@ -2627,6 +2720,11 @@ amdgpu_pci_shutdown(struct pci_dev *pdev)
+ 	if (adev->in_s4 && adev->in_suspend)
+ 		return;
+ 
++	if (kexec_in_progress && amdgpu_keep_display) {
++		amdgpu_dm_keep_for_kexec(adev);
++		return;
++	}
++
+ 	/* if we are running in a VM, make sure the device
+ 	 * torn down properly on reboot/shutdown.
+ 	 * unfortunately we can't detect certain
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+index 836296d30..5ef722a76 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c
+@@ -1408,6 +1408,22 @@ static int dm_hw_init(struct amdgpu_ip_block *ip_block)
+ 	return r;
+ }
+ 
++/* A kexec keeps the picture: from the shutdown on, nothing here may change the display. */
++void amdgpu_dm_keep_for_kexec(struct amdgpu_device *adev)
++{
++	if (!adev->dm.dc)
++		return;
++#ifdef CONFIG_X86_PS5
++	hdmi_set_unplug_handler(NULL, NULL);
++	hdmi_set_hotplug_handler(NULL, NULL);
++	cancel_delayed_work_sync(&adev->dm.ps5_hotplug_work);
++	cancel_delayed_work_sync(&adev->dm.ps5_hdmi_resetup_work);
++	cancel_delayed_work_sync(&ps5_frl_fallback_work);
++	amdgpu_dm_ps5_usbc_stop(&adev->dm);
++#endif
++	drm_kms_helper_poll_disable(adev_to_drm(adev));
++}
++
+ /**
+  * dm_hw_fini() - Teardown DC device
+  * @ip_block: Pointer to the amdgpu_ip_block for this hw instance.
+diff --git a/kernel/kexec_core.c b/kernel/kexec_core.c
+index dc770b9a6..819650bcd 100644
+--- a/kernel/kexec_core.c
++++ b/kernel/kexec_core.c
+@@ -53,6 +53,7 @@ atomic_t __kexec_lock = ATOMIC_INIT(0);
+ 
+ /* Flag to indicate we are going to kexec a new kernel */
+ bool kexec_in_progress = false;
++EXPORT_SYMBOL_GPL(kexec_in_progress);
+ 
+ bool kexec_file_dbg_print;
+ 

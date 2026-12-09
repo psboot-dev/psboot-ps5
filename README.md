@@ -1,7 +1,7 @@
 # psboot-ps5
 
 [psboot](https://github.com/psboot-dev/psboot) on the PlayStation 5: its plugins for the PS5, the shim that
-lights the TV before U-Boot, and stage-1, the initramfs the PS5 loader starts with the PS5 kernel. Used by
+lights the TV before U-Boot, its kernel, and stage-1, the initramfs the PS5 loader starts with that kernel. Used by
 [ps5-bootc](https://github.com/eseiker/ps5-bootc).
 
 | Path | |
@@ -11,15 +11,21 @@ lights the TV before U-Boot, and stage-1, the initramfs the PS5 loader starts wi
 | `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's root, the disk image, stage-1's `auto`; a library an image list's installer builds on |
 | `crates/ps5-registry` | pulls disk images, boot files and runtimes from an OCI registry |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
+| `kernel/` | psboot's kernel: ps5-linux-patches with `kernel/patches` and `kernel/psboot.config` |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 
 ## Build
 
 ```sh
-sudo stage1/build.sh out/initrd.img <kernel>/lib/modules/<version>   # or none
+sudo kernel/build.sh work/kmod
+sudo stage1/build.sh out/initrd.img work/kmod/lib/modules/<version>   # or none
 ```
 
-Beside `initrd.img`: `ps5boot`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
+CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commit, `pr-<n>`): `bzImage`,
+`initrd.img`, `install.img`, `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install` and `psbootctl`. An image
+list's OS kernel is its own; psboot's needs nothing from it.
+
+Beside `initrd.img`: `ps5boot`, `psbootctl`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
 
 ## The installer and an image list
