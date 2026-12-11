@@ -13,9 +13,10 @@ and starts Linux with the built-in ps5-linux-loader. The payload finds the boot 
 the loader on the ELF loader's connection, the loader's stdin (`loader/handoff.patch`). The Wi-Fi networks reach Linux only
 in memory, as `/psboot/connection.json`, with the Bluetooth pairings.
 
-The image list is a JSON file at the `CATALOG` repository variable's URL (`PSBOOT_CATALOG` at build time or when it
-runs): `prefix` (what the names go after, e.g. `ghcr.io/<owner>/ps5-`), `runtime` (where `ps5-install` runs the
-list's method for roots its disk images do not make) and `images` / `per_release`, each with a `name`.
+The image list is the `ps5` entry of a JSON file at the `CATALOG` repository variable's URL (`PSBOOT_CATALOG` at
+build time or when it runs): `prefix` (what the names go after, e.g. `ghcr.io/<owner>/ps5-`), `runtime` (where
+`ps5-install` runs the list's method for roots its disk images do not make) and `images` / `per_release`, each with a
+`name`. Other platforms' entries sit beside it.
 
 Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=`, `wifi_psk=`,
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).

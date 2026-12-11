@@ -1,6 +1,6 @@
 [package]
 name = "psboot-payload"
-version = "0.2.46"
+version = "0.2.47"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/psboot-dev/psboot-ps5"

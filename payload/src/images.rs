@@ -1,5 +1,5 @@
-//! The image list (PSBOOT_CATALOG, an image repository's catalog): the images to pick from, the prefix of their
-//! names on the registry and the runtime its installer method runs in; the tags from the registry.
+//! The image list (PSBOOT_CATALOG, an image repository's catalog, its ps5 entry): the images to pick from, the
+//! prefix of their names on the registry and the runtime its installer method runs in; the tags from the registry.
 use crate::config::{IMAGE_CACHE, IMAGE_RETRY, LOOKUP_THREADS, STACK};
 use crate::registry;
 use serde_json::{Value, json};
@@ -18,6 +18,9 @@ fn catalog_url() -> Result<String, String> {
 
 static CATALOG: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
+/// The catalog's entry for this platform.
+const PLATFORM: &str = "ps5";
+
 /// The image list, read again after IMAGE_CACHE.
 fn catalog() -> Result<Value, String> {
     if let Some((t, v)) = &*CATALOG.lock().unwrap()
@@ -26,7 +29,8 @@ fn catalog() -> Result<Value, String> {
         return Ok(v.clone());
     }
     let url = catalog_url()?;
-    let v: Value = serde_json::from_slice(&registry::get_bytes(&url)?).map_err(|e| format!("{url}: {e}"))?;
+    let all: Value = serde_json::from_slice(&registry::get_bytes(&url)?).map_err(|e| format!("{url}: {e}"))?;
+    let v = all.get(PLATFORM).filter(|v| v.is_object()).ok_or(format!("{url} has no {PLATFORM} images"))?.clone();
     *CATALOG.lock().unwrap() = Some((Instant::now(), v.clone()));
     Ok(v)
 }
