@@ -50,9 +50,11 @@ pub fn ps5boot(tag: Option<&str>) -> String {
     format!("ghcr.io/{}/ps5boot:{tag}", repo().0)
 }
 
-/// A file on the GitHub Pages site, or under PSBOOT_SITE.
+/// A file on the Pages site: PSBOOT_SITE, else PSBOOT_SITE at build time (loader.yml's, a custom domain where
+/// Pages has one), else <owner>.github.io/<repo>.
 pub fn site(file: &str) -> String {
-    let base = std::env::var("PSBOOT_SITE").unwrap_or_else(|_| {
+    let built = option_env!("PSBOOT_SITE").filter(|s| !s.is_empty()).map(String::from);
+    let base = std::env::var("PSBOOT_SITE").ok().or(built).unwrap_or_else(|| {
         let (owner, name) = repo();
         format!("https://{owner}.github.io/{name}")
     });
