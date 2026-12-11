@@ -38,7 +38,7 @@ jobs:
         run: sudo bash tests/installer-test.sh work/install.img "$TEST_IMAGE"
         env:
           # An image whose disk image is on a registry, for the installer's dry run.
-          TEST_IMAGE: ${{ vars.TEST_IMAGE || 'ghcr.io/eseiker/ps5-bazzite:latest' }}
+          TEST_IMAGE: ${{ vars.TEST_IMAGE || 'ghcr.io/psboot-dev/ps5-bazzite:latest' }}
 
   crates:
     runs-on: ubuntu-26.04
