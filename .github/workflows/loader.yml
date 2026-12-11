@@ -1,7 +1,7 @@
 name: loader
 
 # The psboot payload with ps5-linux-loader built in, as a ps5-payload-manager repository on Pages:
-# https://<owner>.github.io/<repo>/payloads.json. Its image list is the CATALOG variable's URL.
+# <the Pages site, its custom domain if it has one>/payloads.json. Its image list is the CATALOG variable's URL.
 
 on:
   push:
@@ -45,6 +45,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pages: read
     outputs:
       skip: ${{ steps.v.outputs.skip }}
     steps:
@@ -63,6 +66,7 @@ jobs:
         id: v
         env:
           FORCE: ${{ inputs.force }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           sha="$(git -C loader rev-parse HEAD)"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
@@ -81,8 +85,10 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "### ps5-linux-loader $version, psboot payload $rversion, SDK $SDK" >> "$GITHUB_STEP_SUMMARY"
 
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          site="https://$owner.github.io/${GITHUB_REPOSITORY#*/}"
+          # The Pages site: its custom domain, else <owner>.github.io/<repo>.
+          site="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .html_url 2>/dev/null || true)"
+          [ -n "$site" ] || site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          site="${site%/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
           deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
@@ -132,7 +138,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then boot_tag="pr-$PR"; fi
           PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
             PSBOOT_LOADER_SHA256="$(sha256sum loader/bin/ps5-linux-loader.elf | cut -d' ' -f1)" \
-            PSBOOT_CATALOG="$CATALOG" PSBOOT_BOOT_TAG="$boot_tag" PS5_LINUX_LOADER_SRC="$PWD/loader" \
+            PSBOOT_CATALOG="$CATALOG" PSBOOT_SITE="$SITE" PSBOOT_BOOT_TAG="$boot_tag" PS5_LINUX_LOADER_SRC="$PWD/loader" \
             self/payload/build.sh
           mkdir site
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.
