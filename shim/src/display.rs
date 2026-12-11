@@ -19,9 +19,8 @@ use core::arch::{asm, global_asm};
 use core::ptr;
 use uboot_shim::{bda, bp, rd, si, wr};
 
-/// An 8-bit BMP, RLE8 or not, that goes in the middle of the screen: logo.svg 804 px high, on black 1298 px
-/// high so a 1080p screen gets it at half size: `rsvg-convert -h 1100 logo.svg | convert - -trim -gravity center
-/// -background black -extent 680x1298 -dither None -colors 128 -compress RLE BMP3:logo.bmp`.
+/// logo.bmp, an 8-bit BMP, RLE8 or not, a quarter of a 4K screen's height (logo.rs): `rsvg-convert -h 739 -b
+/// black logo.svg | convert - -trim +repage -dither None -colors 128 -compress RLE BMP3:logo.bmp`.
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;
@@ -386,7 +385,7 @@ fn le(b: &[u8], at: usize, n: usize) -> u64 {
     (0..n).rev().fold(0, |v, i| v << 8 | *b.get(at + i).unwrap_or(&0) as u64)
 }
 
-/// Black with the logo in the middle. Returns where it went.
+/// Black with the logo. Returns where it went.
 unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<Place> {
     for p in 0..h * pitch {
         _mm_stream_si32((fb + p * 4) as *mut i32, 0);
