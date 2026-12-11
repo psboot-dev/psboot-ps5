@@ -3,7 +3,7 @@
 [psboot](https://github.com/psboot-dev/psboot) on the PlayStation 5: its plugins for the PS5, the shim that
 lights the TV before U-Boot, its kernel, stage-1, the initramfs the PS5 loader starts with that kernel, the
 installer and the payload that starts it all. Images come from an image list, such as
-[ps5-bootc](https://github.com/eseiker/ps5-bootc)'s.
+[psboot-dev/images](https://github.com/psboot-dev/images)'s.
 
 | Path | |
 |---|---|
