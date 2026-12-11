@@ -1,9 +1,10 @@
-//! The logo, logo.bmp (8-bit, RLE or not, bottom-up), on a screen: every s-th pixel of it where the screen is
-//! too small for all of it (1080p).
+//! The logo, logo.bmp (8-bit, RLE or not, bottom-up), on a screen: about a quarter of its height, every s-th
+//! pixel of it below 4K, its middle at 38.2% from the top as Windows asks of a BGRT and Plymouth's bgrt theme
+//! puts it (its spinner is at 70%).
 
 pub const LOGO: &[u8] = include_bytes!("../logo.bmp");
 
-/// Where the logo goes on a screen: its top left corner and its size there, in the middle.
+/// Where the logo goes on a screen: its top left corner and its size there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     pub x: u64,
@@ -24,9 +25,10 @@ pub fn place(w: u64, h: u64) -> Option<Place> {
     if b.get(..2) != Some(b"BM") || bpp != 8 || rle > 1 {
         return None;
     }
-    let s = (1..9).find(|s| lw.div_ceil(*s) <= w && lh.div_ceil(*s) <= h)?;
+    let near = (8 * lh / h.max(1)).div_ceil(2).max(1);
+    let s = (near..9).find(|s| lw.div_ceil(*s) * 5 <= w * 2 && lh.div_ceil(*s) * 5 <= h * 2)?;
     let (pw, ph) = (lw.div_ceil(s), lh.div_ceil(s));
-    Some(Place { x: (w - pw) / 2, y: (h - ph) / 2, w: pw, h: ph, s })
+    Some(Place { x: (w - pw) / 2, y: h * 382 / 1000 - ph / 2, w: pw, h: ph, s })
 }
 
 /// The logo's pixels at p's size: column and row from its top left, and 0x00RRGGBB. What the BMP skips is not
@@ -99,7 +101,11 @@ mod tests {
         let small = place(1920, 1080).unwrap();
         assert_eq!((big.s, small.s), (1, 2));
         assert_eq!((small.w, small.h), (big.w.div_ceil(2), big.h.div_ceil(2)));
-        assert_eq!((big.x, big.y), ((3840 - big.w) / 2, (2160 - big.h) / 2));
+        assert_eq!(big.h * 4, 2160);
+        // Where Plymouth's two-step puts a BGRT image whose offsets do not centre it.
+        assert_eq!((big.x, big.y), ((3840 - big.w) / 2, 2160 * 382 / 1000 - big.h / 2));
+        assert_eq!(place(1280, 720).unwrap().s, 3);
+        assert_eq!(place(2560, 1440).unwrap().s, 2);
         assert_eq!(place(10, 10), None);
     }
 
