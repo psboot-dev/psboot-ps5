@@ -3,7 +3,6 @@
 use ps5_std_rt as _;
 
 mod api;
-mod compat;
 mod config;
 mod data_dir_boot;
 mod disk;

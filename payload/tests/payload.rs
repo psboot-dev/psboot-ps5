@@ -788,9 +788,7 @@ fn start_linux() {
     let names_usb = "ps5-bt-sync.json\nps5-install.time\npsboot\npsboot/connection.json\n";
     assert_eq!(names(&got.initrd), names_usb, "a USB drive: the pairings in memory, Linux reads the rest itself");
     assert!(!p("fs/mnt/usb0/ps5-bt-sync.json").exists(), "a stale copy on the USB drive is gone");
-    // Also as a stage-1 from before psboot.<key> reads them.
-    let root = format!("root=PARTUUID={uuid}");
-    let once = format!("ps5boot.{root} psboot.{root} ps5boot.entry=c0ffee.0 psboot.entry=c0ffee.0");
+    let once = format!("psboot.root=PARTUUID={uuid} psboot.entry=c0ffee.0");
     assert_eq!(got.cmdline, format!("root=LABEL=x quiet {once}"));
 
     eprintln!("=== psboot's layout before bzImage ===");
@@ -809,7 +807,7 @@ fn start_linux() {
     assert_eq!(payload.send("linux", br#"{"from":"m2"}"#), 400);
 
     eprintln!("=== the previous deployment: stage-1 finds it; never an id or a place in the list ===");
-    let once = format!("ps5boot.menu={0} psboot.menu={0} psboot.ps5.rollback=1", u64::MAX);
+    let once = "psboot.ps5.rollback=1";
     assert!(sent(r#"{"rollback":true}"#).cmdline.ends_with(&format!(" {once}")));
     let m2 = format!("PARTUUID={uuid}\tps5root-m2");
     let list = format!("LABEL=other\tother\tonly\tOther\n{m2}\tc0ffee.0\tNew\n{m2}\tc0ffee.1\tOld\n");
@@ -819,7 +817,7 @@ fn start_linux() {
     assert!(!got.cmdline.contains("psboot.root="));
 
     eprintln!("=== the menu: stage-1 shows none by itself ===");
-    let once = format!("ps5boot.menu={0} psboot.menu={0}", u64::MAX);
+    let once = format!("psboot.menu={}", u64::MAX);
     assert!(sent(r#"{"menu":true}"#).cmdline.ends_with(&format!(" {once}")));
 
     eprintln!("=== kernel arguments that do not fit, and a USB drive asked for without one ===");
