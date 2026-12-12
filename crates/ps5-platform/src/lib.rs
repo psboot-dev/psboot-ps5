@@ -14,7 +14,6 @@ pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
 
-/// Stage-1's options the payload sets for one start; `cmdline::ROOT` names the root.
 /// This build's version, `<crate version>+nightly.<build>-g<commit>`, which stage1/build.sh compiles in
 /// (PS5BOOT_BUILD: the commit's UTC time, YYYYMMDDhhmmss, and the commit); none outside a git checkout. psboot.efi
 /// carries it in its `.psbver` section, by which `psbootctl update` and stage-1's chain order builds.
@@ -23,6 +22,7 @@ pub fn build_version() -> Option<String> {
     Some(format!("{}+{build}", env!("CARGO_PKG_VERSION")))
 }
 
+/// Stage-1's options the payload sets for one start; `cmdline::ROOT` names the root.
 pub mod arg {
     /// Seconds the menu waits for a pick.
     pub const MENU: &str = "psboot.menu";
