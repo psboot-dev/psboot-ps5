@@ -6,6 +6,7 @@ use ps5_platform::filesystem::Filesystem;
 use ps5_platform::root::M2_ROOT;
 use ps5_platform::{cmdline, conf};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 /// The M.2 SSD's root: label= in the settings, else ps5root-m2.
 fn root() -> String {
@@ -56,7 +57,7 @@ pub fn conf() -> String {
     lines(&text)
 }
 
-/// A Wi-Fi name or passphrase keeps the spaces at its end.
+/// A Wi-Fi name keeps the spaces at its end.
 fn lines(text: &str) -> String {
     text.lines()
         .map(|l| l.trim_start().trim_end_matches('\r'))
@@ -94,11 +95,18 @@ pub fn lan_token() -> bool {
     conf::get(&conf(), "lan_token") != Some("0")
 }
 
+/// The passphrase typed on the page: in memory only, never in the settings file.
+static TYPED_PSK: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether a passphrase was typed since the payload started.
+pub fn has_typed_psk() -> bool {
+    TYPED_PSK.lock().unwrap().is_some()
+}
+
 /// The Wi-Fi typed on the page: (name, passphrase).
 pub fn typed_wifi() -> Option<(String, Option<String>)> {
-    let conf = conf();
-    let ssid = conf::get(&conf, "wifi_ssid")?.to_string();
-    Some((ssid, conf::get(&conf, "wifi_psk").map(str::to_string)))
+    let ssid = conf::get(&conf(), "wifi_ssid")?.to_string();
+    Some((ssid, TYPED_PSK.lock().unwrap().clone()))
 }
 
 /// The Wi-Fi Linux tries first: the one typed on the page, else the one PS5 OS uses.
@@ -129,14 +137,13 @@ impl Settings {
     }
 
     /// Each key with its value as the file has it.
-    fn values(&self) -> [(&'static str, Option<String>); 10] {
+    fn values(&self) -> [(&'static str, Option<String>); 9] {
         let trim = |v: &Option<String>| v.as_deref().map(|v| v.trim().to_string());
         [
             ("image", self.image.as_deref().map(crate::images::normalize)),
             ("boot", trim(&self.boot)),
             ("dryrun", self.dryrun.map(|on| if on { "1" } else { "" }.to_string())),
             ("wifi_ssid", self.wifi_ssid.clone()),
-            ("wifi_psk", self.wifi_psk.clone()),
             ("filesystem", trim(&self.filesystem)),
             ("backend", trim(&self.backend)),
             ("label", trim(&self.label)),
@@ -147,10 +154,20 @@ impl Settings {
     }
 }
 
+fn remove(lines: &mut Vec<String>, key: &str) {
+    lines.retain(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != key));
+}
+
 pub fn save(settings: &Settings) -> Result<(), String> {
     let path = conf_path();
     let mut lines: Vec<String> =
         std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
+    let psk = settings.wifi_psk.clone();
+    if psk.as_ref().is_some_and(|p| p.contains(['\n', '\r'])) {
+        return Err("wifi_psk has a line break".into());
+    }
+    // The passphrase stays in memory; one in the file goes.
+    remove(&mut lines, "wifi_psk");
     for (key, v) in settings.values() {
         let Some(v) = v else { continue };
         if v.contains(['\n', '\r']) {
@@ -168,7 +185,7 @@ pub fn save(settings: &Settings) -> Result<(), String> {
         if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {
             return Err(format!("folder {v}: under /data/, letters, digits, -, _, . or /"));
         }
-        lines.retain(|l| l.split_once('=').is_none_or(|(k, _)| k.trim() != key));
+        remove(&mut lines, key);
         if !v.is_empty() {
             lines.push(format!("{key}={v}"));
         }
@@ -176,6 +193,9 @@ pub fn save(settings: &Settings) -> Result<(), String> {
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     ps5_platform::replace(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     log(&format!("saved {}", path.display()));
+    if let Some(psk) = psk {
+        *TYPED_PSK.lock().unwrap() = Some(psk).filter(|p| !p.is_empty());
+    }
     Ok(())
 }
 

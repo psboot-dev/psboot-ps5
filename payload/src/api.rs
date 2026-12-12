@@ -261,7 +261,7 @@ fn status(from_ps5: bool) -> Value {
             "boot": conf::get(&conf, "boot"),
             "dryrun": conf::on(&conf, "dryrun"),
             "wifi_ssid": conf::get(&conf, "wifi_ssid"),
-            "wifi_psk": conf::get(&conf, "wifi_psk").is_some(),
+            "wifi_psk": settings::has_typed_psk(),
             "filesystem": conf::get(&conf, "filesystem"),
             "backend": conf::get(&conf, "backend"),
             "label": conf::get(&conf, "label"),
