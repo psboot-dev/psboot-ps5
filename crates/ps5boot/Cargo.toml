@@ -14,7 +14,6 @@ display-debug = []
 test-hooks = []
 
 [dependencies]
-cpio = "0.4.2"
 psboot.workspace = true
 psboot-core.workspace = true
 serde_json.workspace = true

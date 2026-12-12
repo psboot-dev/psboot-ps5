@@ -41,6 +41,9 @@ pub const INITRD: &str = "initrd.img";
 /// The installer U-Boot gives the UKI's kernel after its own initrd (an 8.3 name for the payload's FAT reader).
 pub const INSTALL_IMG: &str = "install.img";
 
+/// The PS5 Pro's GPU firmware, `amdgpu/viola_<name>.bin`.
+pub const VIOLA_FIRMWARE: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
+
 /// Kernel arguments without a cmdline.txt next to the boot files.
 pub const DEFAULT_CMDLINE: &str = "console=tty0 idle=halt preempt=full";
 /// VRAM without a vram.txt there.

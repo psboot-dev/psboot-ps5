@@ -1,14 +1,13 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
-use crate::firmware::{KEPT_PAIRINGS, bt_sync};
+use crate::firmware::{KEPT_PAIRINGS, bt_sync, in_front};
 use crate::{count, next};
 use ps5_platform::boot_files;
 use ps5_platform::cmdline::set;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use psboot::{cmdline, kexec, log};
-use psboot_core::cpio::{self, DIR, Entry, FILE};
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use psboot_core::cpio::{DIR, Entry, FILE};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -174,13 +173,8 @@ fn unload() -> io::Result<()> {
 /// them after a warm reboot too. Wi-Fi networks only from a psboot/connection.json the user put next to psboot.
 fn with_pairings(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
     let Some(json) = fs::read(kept).ok().and_then(|k| bt_sync(&k)) else { return initrd.into() };
-    let written = cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)])
-        .and_then(|archive| {
-            let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
-            f.write_all(&archive)?;
-            io::copy(&mut File::open(initrd)?, &mut f)
-        });
-    match written {
+    let entries = [Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)];
+    match in_front(entries, initrd, out, 0o600) {
         Ok(_) => out.into(),
         Err(e) => {
             log!("{}: {e}; the pairings are not handed over", out.display());
@@ -239,7 +233,7 @@ mod tests {
         // The shim finds the UKI right after the archive's end, as after the loader's.
         let (archive, rest) = got.split_at(got.len() - 7);
         assert!(rest == b"MZ rest" && archive.len() % 4 == 0);
-        let entries = cpio::read(archive).unwrap();
+        let entries = psboot_core::cpio::read(archive).unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name).collect();
         assert_eq!(names, ["psboot", "psboot/connection.json"]);
         let j: serde_json::Value = serde_json::from_slice(entries[1].data).unwrap();
