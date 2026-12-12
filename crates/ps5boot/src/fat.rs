@@ -60,6 +60,7 @@ pub fn write_entries(roots: &[Root]) -> Option<String> {
 }
 
 /// `text` as `name` next to the boot files.
+#[cfg(feature = "display-debug")]
 pub fn write(name: &str, text: &str) {
     let Some((_, dir, _)) = mount_fat() else { return };
     let ok = remount_rw_at(c"/fat") && fs::write(Path::new(FAT).join(dir).join(name), text).is_ok();

@@ -35,6 +35,9 @@ one on the ESP (or the USB drive's FAT), never an older one, as systemd-boot-upd
 Beside `initrd.img`: `ps5boot`, `psbootctl`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
 
+`ps5boot`'s `display-debug` feature, off by default, adds the display register dump and traces:
+`psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `ps5boot dump-display <file>`.
+
 ## The installer and an image list
 
 `ps5-install` writes an image's disk image (ext4 on ostree) itself. Other roots (btrfs, xfs, bootc's composefs

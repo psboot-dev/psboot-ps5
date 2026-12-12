@@ -1,10 +1,7 @@
-//! psboot.ps5.dump_display / trace_display / trace_modes: what amdgpu does to the display, kept in /var; and
-//! the shim's log and psboot's kernel log, kept there on every boot so they can be read without root.
+//! psboot.ps5.dump_display / trace_display / trace_modes: what amdgpu does to the display, kept in /var.
 use crate::{fat, firmware, modeset, regdump, regtrace};
 use psboot::{Boot, Plugin, log};
-use std::fs::{self, File};
-use std::io;
-use std::os::unix::fs::FileExt;
+use std::fs;
 use std::path::Path;
 use std::sync::Once;
 
@@ -13,49 +10,6 @@ const DUMP: &str = "/tmp/display-psboot.txt";
 /// amdgpu's register accesses as it lights the screen.
 const TRACE: &str = "/tmp/amdgpu-psboot.txt";
 const MODES_LOG: &str = "/tmp/trace-modes.log";
-/// Where the shim leaves its log (uboot_shim::SCRATCH): "PS5SHIM1", the text's length (u32), the text from +16.
-const SHIM_LOG: u64 = 0x8d_0000;
-const SHIM_LOG_SIZE: usize = 0x1_0000;
-const SHIM_TMP: &str = "/tmp/shim.log";
-const DMESG_TMP: &str = "/tmp/psboot-dmesg.txt";
-
-/// This kernel's log as dmesg prints it, from /dev/kmsg ("<prio>,<seq>,<usec>,<flags>;<text>").
-fn dmesg() -> io::Result<String> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut kmsg = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open("/dev/kmsg")?;
-    let mut out = String::new();
-    let mut rec = vec![0; 8192];
-    loop {
-        let n = match kmsg.read(&mut rec) {
-            Ok(n) => n,
-            // EPIPE: a record overwritten before it was read.
-            Err(e) if e.raw_os_error() == Some(libc::EPIPE) => continue,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-            Err(e) => return Err(e),
-        };
-        let rec = String::from_utf8_lossy(&rec[..n]);
-        let Some((head, text)) = rec.split_once(';') else { continue };
-        let us = head.split(',').nth(2).and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
-        // Continuation lines (" KEY=value") are left out.
-        let text = text.lines().next().unwrap_or("");
-        out.push_str(&format!("[{:5}.{:06}] {text}\n", us / 1_000_000, us % 1_000_000));
-    }
-    Ok(out)
-}
-
-fn shim_log() -> io::Result<Vec<u8>> {
-    let mem = File::open("/dev/mem")?;
-    let mut head = [0; 16];
-    mem.read_exact_at(&mut head, SHIM_LOG)?;
-    if &head[..8] != b"PS5SHIM1" {
-        return Err(io::Error::other("no shim log"));
-    }
-    let n = (u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize).min(SHIM_LOG_SIZE - 16);
-    let mut text = vec![0; n];
-    mem.read_exact_at(&mut text, SHIM_LOG + 16)?;
-    Ok(text)
-}
 
 pub struct DisplayDebug;
 
@@ -117,20 +71,6 @@ impl Plugin for DisplayDebug {
             } else {
                 fat::write("trace-modes.log", &text);
             }
-        }
-        // A warm reboot finds the same log again: copied only when it changed.
-        let to = "lib/ps5boot/shim.log";
-        if let (Some(v), Ok(text)) = (var, shim_log())
-            && fs::write(SHIM_TMP, text).is_ok()
-            && !firmware::same(Path::new(SHIM_TMP), &v.join(to))
-        {
-            firmware::keep(var, "the shim's log", Path::new(SHIM_TMP), to, 0o644);
-        }
-        // psboot's own kernel's log, which is gone after the kexec.
-        if let (Some(_), Ok(text)) = (var, dmesg())
-            && fs::write(DMESG_TMP, text).is_ok()
-        {
-            firmware::keep(var, "psboot's kernel log", Path::new(DMESG_TMP), "lib/ps5boot/psboot-dmesg.txt", 0o644);
         }
         if Path::new(DUMP).exists() {
             firmware::keep(var, "the display registers", Path::new(DUMP), "lib/ps5boot/display-psboot.txt", 0o644);

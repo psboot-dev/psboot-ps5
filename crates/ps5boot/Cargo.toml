@@ -6,6 +6,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The display register dump, register tracing and mode cycling (psboot.ps5.dump_display, trace_display,
+# trace_modes, `ps5boot dump-display`): reading the wrong register has powered the PS5 off.
+display-debug = []
+
 [dependencies]
 cpio = "0.4.2"
 psboot.workspace = true

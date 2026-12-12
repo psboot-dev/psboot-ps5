@@ -7,16 +7,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Once, OnceLock};
 
+mod boot_logs;
 mod chain;
 mod count;
+#[cfg(feature = "display-debug")]
 mod display_debug;
 mod fat;
 mod firmware;
 mod installer;
+#[cfg(feature = "display-debug")]
 mod modeset;
 mod next;
 mod reboot;
+#[cfg(feature = "display-debug")]
 mod regdump;
+#[cfg(feature = "display-debug")]
 mod regtrace;
 
 const PREFIX: &str = "ps5boot";
@@ -71,6 +76,7 @@ fn main() {
     }
     unsafe { std::env::set_var("PSBOOT_CMDLINE", line) };
     match std::env::args().nth(1).as_deref() {
+        #[cfg(feature = "display-debug")]
         Some("dump-display") => {
             let Some(to) = std::env::args().nth(2) else { fail("usage: ps5boot dump-display <file>") };
             return regdump::dump(Path::new(&to)).unwrap_or_else(|e| fail(format!("dump-display: {e}")));
@@ -83,8 +89,10 @@ fn main() {
     ui::pad::add(PAD);
     // In this order: the display debug hooks run before the menu's drivers load and before files are kept;
     // Handed unmounts what they kept files on.
-    let mut plugins: Vec<&'static dyn Plugin> =
-        vec![&display_debug::DisplayDebug, &PS5, &installer::Installer, &firmware::Handed];
+    let mut plugins: Vec<&'static dyn Plugin> = vec![];
+    #[cfg(feature = "display-debug")]
+    plugins.push(&display_debug::DisplayDebug);
+    plugins.extend([&boot_logs::BootLogs as &dyn Plugin, &PS5, &installer::Installer, &firmware::Handed]);
     plugins.extend(psboot::builtin());
     psboot::run("psboot", plugins)
 }
