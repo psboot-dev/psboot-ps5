@@ -168,7 +168,7 @@ jobs:
               filename: $rfile,
               url: $rurl,
               source: "https://github.com/\(env.GITHUB_REPOSITORY)",
-              description: ("Installs Linux from an image list and starts it with psboot, from a web UI in the PS5 browser and at http://<PS5>:8085/: reinstalls the USB drive from ghcr.io, puts the boot files into /data/ps5-linux/ (or another folder under /data) for the M.2 SSD, edits cmdline.txt. Starts ps5-linux-loader " + $version + " (upstream with the psboot patches, ps5-payload-sdk " + $sdk + "), built in."),
+              description: ("Installs Linux from an image list and starts it with psboot, from a web UI in the PS5 browser and on the LAN. Starts ps5-linux-loader " + $version + " (with the psboot patches, ps5-payload-sdk " + $sdk + "), built in."),
               last_update: $rdate,
               version: $rversion,
               category: "Loaders",
