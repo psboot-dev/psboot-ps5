@@ -1,4 +1,9 @@
-//! Words the shim adds to the kernel's command line.
+//! The loader's command line, and words the shim adds to the kernel's.
+
+/// The last value of `key` (with its `=`) on `line`.
+pub fn option<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    line.split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back()
+}
 
 /// `line[..n]` with the words whose keys it lacks, before a `--` (the rest is init's): its new length, under
 /// `line`'s.
@@ -49,6 +54,14 @@ mod tests {
         let words: [&[u8]; 2] = [words[0].as_bytes(), words[1].as_bytes()];
         let n = super::with_words(&mut b, line.len(), &words);
         String::from_utf8(b[..n].to_vec()).unwrap()
+    }
+
+    #[test]
+    fn last_option() {
+        let line = b"a psboot.ps5.shim_quiet=1 psboot.ps5.shim_quiet=0 b";
+        assert_eq!(super::option(line, b"psboot.ps5.shim_quiet="), Some(b"0".as_slice()));
+        assert_eq!(super::option(b"a psboot.ps5.shim_quietx=0", b"psboot.ps5.shim_quiet="), None);
+        assert_eq!(super::option(b"", b"psboot.ps5.shim_quiet="), None);
     }
 
     #[test]
