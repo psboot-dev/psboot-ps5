@@ -19,8 +19,8 @@ use core::arch::{asm, global_asm};
 use core::ptr;
 use uboot_shim::{bda, bp, rd, si, wr};
 
-/// logo.bmp, an 8-bit BMP, RLE8 or not, a quarter of a 4K screen's height (logo.rs): `rsvg-convert -h 739 -b
-/// black logo.svg | convert - -trim +repage -dither None -colors 128 -compress RLE BMP3:logo.bmp`.
+// logo.bmp, an 8-bit BMP, RLE8 or not, a quarter of a 4K screen's height (logo.rs): `rsvg-convert -h 739 -b
+// black logo.svg | convert - -trim +repage -dither None -colors 128 -compress RLE BMP3:logo.bmp`.
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;
