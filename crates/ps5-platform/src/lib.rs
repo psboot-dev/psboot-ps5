@@ -9,6 +9,7 @@ pub mod gpt;
 pub mod kmod;
 pub mod mounts;
 pub mod origin;
+pub mod pci;
 pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
@@ -53,10 +54,7 @@ use std::path::{Path, PathBuf};
 
 /// Sony's Salina, the PS5's south bridge, is on the PCI bus.
 pub fn is_ps5() -> bool {
-    const SALINA: (&str, &str) = ("0x104d", "0x9107");
-    let read = |d: &Path, f: &str| fs::read_to_string(d.join(f)).unwrap_or_default().trim().to_string();
-    let devices = fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten();
-    devices.map(|d| d.path()).any(|d| (read(&d, "vendor").as_str(), read(&d, "device").as_str()) == SALINA)
+    pci::find(pci::DEVICES, |d| pci::is(d, pci::SONY, &[pci::SALINA])).is_some()
 }
 
 /// The path of a disk's partition n: the kernel puts a p between a name ending in a digit and n.

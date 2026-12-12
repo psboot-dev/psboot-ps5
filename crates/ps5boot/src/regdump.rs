@@ -3,6 +3,7 @@
 //! (`ps5boot dump-display <file>` in the OS; stage-1 takes them before amdgpu loads with
 //! psboot.ps5.dump_display=1). Only registers Linux names: reading others has powered the PS5 off.
 //! Each block is synced to the file, so a dump that stops shows the block it stopped in.
+use ps5_platform::pci;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -11,12 +12,8 @@ use std::{fs, ptr};
 include!("regdump_regs.rs");
 
 fn gpu() -> io::Result<PathBuf> {
-    let read = |p: &PathBuf, n: &str| fs::read_to_string(p.join(n)).unwrap_or_default();
-    fs::read_dir("/sys/bus/pci/devices")?
-        .flatten()
-        .map(|d| d.path())
-        .find(|p| read(p, "vendor").trim() == "0x1002" && read(p, "class").starts_with("0x03"))
-        .ok_or_else(|| io::Error::other("no AMD GPU"))
+    let display = |d: &Path| pci::attr(d, "vendor") == pci::AMD && pci::attr(d, "class").starts_with(pci::DISPLAY);
+    pci::find(pci::DEVICES, display).ok_or_else(|| io::Error::other("no AMD GPU"))
 }
 
 pub fn dump(to: &Path) -> io::Result<()> {
