@@ -1,5 +1,5 @@
 //! `ps5boot load`, before a reboot: the kernel it kexecs into.
-use crate::firmware::KEPT_CONNECTION;
+use crate::firmware::{KEPT_PAIRINGS, bt_sync};
 use crate::{count, next};
 use ps5_platform::boot_files;
 use ps5_platform::cmdline::set;
@@ -145,10 +145,10 @@ pub fn load() -> Result<(), String> {
         // Its stage-1 is the one to test, not the ESP UKI's it would boot over itself.
         args += " psboot.ps5.chain=0";
     }
-    let kept = Path::new("/var").join(KEPT_CONNECTION);
+    let kept = Path::new("/var").join(KEPT_PAIRINGS);
     let joined = Path::new("/run/ps5boot-initrd.img");
-    let loaded = kexec::load(&kernel, &with_connection(&initrd, &kept, joined), &args);
-    // The kernel has its copy: the Wi-Fi passphrases and link keys do not stay in a file.
+    let loaded = kexec::load(&kernel, &with_pairings(&initrd, &kept, joined), &args);
+    // The kernel has its copy: the link keys stay in no other file.
     let _ = fs::remove_file(joined);
     loaded.map_err(|e| format!("kexec: {e}"))
 }
@@ -177,10 +177,10 @@ fn unload() -> io::Result<()> {
     if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
-/// The initrd with what the loader handed over at the cold boot in front, as the loader puts it: psboot joins the
-/// PS5 OS's Wi-Fi and knows its pairings after a warm reboot too. In memory only.
-fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
-    let Ok(json) = fs::read(kept) else { return initrd.into() };
+/// The initrd with the pairings stage-1 kept in front, as the connection.json the loader hands over: psboot knows
+/// them after a warm reboot too. Wi-Fi networks only from a psboot/connection.json the user put next to psboot.
+fn with_pairings(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
+    let Some(json) = fs::read(kept).ok().and_then(|k| bt_sync(&k)) else { return initrd.into() };
     let written = cpio::write([Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)])
         .and_then(|archive| {
             let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(out)?;
@@ -190,7 +190,7 @@ fn with_connection(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
     match written {
         Ok(_) => out.into(),
         Err(e) => {
-            log!("{}: {e}; Wi-Fi is not handed over", out.display());
+            log!("{}: {e}; the pairings are not handed over", out.display());
             initrd.into()
         }
     }
@@ -231,19 +231,27 @@ mod tests {
     }
 
     #[test]
-    fn connection_in_front() {
+    fn pairings_in_front() {
         let d = std::env::temp_dir().join(format!("ps5boot-reboot-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
-        let (initrd, kept, out) = (d.join("initrd.img"), d.join("connection.json"), d.join("out.img"));
+        let (initrd, kept, out) = (d.join("initrd.img"), d.join("ps5-bt-sync.json"), d.join("out.img"));
         fs::write(&initrd, b"MZ rest").unwrap();
-        assert_eq!(with_connection(&initrd, &kept, &out), initrd, "nothing kept");
-        fs::write(&kept, br#"{"networks":[]}"#).unwrap();
-        let got = fs::read(with_connection(&initrd, &kept, &out)).unwrap();
+        assert_eq!(with_pairings(&initrd, &kept, &out), initrd, "nothing kept");
+        fs::write(&kept, br#"{"version":2,"devices":[]}"#).unwrap();
+        assert_eq!(with_pairings(&initrd, &kept, &out), initrd, "no pairings");
+        let pad = r#"{"peer":"A0:5A:5E:01:02:03","type":4,"key":"00112233445566778899AABBCCDDEEFF"}"#;
+        let edited = format!(r#"{{"version":2,"devices":[{pad}],"networks":[{{"ssid":"Home","psk":"secret"}}]}}"#);
+        fs::write(&kept, &edited).unwrap();
+        let got = fs::read(with_pairings(&initrd, &kept, &out)).unwrap();
         // The shim finds the UKI right after the archive's end, as after the loader's.
         let (archive, rest) = got.split_at(got.len() - 7);
         assert!(rest == b"MZ rest" && archive.len() % 4 == 0);
         let entries = cpio::read(archive).unwrap();
-        assert!(entries.iter().any(|e| e.name == "psboot/connection.json" && e.data == br#"{"networks":[]}"#));
+        let names: Vec<_> = entries.iter().map(|e| e.name).collect();
+        assert_eq!(names, ["psboot", "psboot/connection.json"]);
+        let j: serde_json::Value = serde_json::from_slice(entries[1].data).unwrap();
+        assert_eq!(j["devices"], serde_json::from_str::<serde_json::Value>(&format!("[{pad}]")).unwrap());
+        assert!(j.get("networks").is_none(), "never Wi-Fi networks: {j}");
         fs::remove_dir_all(&d).unwrap();
     }
 }

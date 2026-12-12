@@ -16,8 +16,10 @@ const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 /// Where the root is mounted when the entries came from another file system (composefs: the ESP).
 const ROOT: &str = "/run/ps5boot-root";
 const ROOT_C: &std::ffi::CStr = c"/run/ps5boot-root";
-const BT_SYNC: &str = "/ps5-bt-sync.json";
-pub const KEPT_CONNECTION: &str = "lib/ps5boot/connection.json";
+/// The handed pairings, which the image's ps5-bt-sync-stage1.service imports into BlueZ.
+pub const KEPT_PAIRINGS: &str = "lib/ps5boot/ps5-bt-sync.json";
+/// An older stage-1's copy of the handed connection.json, with the Wi-Fi passphrases.
+const OLD_CONNECTION: &str = "lib/ps5boot/connection.json";
 
 /// The deployment's /var: in ostree's tree, or in composefs' state on the root, which `root=` names.
 /// Found once per boot: the plugins that keep files share it.
@@ -66,7 +68,7 @@ fn inside(var: &Path, dir: &Path) -> io::Result<()> {
 }
 
 /// from to the file to under var, neither through a symlink nor out of var.
-fn copy(var: &Path, from: &Path, to: &Path, mode: u32) -> io::Result<()> {
+fn copy(var: &Path, mut from: impl io::Read, to: &Path, mode: u32) -> io::Result<()> {
     let dir = to.parent().unwrap();
     inside(var, dir)?;
     fs::create_dir_all(dir)?;
@@ -74,7 +76,7 @@ fn copy(var: &Path, from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     let mut o = fs::OpenOptions::new();
     o.write(true).create(true).truncate(true).mode(mode).custom_flags(libc::O_NOFOLLOW);
     let mut out = o.open(to)?;
-    io::copy(&mut File::open(from)?, &mut out)?;
+    io::copy(&mut from, &mut out)?;
     out.set_permissions(fs::Permissions::from_mode(mode))?;
     out.sync_all()?;
     File::open(to.parent().unwrap())?.sync_all()
@@ -85,6 +87,13 @@ pub fn same(a: &Path, b: &Path) -> bool {
 }
 
 pub fn keep(var: Option<&Path>, what: &str, from: &Path, to: &str, mode: u32) {
+    match File::open(from) {
+        Ok(f) => keep_from(var, what, f, to, mode),
+        Err(_) => log!("could not keep {what} in /var"),
+    }
+}
+
+fn keep_from(var: Option<&Path>, what: &str, from: impl io::Read, to: &str, mode: u32) {
     let ok = var.is_some_and(|v| writable(v) && copy(v, from, &v.join(to), mode).is_ok());
     log!("{} {what} in /var", if ok { "kept" } else { "could not keep" });
 }
@@ -130,7 +139,8 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
         if let Some((v, k)) = kept.as_ref().filter(|(_, k)| !has_viola(k, Some(fw))) {
             let ok = writable(k)
                 && VIOLA.iter().all(|n| {
-                    copy(v, &fw.join(format!("viola_{n}.bin")), &k.join(format!("viola_{n}.bin")), 0o644).is_ok()
+                    let name = format!("viola_{n}.bin");
+                    File::open(fw.join(&name)).and_then(|f| copy(v, f, &k.join(&name), 0o644)).is_ok()
                 });
             log!("{} the Viola GPU firmware in /var", if ok { "kept" } else { "could not keep" });
         }
@@ -162,6 +172,45 @@ pub fn keep_wifi(var: Option<&Path>) {
     }
 }
 
+/// ps5-bt-sync.json as ps5-linux-loader writes it, with a connection.json's pairings and never its Wi-Fi
+/// networks; None without pairings.
+pub fn bt_sync(connection: &[u8]) -> Option<Vec<u8>> {
+    let j: serde_json::Value = serde_json::from_slice(connection).ok()?;
+    let devices = j.get("devices")?.as_array().filter(|d| !d.is_empty())?;
+    let v = serde_json::json!({ "version": 2, "adapter": null, "devices": devices, "skipped": 0 });
+    let mut out = serde_json::to_vec(&v).ok()?;
+    out.push(b'\n');
+    Some(out)
+}
+
+/// Whether `kept` is a file only root reads that holds `data`.
+fn kept_as(kept: &Path, data: &[u8]) -> bool {
+    let private = fs::symlink_metadata(kept)
+        .is_ok_and(|m| m.is_file() && m.len() == data.len() as u64 && m.permissions().mode() & 0o777 == 0o600);
+    private && fs::read(kept).is_ok_and(|k| k == data)
+}
+
+/// The handed pairings in /var, for the OS and for warm reboots; the Wi-Fi networks stay in memory.
+fn keep_pairings(var: Option<&Path>, handed: Option<&[u8]>) {
+    if let Some(v) = var {
+        forget_networks(v);
+    }
+    let Some(pairings) = handed.and_then(bt_sync) else { return };
+    if !var.is_some_and(|v| kept_as(&v.join(KEPT_PAIRINGS), &pairings)) {
+        keep_from(var, "the Bluetooth pairings", pairings.as_slice(), KEPT_PAIRINGS, 0o600);
+    }
+}
+
+/// Removes the copy of connection.json an older stage-1 kept: it has the PS5 OS's Wi-Fi passphrases.
+fn forget_networks(var: &Path) {
+    let old = var.join(OLD_CONNECTION);
+    if fs::symlink_metadata(&old).is_err() {
+        return;
+    }
+    let ok = inside(var, old.parent().unwrap()).is_ok() && writable(var) && fs::remove_file(&old).is_ok();
+    log!("{} the Wi-Fi networks an older stage-1 kept in /var", if ok { "removed" } else { "could not remove" });
+}
+
 /// Keeps what the loader handed over in /var, last of the plugins that keep files: it unmounts the root it
 /// mounted for them. kexec unmounts only /mnt.
 pub struct Handed;
@@ -174,14 +223,8 @@ impl Plugin for Handed {
     fn prepare(&self, b: &mut Boot) {
         let var = var(&b.options);
         let var = var.as_deref();
-        if Path::new(BT_SYNC).exists() {
-            keep(var, "the Bluetooth pairings", Path::new(BT_SYNC), "lib/ps5boot/ps5-bt-sync.json", 0o600);
-            let _ = fs::remove_file(BT_SYNC);
-        }
-        let handed = Path::new("/").join(ps5_platform::root::CONNECTION);
-        if handed.exists() && var.is_some_and(|v| !same(&handed, &v.join(KEPT_CONNECTION))) {
-            keep(var, "the PS5 OS's pairings and Wi-Fi networks", &handed, KEPT_CONNECTION, 0o600);
-        }
+        let handed = fs::read(Path::new("/").join(ps5_platform::root::CONNECTION)).ok();
+        keep_pairings(var, handed.as_deref());
         if let Some(i) = viola(var, &b.initrd) {
             b.initrd = i;
         }
@@ -203,20 +246,78 @@ mod tests {
         let (var, out) = (t.join("var"), t.join("out"));
         fs::create_dir_all(var.join("lib")).unwrap();
         fs::create_dir_all(&out).unwrap();
-        fs::write(t.join("from"), "x").unwrap();
-        let from = t.join("from");
-        copy(&var, &from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
+        let from = b"x".as_slice();
+        copy(&var, from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
         assert_eq!(fs::read_to_string(var.join("lib/ps5boot/a/kept")).unwrap(), "x");
         fs::set_permissions(var.join("lib/ps5boot/a/kept"), fs::Permissions::from_mode(0o644)).unwrap();
-        copy(&var, &from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
+        copy(&var, from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
         let mode = fs::metadata(var.join("lib/ps5boot/a/kept")).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "an existing file readable by all");
         symlink(&out, var.join("lib/out")).unwrap();
-        assert!(copy(&var, &from, &var.join("lib/out/new/kept"), 0o600).is_err());
+        assert!(copy(&var, from, &var.join("lib/out/new/kept"), 0o600).is_err());
         assert!(!out.join("new").exists());
         symlink(out.join("target"), var.join("lib/link")).unwrap();
-        assert!(copy(&var, &from, &var.join("lib/link"), 0o600).is_err());
+        assert!(copy(&var, from, &var.join("lib/link"), 0o600).is_err());
         assert!(!out.join("target").exists());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    const HANDED: &str = r#"{"version":2,"devices":[{"peer":"A0:5A:5E:01:02:03","name":"Wireless Controller","type":4,"class":9480,"key":"00112233445566778899AABBCCDDEEFF"}],"networks":[{"ssid":"Home","psk":"secret passphrase"}]}"#;
+
+    /// Every file under `dir`, with its contents.
+    fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = vec![];
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            match e.file_type().unwrap().is_dir() {
+                true => out.extend(files(&e.path())),
+                false => out.push((e.path(), fs::read(e.path()).unwrap())),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn only_the_pairings_are_kept() {
+        let var = std::env::temp_dir().join(format!("ps5boot-pairings-{}", std::process::id()));
+        fs::create_dir_all(var.join("lib/ps5boot")).unwrap();
+        fs::write(var.join(OLD_CONNECTION), HANDED).unwrap();
+        keep_pairings(Some(&var), Some(HANDED.as_bytes()));
+        let kept = files(&var);
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        let (path, data) = &kept[0];
+        assert_eq!(path, &var.join(KEPT_PAIRINGS));
+        let has = |s: &str| data.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(!has("secret passphrase") && !has("Home") && !has("networks"), "{}", String::from_utf8_lossy(data));
+        let j: serde_json::Value = serde_json::from_slice(data).unwrap();
+        let handed: serde_json::Value = serde_json::from_str(HANDED).unwrap();
+        assert_eq!((&j["version"], &j["devices"], &j["skipped"]), (&handed["version"], &handed["devices"], &0.into()));
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(kept_as(path, data), "the same pairings are not written again");
+
+        fs::write(var.join(OLD_CONNECTION), HANDED).unwrap();
+        keep_pairings(Some(&var), None);
+        assert!(!var.join(OLD_CONNECTION).exists(), "removed without a handed connection.json too");
+        keep_pairings(Some(&var), Some(br#"{"devices":[],"networks":[{"ssid":"a","psk":"b"}]}"#));
+        assert_eq!(files(&var), kept, "no pairings: the kept ones stay");
+        fs::remove_dir_all(&var).unwrap();
+    }
+
+    #[test]
+    fn old_networks_removed_only_in_var() {
+        let t = std::env::temp_dir().join(format!("ps5boot-forget-{}", std::process::id()));
+        let (var, out) = (t.join("var"), t.join("out"));
+        fs::create_dir_all(var.join("lib")).unwrap();
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("connection.json"), "theirs").unwrap();
+        symlink(&out, var.join("lib/ps5boot")).unwrap();
+        forget_networks(&var);
+        assert!(out.join("connection.json").exists(), "not through a symlink out of var");
+        fs::remove_file(var.join("lib/ps5boot")).unwrap();
+        fs::create_dir_all(var.join("lib/ps5boot")).unwrap();
+        symlink(out.join("connection.json"), var.join(OLD_CONNECTION)).unwrap();
+        forget_networks(&var);
+        assert!(fs::symlink_metadata(var.join(OLD_CONNECTION)).is_err(), "a symlink is removed itself");
+        assert!(out.join("connection.json").exists(), "not what it points to");
         fs::remove_dir_all(&t).unwrap();
     }
 }

@@ -742,7 +742,7 @@ fn start_linux() {
     let a = archive(&got.initrd);
     assert_eq!(
         names(a),
-        "ps5-bt-sync.json\nlib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\nps5-install.time\npsboot\npsboot/connection.json\n"
+        "lib\nlib/firmware\nlib/firmware/nxp\nlib/firmware/nxp/pcieuartiw620_combo_v1.bin\nps5-install.time\npsboot\npsboot/connection.json\n"
     );
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
     let time: u64 = cpio_file(&ps5.w, a, "ps5-install.time").strip_suffix('\n').unwrap().parse().unwrap();
@@ -754,8 +754,6 @@ fn start_linux() {
         "key": "11111111111111111111111111111111"
     }]);
     assert_eq!(conn["devices"], pad, "the pairings from the registry, in memory");
-    let bt: Value = serde_json::from_str(&cpio_file(&ps5.w, a, "ps5-bt-sync.json")).unwrap();
-    assert_eq!((&bt["devices"], &bt["skipped"]), (&pad, &json!(0)));
     assert!(!p("fs/data/linux2/ps5-bt-sync.json").exists(), "a stale copy on /data is gone");
     assert_eq!(
         conn["networks"],
@@ -791,7 +789,7 @@ fn start_linux() {
     let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
     assert_eq!((&got.kernel[..], got.vram), (&b"k"[..], 0x4000_0000));
     assert!(got.initrd.ends_with(b"i"));
-    let names_usb = "ps5-bt-sync.json\nps5-install.time\npsboot\npsboot/connection.json\n";
+    let names_usb = "ps5-install.time\npsboot\npsboot/connection.json\n";
     assert_eq!(names(&got.initrd), names_usb, "a USB drive: the pairings in memory, Linux reads the rest itself");
     assert!(!p("fs/mnt/usb0/ps5-bt-sync.json").exists(), "a stale copy on the USB drive is gone");
     let once = format!("psboot.root=PARTUUID={uuid} psboot.entry=c0ffee.0");

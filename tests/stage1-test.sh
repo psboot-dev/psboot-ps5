@@ -196,17 +196,28 @@ expect "entry by its deployment, the last one given" "/mnt/boot/ostree/default-n
 run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=gone.0"
 expect "an entry that is gone: the default one" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 
-# The loader started from /data/ps5-linux/ put the Bluetooth pairings
-# into the initramfs; they go to the default deployment's stateroot /var.
-echo '{"version":2,"devices":[]}' > "$W/pairings.json"
-run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/pairings.json:/ps5-bt-sync.json"
+# The loader put the PS5 OS's pairings and Wi-Fi networks into the initramfs:
+# the pairings go to the default deployment's stateroot /var, the networks
+# nowhere, and an older stage-1's copy of them is removed.
+echo '{"version":2,"devices":[{"peer":"A0:5A:5E:01:02:03","type":4,"key":"00112233445566778899AABBCCDDEEFF"}],"networks":[{"ssid":"Home","psk":"secret passphrase"}]}' > "$W/connection.json"
+d="$W/mnt/ostree/deploy/default/var/lib/ps5boot"
+mount "$LOOP" "$W/mnt"
+mkdir -p "$d"
+cp "$W/connection.json" "$d/connection.json"
+umount "$W/mnt"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/connection.json:/psboot/connection.json:ro"
 expect "boots with pairings" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
-f="$W/mnt/ostree/deploy/default/var/lib/ps5boot/ps5-bt-sync.json"
-if cmp -s "$f" "$W/pairings.json" && [ "$(stat -c %a "$f")" = 600 ]; then
-    echo "ok   pairings handed to /var/lib/ps5boot, mode 600"
+f="$d/ps5-bt-sync.json"
+if grep -q '"peer":"A0:5A:5E:01:02:03"' "$f" && [ "$(stat -c %a "$f")" = 600 ]; then
+    echo "ok   pairings kept in /var/lib/ps5boot, mode 600"
 else
     echo "FAIL pairings: $(ls -l "$f" 2>&1)"; fail=1
+fi
+if [ ! -e "$d/connection.json" ] && ! grep -rqs "secret passphrase" "$W/mnt"; then
+    echo "ok   no Wi-Fi passphrase on the root"
+else
+    echo "FAIL Wi-Fi networks on the root: $(ls -l "$d" 2>&1)"; fail=1
 fi
 umount "$W/mnt"
 
