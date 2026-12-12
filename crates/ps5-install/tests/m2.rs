@@ -332,3 +332,13 @@ fn stub() -> Vec<u8> {
     }
     b
 }
+
+#[test]
+fn pinned_disk_image() {
+    let w = Work::new("ps5-install-pinned");
+    let reg = Registry::start(random(MIB), None);
+    let env = [("PS5_REGISTRY", reg.url.as_str()), ("PS5_INSTALL_PART", "/nonexistent")];
+    let dry = |digest: &str| run(&w, &env, &["install", &format!("ghcr.io/o/ps5-x-disk:latest@{digest}"), "--dry-run"]);
+    assert!(dry(&reg.with(|s| sha256(&s.manifest()))));
+    assert!(!dry(&format!("sha256:{}", "1".repeat(64))), "a manifest that is not the digest's");
+}

@@ -2,7 +2,7 @@
 use crate::config::{CONF, DATA_DIR};
 use crate::{log, sys};
 use ps5_platform::backend::Backend;
-use ps5_platform::filesystem::Filesystem;
+use ps5_platform::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_platform::root::M2_ROOT;
 use ps5_platform::{cmdline, conf};
 use std::path::PathBuf;
@@ -99,7 +99,22 @@ pub fn installer(conf: &str, target: InstallTarget) -> String {
     {
         text += &format!("runtime={r}\n");
     }
-    text
+    match conf::get(&text, "image").filter(|_| from_disk_image(&text)).and_then(crate::images::pinned_disk) {
+        Some(pinned) => with_image(&text, &pinned),
+        None => text,
+    }
+}
+
+/// Whether the installer makes the root from the disk image, as it reads filesystem= and backend=.
+fn from_disk_image(conf: &str) -> bool {
+    let fs = conf::get(conf, "filesystem").map_or(Ok(&EXT4), Filesystem::named);
+    let backend = conf::get(conf, "backend").map_or(Ok(Backend::default()), str::parse);
+    fs.ok().zip(backend.ok()).is_some_and(|(fs, backend)| is_disk_image(fs, backend))
+}
+
+fn with_image(conf: &str, image: &str) -> String {
+    let line = |l: &str| if l.starts_with("image=") { format!("image={image}\n") } else { format!("{l}\n") };
+    conf.lines().map(line).collect()
 }
 
 /// Whether a request from another device needs the code on the PS5 screen: lan_token=0 turns it off.
@@ -221,5 +236,16 @@ mod tests {
         assert_eq!(conf, "image=a\nwifi_ssid= my net \nwifi_psk=pass word  \n");
         assert_eq!(conf::get(&conf, "wifi_ssid"), Some(" my net "));
         assert_eq!(conf::get(&conf, "wifi_psk"), Some("pass word  "));
+    }
+
+    #[test]
+    fn pinned_only_for_a_disk_image_root() {
+        assert!(from_disk_image("image=a\n"));
+        assert!(from_disk_image("image=a\nfilesystem=ext4\nbackend=ostree\n"));
+        assert!(!from_disk_image("image=a\nfilesystem=btrfs\n"));
+        assert!(!from_disk_image("image=a\nbackend=composefs\n"));
+        assert!(!from_disk_image("image=a\nfilesystem=nonsense\n"));
+        let pinned = with_image("label=x\nimage=ghcr.io/o/ps5-a:latest\ntarget=m2\n", "ghcr.io/o/ps5-a-disk:latest@d");
+        assert_eq!(pinned, "label=x\nimage=ghcr.io/o/ps5-a-disk:latest@d\ntarget=m2\n");
     }
 }

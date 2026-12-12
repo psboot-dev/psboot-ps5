@@ -59,6 +59,21 @@ pub fn runtime() -> Result<String, String> {
     v["runtime"].as_str().map(str::to_string).ok_or_else(|| "the image list names no runtime".into())
 }
 
+/// image's disk image by the digest the list's `disks` names for `<name>:<tag>`, as
+/// `<prefix><name>-disk:<tag>@sha256:…`; None for an image the list names no digest for.
+pub fn pinned_disk(image: &str) -> Option<String> {
+    pin(&catalog().ok()?, image)
+}
+
+fn pin(list: &Value, image: &str) -> Option<String> {
+    let r = registry::Reference::parse(image).ok().filter(|r| r.digest.is_none())?;
+    let tag = r.tag.as_deref()?;
+    let repo = format!("{}/{}", r.registry, r.repository);
+    let name = repo.strip_prefix(list["prefix"].as_str()?)?;
+    let digest = list["disks"][format!("{name}:{tag}")].as_str()?;
+    registry::Reference::parse(&format!("{repo}-disk:{tag}@{digest}")).ok().map(|r| r.to_string())
+}
+
 /// bazzite, owner/ps5-bazzite or ghcr.io/owner/ps5-bazzite, with or without a tag. A name alone is the list's,
 /// ps5-bazzite too where its prefix ends in ps5-.
 pub fn normalize(r: &str) -> String {
@@ -141,5 +156,38 @@ pub fn list() -> Value {
         Some((_, v)) if !c.looking || v["error"].is_null() => v.clone(),
         _ if c.looking => json!({ "pending": true }),
         _ => json!({ "error": "cannot start a thread" }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_disks() {
+        let d = format!("sha256:{}", "a".repeat(64));
+        let list = json!({
+            "prefix": "ghcr.io/o/ps5-",
+            "disks": { "bazzite:latest": d, "fedora-kinoite:44": d, "bad:latest": "sha256:abc" },
+        });
+        let pinned = |image: &str| pin(&list, image);
+        assert_eq!(pinned("ghcr.io/o/ps5-bazzite:latest"), Some(format!("ghcr.io/o/ps5-bazzite-disk:latest@{d}")));
+        assert_eq!(pinned("ghcr.io/o/ps5-bazzite"), Some(format!("ghcr.io/o/ps5-bazzite-disk:latest@{d}")));
+        assert_eq!(
+            pinned("ghcr.io/o/ps5-fedora-kinoite:44"),
+            Some(format!("ghcr.io/o/ps5-fedora-kinoite-disk:44@{d}"))
+        );
+        for image in [
+            "ghcr.io/o/ps5-fedora-kinoite:43",
+            "ghcr.io/o/ps5-aurora:latest",
+            "ghcr.io/other/ps5-bazzite:latest",
+            "ghcr.io/o/ps5-bazzite-disk:latest",
+            &format!("ghcr.io/o/ps5-bazzite@{d}"),
+            "ghcr.io/o/ps5-bad:latest",
+            "not a reference",
+        ] {
+            assert_eq!(pinned(image), None, "{image}");
+        }
+        assert_eq!(pin(&json!({ "prefix": "ghcr.io/o/ps5-" }), "ghcr.io/o/ps5-bazzite:latest"), None);
     }
 }
