@@ -540,8 +540,9 @@ fn data_dir_boot() {
 
     eprintln!("=== /data/psboot.conf: what the page does not set stays ===");
     fs::create_dir_all(p("fs/data")).unwrap();
-    fs::write(p("fs/data/psboot.conf"), "# mine\nimage=ghcr.io/x/old\nmine=1\n").unwrap();
+    fs::write(p("fs/data/psboot.conf"), "# mine\nimage=ghcr.io/x/old\nmine=1\nwifi_psk=saved before\n").unwrap();
     assert_eq!(payload.json("status")["install"]["image"], "ghcr.io/x/old");
+    assert_eq!(payload.json("status")["install"]["wifi_psk"], false, "a passphrase in the file is not read");
     payload.post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
     assert_eq!(payload.json("status")["install"]["image"], ghcr("aurora"));
     payload.post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);
@@ -549,6 +550,8 @@ fn data_dir_boot() {
     assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
     assert_eq!(st["install"]["wifi_ssid"], "net");
     assert_eq!(st["install"]["wifi_psk"], true);
+    let saved = fs::read_to_string(p("fs/data/psboot.conf")).unwrap();
+    assert!(!saved.contains("wifi_psk") && !saved.contains("secret"), "the passphrase stays in memory: {saved}");
     assert!(payload.job("data-dir-boot", INSTALL));
     assert_eq!(payload.json("status")["installer"], true);
     assert!(read(&p("in/uboot-shim")) == read(&p(DATA).join(SHIM)));

@@ -320,7 +320,7 @@
         + (s.installer ? ' The installer is in ' + s.data_dir + ' already: saving changes the image it installs.' : '')
         + (i.dryrun ? ' Dry run is on (Advanced): it writes nothing.' : '');
     $('data-dir-boot').textContent = mode == 'keep' ? 'Get the boot files' : s.installer ? 'Save' : 'Get the installer';
-    $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts.' + (i.wifi_psk ? ' A password is saved; leave it empty to keep it.' : '');
+    $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts. The password is kept only in memory, until psboot quits' + (i.wifi_psk ? ': one is set; leave it empty to keep it.' : '.');
   }
 
   function reinstall() {
