@@ -1,6 +1,6 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
 use crate::loader::{self, Source};
-use crate::{Job, compat, data_dir_boot, disk, images};
+use crate::{Job, data_dir_boot, disk, images};
 use ps5_platform::{arg, cmdline};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -110,15 +110,14 @@ impl Linux {
         })
     }
 
-    /// The root and the entry; or [`arg::ROLLBACK`], with the menu a stage-1 from before that option shows instead
-    /// of booting the default one.
+    /// The root and the entry; or [`arg::ROLLBACK`], for which stage-1 shows the menu when there is no previous
+    /// deployment.
     fn start_args(&self) -> Result<String, String> {
-        let waits = compat::stage1_args(arg::MENU, &MENU_WAITS.to_string()).join(" ");
         if self.rollback {
-            return Ok(format!("{waits} {}=1", arg::ROLLBACK));
+            return Ok(format!("{}=1", arg::ROLLBACK));
         }
         if self.menu {
-            return Ok(waits);
+            return Ok(format!("{}={MENU_WAITS}", arg::MENU));
         }
         let (root, entry) = (self.root.as_str(), self.entry.as_str());
         let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
@@ -126,7 +125,7 @@ impl Linux {
         for (k, arg, v) in [("root", cmdline::ROOT, root), ("entry", arg::ENTRY, entry)] {
             match v.trim() {
                 "" => {}
-                v if ok(v) => out.extend(compat::stage1_args(arg, v)),
+                v if ok(v) => out.push(format!("{arg}={v}")),
                 v => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
             }
         }
