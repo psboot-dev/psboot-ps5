@@ -544,7 +544,8 @@ fn data_dir_boot() {
 
     eprintln!("=== /data/psboot.conf: what the page does not set stays ===");
     fs::create_dir_all(p("fs/data")).unwrap();
-    fs::write(p("fs/data/psboot.conf"), "# mine\nimage=ghcr.io/x/old\nmine=1\nwifi_psk=saved before\n").unwrap();
+    fs::write(p("fs/data/psboot.conf"), "# mine\nimage=ghcr.io/x/old\nmine=1\nwifi_psk=saved before\ntarget=usb\n")
+        .unwrap();
     assert_eq!(payload.json("status")["install"]["image"], "ghcr.io/x/old");
     assert_eq!(payload.json("status")["install"]["wifi_psk"], false, "a passphrase in the file is not read");
     payload.post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
@@ -563,6 +564,7 @@ fn data_dir_boot() {
     assert!(!p(DATA).join("initrd.img").exists(), "the loader starts what is where the UKI is");
     let conf = ps5.installer_conf(DATA);
     assert!(has(&conf, "image=ghcr.io/x/y:t") && has(&conf, "mine=1"));
+    assert!(has(&conf, "target=m2") && !has(&conf, "target=usb"), "the /data installer is for the M.2 SSD: {conf}");
     // The Wi-Fi goes to Linux in memory, never into a boot file.
     assert!(!conf.contains("wifi_") && !holds(&read(&p(DATA).join(UKI)), b"secret"));
     assert!(!conf.contains("x/old"));

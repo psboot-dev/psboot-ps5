@@ -77,10 +77,22 @@ pub fn install_conf() -> Result<(String, String), String> {
 /// [`crate::handoff`]).
 const NOT_FOR_INSTALLER: [&str; 4] = ["time", "wifi_ssid", "wifi_psk", "lan_token"];
 
-/// The installer's settings from the payload's, without the Wi-Fi.
-pub fn installer(conf: &str) -> String {
-    let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !NOT_FOR_INSTALLER.contains(&k.trim()));
+/// The disk the installer installs on, always named in its settings: it does not guess.
+#[derive(Clone, Copy)]
+pub enum InstallTarget {
+    M2,
+    Usb,
+}
+
+/// The installer's settings from the payload's, without the Wi-Fi, for `target`.
+pub fn installer(conf: &str, target: InstallTarget) -> String {
+    let ours = |k: &str| NOT_FOR_INSTALLER.contains(&k) || k == "target";
+    let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !ours(k.trim()));
     let mut text: String = conf.lines().filter(keep).map(|l| format!("{l}\n")).collect();
+    text += match target {
+        InstallTarget::M2 => "target=m2\n",
+        InstallTarget::Usb => "target=usb\n",
+    };
     // The installer knows no image list: the runtime the list's method is in, when the list names one.
     if conf::get(&text, "runtime").is_none()
         && let Ok(r) = crate::images::runtime()
