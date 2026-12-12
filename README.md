@@ -25,7 +25,8 @@ sudo stage1/build.sh out/initrd.img work/kmod/lib/modules/<version>   # or none
 
 CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commit, `pr-<n>`): `bzImage`,
 `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the installer
-after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install` and `psbootctl`.
+after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install`, `psbootctl` and
+`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them).
 An image list's OS kernel is its own; psboot's needs nothing from it.
 
 An image ships `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in `/usr/libexec/ps5/`,
@@ -33,7 +34,7 @@ An image ships `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` i
 the next deployment's, and `psbootctl --graceful update /usr/lib/ps5boot/psboot.efi` at every boot puts a newer
 one on the ESP (or the USB drive's FAT), never an older one, as systemd-boot-update.service does.
 
-Beside `initrd.img`: `ps5boot`, `psbootctl`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
+Beside `initrd.img`: `ps5boot`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
 
 `ps5boot`'s `display-debug` feature, off by default, adds the display register dump and traces:
