@@ -29,9 +29,8 @@ fn with_param(args: &str, param: &str) -> Option<String> {
     Some(args)
 }
 
-/// `reboot psboot-shim`: through the FAT's shim (psboot's uboot-shim), U-Boot and psboot.efi as a cold
-/// boot from the loader goes, with the display off first, also without a cmdline.txt there: tests the shim without
-/// the PS5 OS.
+/// `reboot psboot-shim`: the FAT's uboot-shim, U-Boot and psboot.efi as at a cold boot, the display off first: tests
+/// the shim without the PS5 OS.
 const SHIM: &str = "psboot-shim";
 
 /// The targets a shutdown ends in.

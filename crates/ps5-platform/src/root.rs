@@ -13,7 +13,8 @@ pub const USB_FAT: &str = "ps5boot";
 /// What the payload leaves at the start of a USB drive's root for the installer in stage-1: no file system.
 pub const PENDING: &[u8] = b"ps5-install: Linux installs the root here at its next start\n";
 
-/// Paths relative to a root.
+// Paths relative to a root.
+
 /// psboot as an image ships it, from psboot-ps5's ps5boot: the UKI of psboot's kernel and stage-1, with U-Boot
 /// (uboot-shim) beside it.
 pub const PSBOOT_EFI: &str = "usr/lib/ps5boot/psboot.efi";

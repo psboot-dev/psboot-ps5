@@ -59,10 +59,8 @@ fn same_kernel(theirs: &str, release: &str, version: &str) -> bool {
     theirs.strip_prefix(release).is_some_and(|r| r.starts_with(" (")) && theirs.ends_with(version)
 }
 
-/// In stage-1 from /data, which Linux cannot update: boots the M.2 SSD ESP's UKI when its stage-1 is from a later
-/// build, or the same with another kernel. The payload says where the loader took the boot files from when the
-/// page picked it (psboot.ps5.from=usb or data_dir); else the loader looks on USB drives first, so it started /data's
-/// when none has boot files. Returns when it does not.
+/// In stage-1 from /data (psboot.ps5.from=data_dir, or no USB drive with boot files): boots the M.2 SSD ESP's UKI
+/// when its stage-1 is from a later build, or the same with another kernel. Returns when it does not.
 pub fn boot_newer() {
     let off = psboot_core::option("ps5.chain").as_deref().and_then(psboot_core::boolean) == Some(false);
     let chained = psboot_core::kernel_cmdline().split_whitespace().any(|a| a == CHAINED);

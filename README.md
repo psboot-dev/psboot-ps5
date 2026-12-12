@@ -24,8 +24,9 @@ sudo stage1/build.sh out/initrd.img work/kmod/lib/modules/<version>   # or none
 ```
 
 CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commit, `pr-<n>`): `bzImage`,
-`initrd.img`, `install.img`, `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install` and `psbootctl`. An image
-list's OS kernel is its own; psboot's needs nothing from it.
+`initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the installer
+after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install` and `psbootctl`.
+An image list's OS kernel is its own; psboot's needs nothing from it.
 
 An image ships `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in `/usr/libexec/ps5/`,
 `ps5-install` and `psbootctl` in `/usr/bin/`. The installer writes the boot files from there, a warm reboot starts
@@ -46,8 +47,9 @@ its `/usr/libexec/ps5-install/method install --image IMAGE --part PART [--esp ES
 BACKEND --label LABEL [-- ARGS]` makes the file systems, mounts the root on `/target`, installs the image and
 writes the installed tree's path to `/run/ps5-install/tree`. `ps5-install` labels the root last and writes the
 boot files. `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands.
-The PS5_INSTALL_ settings reach the method. The runtime comes from the settings (`runtime=`), `PS5_INSTALL_RUNTIME`, the running image's `/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME`
-at build time.
+The PS5_INSTALL_ settings reach the method. The runtime comes from the settings (`runtime=`), the environment's
+`PS5_INSTALL_RUNTIME`, the running image's `/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME` as it was when
+`ps5-install` was built.
 
 ## psboot's version
 
