@@ -1,0 +1,3 @@
+# ps5-linux-loader at the commit loader/*.patch apply to; bumped by hand. Read by fetch.sh and loader.yml.
+UPSTREAM=ps5-linux/ps5-linux-loader
+LOADER_REF=14276a7bdbd735c3b87dcd80a7deabbf351aa0b3

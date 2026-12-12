@@ -21,8 +21,9 @@ build time or when it runs): `prefix` (what the names go after, e.g. `ghcr.io/<o
 Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory),
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).
 
-Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk):
-`PSBOOT_LOADER=ps5-linux-loader.elf ./build.sh`; without it the payload downloads the loader from Pages and runs it
-only if its sha256 is `PSBOOT_LOADER_SHA256` at build time.
+Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk): `./build.sh`
+builds ps5-linux-loader at `loader/upstream`'s commit with `loader/*.patch`, and the payload with it built in. A
+payload built without `PSBOOT_LOADER` downloads the loader from Pages and runs it only if its sha256 is
+`PSBOOT_LOADER_SHA256` at build time.
 
 Test on a Linux host: `./deps.sh && cargo test` (needs `cpio`, `zstd`, `mke2fs`, `sfdisk`, `mkfs.vfat`, `mcopy`).
