@@ -28,6 +28,8 @@ const LOG: u64 = uboot_shim::SCRATCH;
 const LOG_SIZE: u64 = uboot_shim::SCRATCH_SIZE;
 /// BAR5's size, in dwords.
 const REGS: usize = 0x2_0000;
+/// uboot-shim's bootargs buffer: at most 2047 bytes and their NUL (its cmdline()).
+const CMDLINE_MAX: usize = 2048;
 
 /// The loader's command line.
 unsafe fn cmdline(bp: u64) -> &'static [u8] {
@@ -52,7 +54,7 @@ pub unsafe fn wanted(bp: u64) -> bool {
 /// Adds the words to the kernel's command line, as uboot-shim hands it to U-Boot, unless their keys are there.
 unsafe fn kernel_args(words: &[&[u8]]) {
     let (cl, n) = (rd::<u64>(bda::CMDLINE), rd::<u64>(bda::CMDLINE + 8));
-    let line = core::slice::from_raw_parts_mut(cl as *mut u8, 2048);
+    let line = core::slice::from_raw_parts_mut(cl as *mut u8, CMDLINE_MAX);
     let n = crate::args::with_words(line, n as usize, words);
     line[n] = 0;
     wr(bda::CMDLINE + 8, n as u64);

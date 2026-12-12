@@ -65,6 +65,14 @@ mod tests {
     }
 
     #[test]
+    fn room_for_the_nul() {
+        let mut b = *b"0123456789......";
+        assert_eq!(super::with_words(&mut b, 10, &[b"abcde"]), 10);
+        assert_eq!(super::with_words(&mut b, 10, &[b"abcd"]), 15);
+        assert_eq!(&b[..15], b"0123456789 abcd");
+    }
+
+    #[test]
     fn words_before_dashes() {
         assert_eq!(add("", &["quiet", "a=1"]), "quiet a=1");
         assert_eq!(add("x y=2", &["quiet", "a=1"]), "x y=2 quiet a=1");
