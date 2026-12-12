@@ -13,7 +13,7 @@ use ps5_registry::{disk, find_layer};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, Stdio, exit};
@@ -32,13 +32,16 @@ const SYSLOG_ACTION_READ_ALL: libc::c_int = 3;
 const SYSLOG_ACTION_SIZE_BUFFER: libc::c_int = 10;
 /// The time in unix seconds, which the payload puts at the root of the initramfs it hands over.
 const TIME: &str = "/ps5-install.time";
-/// For serve-log, its own process: the token a POST needs, the page's cancel request and the step the install
+/// For serve-log, its own process: the token every request needs, the page's cancel request and the step the install
 /// is in when that step writes to the disk.
 const TOKEN: &str = "/run/ps5-install.token";
 const CANCEL: &str = "/run/ps5-install.cancel";
 const STEP: &str = "/run/ps5-install.step";
 const TOKEN_LEN: usize = 8;
 const TOKEN_CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+const REQUEST_HEAD_MAX: u64 = 8192;
+const FORBIDDEN: &str = "403 Forbidden";
+const NO_TOKEN: &str = "<!doctype html><p>Open the address the TV shows, with its token after ?token=.";
 /// After a wrong token: guessing one takes long.
 const BAD_TOKEN_DELAY: Duration = Duration::from_secs(1);
 
@@ -101,8 +104,8 @@ pub fn run(root: &str) -> Res {
         log(&format!("progress: {url}"));
         // On the TV only: the log is on the page.
         match new_token() {
-            Ok(t) => println!("ps5-install: progress page, to cancel or restart: {url}?token={t}"),
-            Err(e) => log(&format!("{TOKEN}: {e}; the page cannot cancel or restart")),
+            Ok(t) => println!("ps5-install: progress page: {url}?token={t}"),
+            Err(e) => log(&format!("{TOKEN}: {e}; no progress page")),
         }
     }
     if dry {
@@ -133,14 +136,25 @@ fn destination(conf: &str) -> Res<Box<dyn Target>> {
     }
 }
 
-/// A new token for the page's buttons, readable by root only.
+/// A new token for the progress page, readable by root only.
 fn new_token() -> Res<String> {
-    let mut b = [0u8; TOKEN_LEN];
-    File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| e.to_string())?;
-    let t: String = b.iter().map(|&c| TOKEN_CHARS[c as usize % TOKEN_CHARS.len()] as char).collect();
+    let mut random = File::open("/dev/urandom").map_err(|e| e.to_string())?;
+    let mut bytes = std::iter::from_fn(|| {
+        let mut b = [0u8];
+        random.read_exact(&mut b).ok().map(|_| b[0])
+    });
+    let t = token_from(&mut bytes).ok_or("/dev/urandom ran out")?;
     let _ = fs::create_dir_all("/run");
     write_private(TOKEN, &t).map_err(|e| e.to_string())?;
     Ok(t)
+}
+
+/// TOKEN_LEN of TOKEN_CHARS, each as likely: bytes past the last whole multiple of their count are drawn again.
+fn token_from(random: &mut impl Iterator<Item = u8>) -> Option<String> {
+    let n = TOKEN_CHARS.len();
+    let fair = 256 - 256 % n;
+    let mut fair_bytes = random.filter(|&b| (b as usize) < fair);
+    (0..TOKEN_LEN).map(|_| fair_bytes.next().map(|b| TOKEN_CHARS[b as usize % n] as char)).collect()
 }
 
 /// A safe point between steps: stops the install when the page asked to.
@@ -211,7 +225,17 @@ fn token(query: &str) -> Option<String> {
     query.split('&').any(|kv| kv.strip_prefix("token=") == Some(t.as_str())).then_some(t)
 }
 
-fn page(path: &str, token: Option<&str>) -> (&'static str, Vec<u8>) {
+/// A Host that is an address or localhost: a page under another name (DNS rebinding) gets nothing.
+fn host_ok(host: Option<&str>) -> bool {
+    let Some(host) = host.map(str::trim) else { return false };
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').map_or("", |(a, _)| a),
+        None => host.rsplit_once(':').map_or(host, |(h, _)| h),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<IpAddr>().is_ok()
+}
+
+fn page(path: &str, token: &str) -> (&'static str, Vec<u8>) {
     let text = |f: &str| String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).replace('\r', "\n");
     match path {
         "/log.txt" => ("text/plain", text(LOG).into_bytes()),
@@ -219,21 +243,14 @@ fn page(path: &str, token: Option<&str>) -> (&'static str, Vec<u8>) {
         _ => {
             let (last, kernel) = (tail(&text(LOG), PAGE_LOG_LINES), tail(&kernel_log(), PAGE_KERNEL_LINES));
             let running = !installers().is_empty();
-            let buttons = match token {
-                None => "<p>To cancel or restart, open the address the TV shows, with its token.</p>".to_string(),
-                Some(t) => {
-                    let cancel = match (running, Path::new(CANCEL).exists()) {
-                        (true, false) => {
-                            format!("<button formaction=\"cancel?token={t}\">Cancel the install</button> ")
-                        }
-                        _ => String::new(),
-                    };
-                    format!(
-                        "<form method=\"post\">{cancel}\
-                         <button formaction=\"reboot?token={t}\">Restart into the PS5 OS</button></form>"
-                    )
-                }
+            let cancel = match (running, Path::new(CANCEL).exists()) {
+                (true, false) => format!("<button formaction=\"cancel?token={token}\">Cancel the install</button> "),
+                _ => String::new(),
             };
+            let buttons = format!(
+                "<form method=\"post\">{cancel}\
+                 <button formaction=\"reboot?token={token}\">Restart into the PS5 OS</button></form>"
+            );
             let cancelling = match (running && Path::new(CANCEL).exists(), fs::read_to_string(STEP)) {
                 (false, _) => String::new(),
                 (true, Ok(step)) => format!("<p>Cancelling: the install stops after {}.</p>", tail(&step, 1)),
@@ -243,7 +260,8 @@ fn page(path: &str, token: Option<&str>) -> (&'static str, Vec<u8>) {
                 "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\">\
                  <title>PS5 Linux install</title><pre>{last}</pre>{cancelling}{buttons}\
                  <h3>Kernel</h3><pre>{kernel}</pre>\
-                 <p><a href=\"log.txt\">whole log</a> · <a href=\"kernel.txt\">kernel log</a></p>"
+                 <p><a href=\"log.txt?token={token}\">whole log</a> · \
+                 <a href=\"kernel.txt?token={token}\">kernel log</a></p>"
             );
             ("text/html", html.into_bytes())
         }
@@ -294,13 +312,44 @@ fn reboot() {
     }
 }
 
+/// The request line and the Host header; None for a request that does not end its head within the limit.
+fn request_head(mut r: impl BufRead) -> Option<(String, Option<String>)> {
+    let mut line = String::new();
+    r.read_line(&mut line).ok()?;
+    let mut host = None;
+    loop {
+        let mut h = String::new();
+        if r.read_line(&mut h).ok()? == 0 {
+            return None;
+        }
+        let h = h.trim_end();
+        if h.is_empty() {
+            return Some((line.trim_end().to_string(), host));
+        }
+        if let Some((k, v)) = h.split_once(':')
+            && k.eq_ignore_ascii_case("host")
+        {
+            host = Some(v.trim().to_string());
+        }
+    }
+}
+
+fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &[u8]) {
+    let head =
+        format!("HTTP/1.0 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\r\n", body.len());
+    let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(body));
+}
+
 pub fn serve_log() -> Res {
     let l = TcpListener::bind(("0.0.0.0", PORT)).map_err(|e| format!("port {PORT}: {e}"))?;
     for mut s in l.incoming().flatten() {
         let _ = s.set_read_timeout(Some(CLIENT_TIMEOUT));
         let _ = s.set_write_timeout(Some(CLIENT_TIMEOUT));
-        let mut line = String::new();
-        if BufReader::new(&s).read_line(&mut line).is_err() {
+        let Some((line, host)) = request_head(BufReader::new((&s).take(REQUEST_HEAD_MAX))) else {
+            continue;
+        };
+        if !host_ok(host.as_deref()) {
+            reply(&mut s, FORBIDDEN, "text/plain", b"");
             continue;
         }
         let mut w = line.split(' ');
@@ -310,11 +359,11 @@ pub fn serve_log() -> Res {
         if token.is_none() && (method == "POST" || query.contains("token=")) {
             sleep(BAD_TOKEN_DELAY);
         }
+        let Some(t) = token else {
+            reply(&mut s, FORBIDDEN, "text/html", if method == "POST" { b"" } else { NO_TOKEN.as_bytes() });
+            continue;
+        };
         if method == "POST" {
-            let Some(t) = token else {
-                let _ = s.write_all(b"HTTP/1.0 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
-                continue;
-            };
             let head = format!("HTTP/1.0 303 See Other\r\nLocation: /?token={t}\r\nContent-Length: 0\r\n\r\n");
             let _ = s.write_all(head.as_bytes());
             let _ = s.flush();
@@ -325,10 +374,8 @@ pub fn serve_log() -> Res {
             }
             continue;
         }
-        let (kind, body) = page(path, token.as_deref());
-        let head =
-            format!("HTTP/1.0 200 OK\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\r\n", body.len());
-        let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
+        let (kind, body) = page(path, &t);
+        reply(&mut s, "200 OK", kind, &body);
     }
     Ok(())
 }
@@ -346,5 +393,43 @@ mod tests {
         for conf in ["image=x\n", "image=x\ntarget=\n", "image=x\ntarget=M2\n", "target=sda\n"] {
             assert!(name(conf).is_err_and(|e| e.contains("update the payload")), "{conf}");
         }
+    }
+
+    #[test]
+    fn every_token_character_is_as_likely() {
+        let mut counts = [0usize; 256];
+        let mut all = (0..=255u8).cycle().take(256 * TOKEN_LEN);
+        while let Some(t) = token_from(&mut all) {
+            t.bytes().for_each(|c| counts[c as usize] += 1);
+        }
+        let used: Vec<usize> = counts.into_iter().filter(|&n| n > 0).collect();
+        assert_eq!(used.len(), TOKEN_CHARS.len());
+        assert!(used.iter().all(|&n| n == used[0]), "{used:?}");
+        // Bytes from 248 on are drawn again; none left: no token.
+        let mut high = [248u8, 255, 0, 30, 31].into_iter().chain(std::iter::repeat_n(1, TOKEN_LEN - 3));
+        assert_eq!(token_from(&mut high).as_deref(), Some("a9abbbbb"));
+        assert_eq!(token_from(&mut [1u8; TOKEN_LEN - 1].into_iter()), None);
+    }
+
+    #[test]
+    fn only_addresses_as_host() {
+        for h in
+            ["192.168.0.10:8085", "192.168.0.10", "127.0.0.1:8085", "[fe80::1]:8085", "localhost:8085", "LOCALHOST"]
+        {
+            assert!(host_ok(Some(h)), "{h}");
+        }
+        for h in ["evil.example:8085", "evil.example", "192.168.0.10.nip.io", "[fe80::1", "", ":8085"] {
+            assert!(!host_ok(Some(h)), "{h}");
+        }
+        assert!(!host_ok(None));
+    }
+
+    #[test]
+    fn request_head() {
+        let head = |r: &[u8]| super::request_head(r);
+        let (line, host) = head(b"GET /?token=x HTTP/1.1\r\nhOsT:  10.0.0.2:8085 \r\nAccept: */*\r\n\r\n").unwrap();
+        assert_eq!((line.as_str(), host.as_deref()), ("GET /?token=x HTTP/1.1", Some("10.0.0.2:8085")));
+        assert_eq!(head(b"GET / HTTP/1.0\r\n\r\n").unwrap().1, None);
+        assert!(head(b"GET / HTTP/1.0\r\nHost: 10.0.0.2\r\n").is_none());
     }
 }
