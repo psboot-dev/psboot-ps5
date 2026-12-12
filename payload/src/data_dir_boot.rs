@@ -1,6 +1,6 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
 use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI};
-use crate::settings::{self, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
+use crate::settings::{self, InstallTarget, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
 use ps5_platform::conf::{INSTALL, get};
 use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
@@ -102,7 +102,7 @@ pub fn refresh_settings() -> Result<(), String> {
     let Ok(uki) = std::fs::read(data_dir().join(UKI)) else { return Ok(()) };
     let Some((old, rest)) = split_settings(&uki) else { return Ok(()) };
     let (conf, _) = install_conf()?;
-    let text = settings::installer(&conf);
+    let text = settings::installer(&conf, InstallTarget::M2);
     let cmdline = std::fs::read_to_string(data_dir().join(CMDLINE_TXT)).ok();
     let fit = with_label(cmdline.as_deref().unwrap_or(DEFAULT_CMDLINE));
     let cmdline = cmdline.unwrap_or_default();
@@ -166,7 +166,7 @@ pub fn behind() -> bool {
 pub fn follow() -> Result<(), String> {
     let r = get(&conf(), "boot").unwrap_or("").to_string();
     let files = boot_files(&r)?;
-    let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
+    let installer = waiting_installer()?;
     update_in(&data_dir(), &files, installer)?;
     note(&r);
     log(&format!("updated the boot files in {}", data_dir().display()));
@@ -183,7 +183,7 @@ pub fn update(r: &str) -> Result<(), String> {
         places += 1;
     }
     if has_boot_files(&data_dir()) {
-        let installer = has_installer().then(|| install_conf().map(|c| settings::installer(&c.0))).transpose()?;
+        let installer = waiting_installer()?;
         update_in(&data_dir(), &files, installer)?;
         note(r);
         log(&format!("updated the boot files in {}", data_dir().display()));
@@ -205,6 +205,11 @@ pub fn has_installer() -> bool {
     std::fs::read(data_dir().join(UKI)).is_ok_and(|b| split_settings(&b).is_some())
 }
 
+/// The settings for the installer waiting in /data, from /data/psboot.conf; None: none waits there.
+fn waiting_installer() -> Result<Option<String>, String> {
+    has_installer().then(|| install_conf().map(|c| settings::installer(&c.0, InstallTarget::M2))).transpose()
+}
+
 /// What the boot files in /data start on the M.2 SSD.
 #[derive(Clone, Copy)]
 pub enum M2 {
@@ -220,7 +225,7 @@ pub fn run(m2: M2) -> Result<(), String> {
     let (image, fit): (_, fn(&str) -> String) = match m2 {
         M2::Install => {
             let (conf, image) = install_conf()?;
-            write(UKI, &[&installer(&files, settings::installer(&conf).as_bytes())])?;
+            write(UKI, &[&installer(&files, settings::installer(&conf, InstallTarget::M2).as_bytes())])?;
             (Some(image), with_label)
         }
         M2::Keep => {
