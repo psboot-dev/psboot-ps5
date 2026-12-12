@@ -16,24 +16,23 @@ pub enum Fat {
 }
 
 pub struct Config {
-    /// PS5_INSTALL_CONF: the settings `auto` follows.
+    /// The settings `auto` follows.
     pub settings: PathBuf,
-    /// PS5_INSTALL_SYS: where the block devices are listed.
+    /// Where the block devices are listed.
     pub sys_block: PathBuf,
-    /// PS5_INSTALL_NET: an interface that is up already; `auto` skips Wi-Fi and DHCP.
+    /// An interface that is up already; `auto` skips Wi-Fi and DHCP.
     pub net: Option<String>,
-    /// PS5_INSTALL_DISK: the M.2 SSD.
+    /// The M.2 SSD.
     pub disk: Option<String>,
-    /// PS5_INSTALL_PART: the partition `install` writes, instead of the M.2 SSD's.
+    /// The partition `install` writes, instead of the M.2 SSD's.
     pub part: Option<String>,
-    /// PS5_INSTALL_EFI: a directory, or `none`.
+    /// Where the boot files go.
     pub fat: Fat,
-    /// PS5_INSTALL_RUNTIME, else the running image's [`ps5_platform::root::RUNTIME`], else PS5_INSTALL_RUNTIME at
-    /// build time: the image list's runtime, for roots the disk image does not make.
+    /// The image list's runtime, for roots the disk image does not make.
     pub runtime: Option<String>,
-    /// PS5_INSTALL_METHOD_ARGS: more arguments for the runtime's method, after `--`.
+    /// More arguments for the runtime's method, after `--`.
     pub method_args: Vec<String>,
-    /// PS5_INSTALL_ESP=0: `init` without the ESP, as older versions did (the migration test).
+    /// `init` without the ESP, as older versions did (the migration test).
     pub init_esp: bool,
 }
 
