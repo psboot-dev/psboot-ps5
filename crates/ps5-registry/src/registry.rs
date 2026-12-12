@@ -16,7 +16,7 @@ pub(crate) fn agent() -> &'static ureq::Agent {
         let mut c = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(20)))
             .timeout_recv_response(Some(Duration::from_secs(30)));
-        if let Some(pem) = std::env::var_os("PS5_REGISTRY_CA").and_then(|p| std::fs::read(p).ok()) {
+        if let Some(pem) = crate::test_hook("PS5_REGISTRY_CA").and_then(|p| std::fs::read(p).ok()) {
             let certs = ureq::tls::parse_pem(&pem)
                 .filter_map(|i| match i {
                     Ok(ureq::tls::PemItem::Certificate(c)) => Some(c),
@@ -52,7 +52,7 @@ pub(crate) struct Repo {
 
 impl Repo {
     fn of(r: &Reference) -> Repo {
-        let endpoint = std::env::var("PS5_REGISTRY").unwrap_or_else(|_| match r.registry.as_str() {
+        let endpoint = crate::test_hook("PS5_REGISTRY").unwrap_or_else(|| match r.registry.as_str() {
             "docker.io" => "https://registry-1.docker.io".into(),
             h => format!("https://{h}"),
         });

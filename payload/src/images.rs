@@ -6,11 +6,10 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// The image list's URL: PSBOOT_CATALOG, else PSBOOT_CATALOG at build time (the repository's CATALOG variable).
+/// The image list's URL: PSBOOT_CATALOG (tests), else PSBOOT_CATALOG at build time (the repository's CATALOG variable).
 fn catalog_url() -> Result<String, String> {
     let built = option_env!("PSBOOT_CATALOG").map(String::from);
-    std::env::var("PSBOOT_CATALOG")
-        .ok()
+    registry::test_hook("PSBOOT_CATALOG")
         .or(built)
         .filter(|u| !u.is_empty())
         .ok_or("no image list (PSBOOT_CATALOG)".into())

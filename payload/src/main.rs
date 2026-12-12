@@ -49,11 +49,11 @@ pub fn ps5boot(tag: Option<&str>) -> String {
     format!("ghcr.io/{}/ps5boot:{tag}", repo().0)
 }
 
-/// A file on the Pages site: PSBOOT_SITE, else PSBOOT_SITE at build time (loader.yml's, a custom domain where
+/// A file on the Pages site: PSBOOT_SITE (tests), else PSBOOT_SITE at build time (loader.yml's, a custom domain where
 /// Pages has one), else <owner>.github.io/<repo>.
 pub fn site(file: &str) -> String {
     let built = option_env!("PSBOOT_SITE").filter(|s| !s.is_empty()).map(String::from);
-    let base = std::env::var("PSBOOT_SITE").ok().or(built).unwrap_or_else(|| {
+    let base = registry::test_hook("PSBOOT_SITE").or(built).unwrap_or_else(|| {
         let (owner, name) = repo();
         format!("https://{owner}.github.io/{name}")
     });
@@ -135,7 +135,7 @@ pub fn log(msg: &str) {
 }
 
 pub fn sys(path: &str) -> PathBuf {
-    match std::env::var_os("PSBOOT_FS") {
+    match registry::test_hook("PSBOOT_FS") {
         Some(root) => PathBuf::from(root).join(path.trim_start_matches('/')),
         None => PathBuf::from(path),
     }
@@ -187,7 +187,7 @@ static PORT_IN_USE: OnceLock<u16> = OnceLock::new();
 
 /// The page's port: PORT, or PSBOOT_PORT (tests: 0 for a free one); once it listens, the one it got.
 pub fn port() -> u16 {
-    let want = || std::env::var("PSBOOT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+    let want = || registry::test_hook("PSBOOT_PORT").and_then(|p| p.parse().ok()).unwrap_or(PORT);
     PORT_IN_USE.get().copied().unwrap_or_else(want)
 }
 
