@@ -6,13 +6,17 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// The image list's URL: PSBOOT_CATALOG (tests), else PSBOOT_CATALOG at build time (the repository's CATALOG variable).
-fn catalog_url() -> Result<String, String> {
-    let built = option_env!("PSBOOT_CATALOG").map(String::from);
-    registry::test_hook("PSBOOT_CATALOG")
-        .or(built)
-        .filter(|u| !u.is_empty())
-        .ok_or("no image list (PSBOOT_CATALOG)".into())
+/// The image list: PSBOOT_CATALOG (tests, whose stand-in serves http), else over https only from PSBOOT_CATALOG at
+/// build time (the repository's CATALOG variable).
+fn read_catalog() -> Result<(String, Vec<u8>), String> {
+    let nonempty = |u: &String| !u.is_empty();
+    if let Some(url) = registry::test_hook("PSBOOT_CATALOG").filter(nonempty) {
+        return registry::get_bytes(&url).map(|b| (url, b));
+    }
+    let url = option_env!("PSBOOT_CATALOG").map(String::from).filter(nonempty);
+    let url = url.ok_or("no image list (PSBOOT_CATALOG)")?;
+    let body = registry::get_https(&url).map_err(|e| format!("{e} (the image list is read over https only)"))?;
+    Ok((url, body))
 }
 
 static CATALOG: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
@@ -27,8 +31,8 @@ fn catalog() -> Result<Value, String> {
     {
         return Ok(v.clone());
     }
-    let url = catalog_url()?;
-    let all: Value = serde_json::from_slice(&registry::get_bytes(&url)?).map_err(|e| format!("{url}: {e}"))?;
+    let (url, body) = read_catalog()?;
+    let all: Value = serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))?;
     let v = all.get(PLATFORM).filter(|v| v.is_object()).ok_or(format!("{url} has no {PLATFORM} images"))?.clone();
     *CATALOG.lock().unwrap() = Some((Instant::now(), v.clone()));
     Ok(v)

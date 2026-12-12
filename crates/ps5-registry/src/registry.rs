@@ -31,8 +31,23 @@ pub(crate) fn agent() -> &'static ureq::Agent {
 }
 
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    read_url(url, false)
+}
+
+/// As [`get_bytes`], refusing a URL or a redirect that is not https.
+pub fn get_https(url: &str) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("{url}: not https"));
+    }
+    read_url(url, true)
+}
+
+fn read_url(url: &str, https_only: bool) -> Result<Vec<u8>, String> {
     agent()
         .get(url)
+        .config()
+        .https_only(https_only)
+        .build()
         .call()
         .and_then(|mut r| r.body_mut().with_config().limit(64 << 20).read_to_vec())
         .map_err(|e| format!("{url}: {e}"))
@@ -369,6 +384,19 @@ mod tests {
         let c = challenges("Negotiate abc==, Bearer realm=\"x\"");
         assert_eq!(c.last().unwrap(), &("Bearer".into(), vec![p("realm", "x")]));
         assert!(challenges("").is_empty() && challenges(" , =").is_empty());
+    }
+
+    #[test]
+    fn https_only() {
+        for url in ["http://127.0.0.1:1/catalog.json", "HTTP://x/c", "ftp://x/c", "catalog.json"] {
+            assert!(get_https(url).unwrap_err().contains("not https"), "{url}");
+        }
+        // ureq checks each redirect's URL the same way, before it connects.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/catalog.json", server.local_addr().unwrap());
+        assert!(read_url(&url, true).unwrap_err().contains("https only"));
+        server.set_nonblocking(true).unwrap();
+        assert!(server.accept().is_err(), "connected over http");
     }
 
     #[test]
