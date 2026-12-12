@@ -10,6 +10,9 @@ on:
     outputs:
       run:
         value: ${{ jobs.changes.outputs.run }}
+      paths:
+        description: the globs as given, for the caller's other jobs
+        value: ${{ jobs.changes.outputs.paths }}
 
 jobs:
   changes:
@@ -18,6 +21,7 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.c.outputs.run }}
+      paths: ${{ inputs.paths }}
     steps:
       - id: c
         env:
