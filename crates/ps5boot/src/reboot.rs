@@ -76,14 +76,11 @@ fn next_boot() -> (Option<(PathBuf, PathBuf)>, Option<next::Next>) {
 
 /// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
 pub fn fat_dir() -> PathBuf {
-    match crate::test_hook("PS5BOOT_EFI") {
-        Some(b) => PathBuf::from(b),
-        None => ["/boot/efi", "/boot"]
-            .into_iter()
-            .map(PathBuf::from)
-            .find(|b| boot_files(b).is_some())
-            .unwrap_or("/boot/efi".into()),
-    }
+    ["/boot/efi", "/boot"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|b| boot_files(b).is_some())
+        .unwrap_or("/boot/efi".into())
 }
 
 /// Reboots kexec into stage-1, so they stay in Linux; `reboot ps5` is a firmware reboot, back to the

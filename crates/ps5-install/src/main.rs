@@ -21,7 +21,7 @@ Options:
   --filesystem ext4|btrfs|xfs   install: the root's file system (default ext4)
   --label NAME                  install: the root's label (default ps5root-m2)
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
-  Roots but ext4 on ostree come from the image list's runtime (PS5_INSTALL_RUNTIME).
+  Roots but ext4 on ostree come from the image list's runtime.
   -h, --help                    show this";
 
 /// sysexits.h's EX_USAGE. Not 2, which `auto` exits with for stage-1 to reboot.
