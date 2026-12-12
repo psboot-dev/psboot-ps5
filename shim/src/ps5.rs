@@ -1,7 +1,6 @@
-//! psboot's uboot-shim for the PS5: no COM1, no PIT, and nothing on screen
-//! before the OS's amdgpu, so U-Boot and psboot-stub show their steps on the
-//! power LED. Their hook is icc_led, which sends the Salina (104d:9107) the
-//! ICC message of Linux's ps5_led_set_raw.
+//! psboot's uboot-shim for the PS5: no COM1 and no PIT, so U-Boot and
+//! psboot-stub show their steps on the power LED. Their hook is icc_led, which
+//! sends the Salina (104d:9107) the ICC message of Linux's ps5_led_set_raw.
 //! It lights the screen first: display.rs.
 
 use crate::{bgrt, display};
