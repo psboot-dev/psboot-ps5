@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 const WIFI_FW: (&str, &str) = ("lib/nxp/pcieuartiw620_combo_v1.bin", "lib/firmware/nxp/pcieuartiw620_combo_v1.bin");
-/// The pairings as ps5-linux-loader's export names them, at the archive's root.
+/// Where loaders before this one left the pairings, next to the boot files.
 pub const BT_SYNC: &str = "ps5-bt-sync.json";
 const VIOLA: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
 
@@ -109,23 +109,14 @@ fn connection(devices: &[Value]) -> Vec<u8> {
     out
 }
 
-/// ps5-bt-sync.json as ps5-linux-loader writes it, for the OS's ps5-bt-sync.
-fn bt_sync(devices: &[Value], skipped: usize) -> Vec<u8> {
-    let v = json!({ "version": 2, "adapter": null, "devices": devices, "skipped": skipped });
-    let mut out = serde_json::to_vec(&v).unwrap();
-    out.push(b'\n');
-    out
-}
-
 /// The archive for boot files in `dir`, after the firmware dump there, with the pairings for stage-1.
 /// `from_data_dir`: they are on /data, which Linux cannot read, so the Wi-Fi firmware goes in too.
 pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
-    let pairings = pairings();
-    let devices = pairings.as_ref().map_or(&[][..], |(d, _)| d);
-    let mut files: Vec<(String, u32, Vec<u8>)> = vec![];
-    if let Some((devices, skipped)) = &pairings {
-        files.push((BT_SYNC.into(), 0o100600, bt_sync(devices, *skipped)));
+    let (devices, skipped) = pairings().unwrap_or_default();
+    if skipped > 0 {
+        crate::log(&format!("{skipped} Bluetooth pairings in the PS5 OS's registry make no sense: left out"));
     }
+    let mut files: Vec<(String, u32, Vec<u8>)> = vec![];
     if from_data_dir && let Some(b) = read(dir, WIFI_FW.0, 4 << 20) {
         files.push((WIFI_FW.1.into(), 0o100644, b));
     }
@@ -135,7 +126,7 @@ pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
     // Linux on the PS5 has no clock before the network, and the installer's TLS needs one.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     files.push(("ps5-install.time".into(), 0o100644, format!("{now}\n").into_bytes()));
-    files.push(("psboot/connection.json".into(), 0o100600, connection(devices)));
+    files.push(("psboot/connection.json".into(), 0o100600, connection(&devices)));
     let refs: Vec<_> = files.iter().map(|(n, m, b)| (n.as_str(), *m, b.as_slice())).collect();
     cpio(&refs)
 }
