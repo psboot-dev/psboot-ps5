@@ -32,7 +32,7 @@ index 4f5d799..eb82120 100644
    int fd = open(path, O_RDONLY);
    if (fd < 0)
      return fd;
-@@ -157,100 +165,61 @@ void trim_newline(char *s) {
+@@ -157,100 +165,62 @@ void trim_newline(char *s) {
    }
  }
  
@@ -120,6 +120,7 @@ index 4f5d799..eb82120 100644
 +  if (psboot_read(&h, sizeof(h)) || memcmp(h.magic, "PS5BOOT1", 8) ||
 +      !h.bzimage_size || h.bzimage_size > (64u << 20) || !h.initrd_size ||
 +      h.initrd_size > (512u << 20) || !h.vram_size ||
++      h.vram_size > (8ull << 30) || (h.vram_size & ((16u << 20) - 1)) ||
 +      !memchr(h.cmdline, 0, sizeof(h.cmdline))) {
 +    notify("Start the loader from the psboot payload - Aborting\n");
      return -1;

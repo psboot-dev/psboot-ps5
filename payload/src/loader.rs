@@ -51,13 +51,23 @@ fn boot_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((file(BZIMAGE)?, file(UKI).or_else(|| file(INITRD))?))
 }
 
-/// vram.txt: a size in hex, as upstream reads it; without one, the default.
+/// VRAM the patched loader accepts: whole 16 MiB, as the GPU's frame buffer registers count it, up to VRAM_MAX.
+const VRAM_STEP: u64 = 16 << 20;
+const VRAM_MAX: u64 = 8 << 30;
+
+/// vram.txt: a size in hex, as upstream reads it; without one, or with a size the loader refuses, the default.
 fn vram(dir: &Path) -> u64 {
-    let text = std::fs::read_to_string(dir.join(VRAM_TXT)).unwrap_or_default();
+    let Ok(text) = std::fs::read_to_string(dir.join(VRAM_TXT)) else { return DEFAULT_VRAM };
     let hex = text.trim_start();
     let hex = hex.strip_prefix("0x").or_else(|| hex.strip_prefix("0X")).unwrap_or(hex);
     let end = hex.find(|c: char| !c.is_ascii_hexdigit()).unwrap_or(hex.len());
-    u64::from_str_radix(&hex[..end], 16).ok().filter(|&v| v != 0).unwrap_or(DEFAULT_VRAM)
+    match u64::from_str_radix(&hex[..end], 16) {
+        Ok(v) if v != 0 && v <= VRAM_MAX && v % VRAM_STEP == 0 => v,
+        _ => {
+            log(&format!("{VRAM_TXT}: {} is not a multiple of 16 MiB up to 8 GiB in hex: the default", text.trim()));
+            DEFAULT_VRAM
+        }
+    }
 }
 
 /// cmdline.txt's first line, else the default, with `once` after it.
@@ -225,6 +235,8 @@ mod tests {
         assert!(patch.contains(&format!("char cmdline[{CMDLINE_MAX}];")));
         assert!(patch.contains(&format!("h.bzimage_size > ({}u << 20)", KERNEL_MAX >> 20)));
         assert!(patch.contains(&format!("h.initrd_size > ({}u << 20)", INITRD_MAX >> 20)));
+        assert!(patch.contains(&format!("h.vram_size > ({}ull << 30)", VRAM_MAX >> 30)));
+        assert!(patch.contains(&format!("(h.vram_size & (({}u << 20) - 1))", VRAM_STEP >> 20)));
     }
 
     #[test]
@@ -247,9 +259,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("psboot-vram-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(vram(&dir), DEFAULT_VRAM);
-        for (text, v) in
-            [("40000000\n", 0x4000_0000), ("0x20000000", 0x2000_0000), ("0", DEFAULT_VRAM), ("zz", DEFAULT_VRAM)]
-        {
+        for (text, v) in [
+            ("40000000\n", 0x4000_0000),
+            ("0x20000000", 0x2000_0000),
+            ("0x1000000", VRAM_STEP),
+            ("0x200000000", VRAM_MAX),
+            ("0", DEFAULT_VRAM),
+            ("zz", DEFAULT_VRAM),
+            ("0x10", DEFAULT_VRAM),
+            ("0x20100000", DEFAULT_VRAM),
+            ("0x201000000", DEFAULT_VRAM),
+        ] {
             std::fs::write(dir.join(VRAM_TXT), text).unwrap();
             assert_eq!(vram(&dir), v, "{text}");
         }
