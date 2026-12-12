@@ -314,8 +314,12 @@ fn a_post_from_another_address_needs_the_token() {
     assert_eq!(p.code("POST", "cancel", &host), 401);
     let t = std::time::Instant::now();
     assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer nope\r\n")), 401);
-    assert!(t.elapsed() >= Duration::from_secs(1), "a wrong token is answered late");
-    assert_eq!(p.code("POST", "cancel", &format!("{host}Authorization: Bearer {token}\r\n")), 200);
+    assert!(t.elapsed() < Duration::from_secs(1), "a wrong token keeps no worker busy");
+    let right = format!("{host}Authorization: Bearer {token}\r\n");
+    assert_eq!(p.code("POST", "cancel", &right), 429, "after a wrong token, a moment with none");
+    assert!(p.json("status")["lan"].is_string(), "the PS5's own page goes on");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(p.code("POST", "cancel", &right), 200);
 
     eprintln!("=== what the page reads, too ===");
     for path in ["log", "images", "file?name=data_dir/cmdline.txt"] {
