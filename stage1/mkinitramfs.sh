@@ -32,18 +32,26 @@ apk add --no-cache cargo clang musl-dev rust-src >/dev/null
 # with it for size, no unwind tables (a panic aborts). Still PIE: Alpine's gcc links no static non-PIE Rust.
 target="$(rustc -vV | sed -n 's/^host: //p')"
 T="${CARGO_TARGET_DIR:-/tmp/target}/$target/release"
-build() { # <binary> [<Cargo.toml>]
+build() { # <binary> [<Cargo.toml>] [<features>]
     CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}" RUSTC_BOOTSTRAP=1 \
         RUSTFLAGS="-C target-feature=+crt-static -C force-unwind-tables=no" \
         cargo build --quiet --release --locked --target "$target" --manifest-path "${2:-/src/Cargo.toml}" -p "$1" \
-        -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
+        --features "${3:-}" -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
     if readelf -d "$T/$1" | grep NEEDED; then
         echo "$1 is not static" >&2
         exit 1
     fi
 }
+# For the tests: with the environment hooks release builds leave out, in test/ beside the images.
+build_test() { # <binary>
+    build "$1" /src/Cargo.toml test-hooks
+    install -D -m 0755 "$T/$1" "$TEST/$1"
+}
+TEST="$(dirname "$1")/test"
 build ps5boot
-PS5BOOT="$T/ps5boot"
+PS5BOOT="$(dirname "$1")/ps5boot"
+install -m 0755 "$T/ps5boot" "$PS5BOOT"
+build_test ps5boot
 # psboot's, at the rev Cargo.lock pins: it packs the initramfs.
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}/psboot" \
     cargo build --quiet --release --locked --manifest-path /shim/p/Cargo.toml -p psboot-build
@@ -126,7 +134,6 @@ done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 pack "$R" "$1"
 
-install -m 0755 "$PS5BOOT" "$(dirname "$1")/"
 # psboot's psbootctl, which an OS's update unit runs with this psboot.efi.
 build psbootctl /shim/p/Cargo.toml
 install -m 0755 "$T/psbootctl" "$(dirname "$1")/"
@@ -143,5 +150,6 @@ mkdir -p "$R/usr/bin"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "$T/ps5-install" "$d/"
 done
+build_test ps5-install
 add_modules /src/stage1/modules.installer installer.list "$3"
 pack "$R" "$2"

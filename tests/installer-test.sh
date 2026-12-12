@@ -1,10 +1,11 @@
 #!/bin/bash
 # Runs what the installer calls inside the installer initramfs.
-# Usage: sudo tests/installer-test.sh <install.img> <image with a disk image>   (needs network)
+# Usage: sudo tests/installer-test.sh <install.img> <test/ps5-install beside it> <image with a disk image>   (needs network)
 set -euo pipefail
 PODMAN="${PODMAN:-podman}"
 IMG="$(realpath "$1")"
-LOOKUP="$2"
+TEST_BIN="$(realpath "$2")"
+LOOKUP="$3"
 W="$(mktemp -d)"
 IMAGE="localhost/ps5-installer-test:$$"
 trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
@@ -13,6 +14,8 @@ mkdir "$W/r"
 for f in init modules/installer.list usr/bin/ps5-install; do
     [ -e "$W/r/$f" ] || { echo "missing /$f" >&2; exit 1; }
 done
+# Its ps5-install, built with the environment hooks the test uses (PS5_INSTALL_NET).
+install -m 0755 "$TEST_BIN" "$W/r/usr/bin/ps5-install"
 check='
     /bin/busybox mkdir -p /usr/bin /usr/sbin /sbin
     /bin/busybox --install -s

@@ -24,7 +24,7 @@ jobs:
       - name: The crates; the M.2 and USB drive installer on files and loop devices
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd dosfstools mtools >/dev/null
-          cargo test --workspace --locked -- --include-ignored
+          cargo test --workspace --locked --features test-hooks -- --include-ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
       - name: The shim's EDID and mode choice
@@ -46,7 +46,7 @@ jobs:
           ./deps.sh
           boot="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot:latest"
           skopeo inspect --raw "docker://$boot" >/dev/null 2>&1 || boot=
-          GHCR_BOOT="$boot" cargo test --locked
+          GHCR_BOOT="$boot" cargo test --locked --features test-hooks
 
   tests-ok:
     if: always()

@@ -1,7 +1,7 @@
 #!/bin/bash
 # The initramfs' init (psboot-build's) and ps5boot (/bin/psboot) in an Alpine container with a stub
 # kexec (no CAP_SYS_BOOT).
-# Usage: sudo tests/stage1-test.sh <initrd.img from stage1/build.sh>
+# Usage: sudo tests/stage1-test.sh <initrd.img from stage1/build.sh> <test/ps5boot beside it>
 set -euo pipefail
 
 PODMAN="${PODMAN:-podman}"
@@ -21,7 +21,9 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$W/initrd"
-zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet init '*bin/psboot')
+zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet init)
+# Its ps5boot, built with the environment hooks the tests use (PS5BOOT_PCI).
+install -D -m 0755 "$2" "$W/initrd/bin/psboot"
 
 # ostree layout with /boot on the root filesystem. Two deployments: the
 # default one has the higher version. Paths carry the /boot prefix, as
