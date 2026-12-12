@@ -15,7 +15,7 @@ permissions:
 
 # A cancelled check is a red X on its commit, so main queues instead of cancelling.
 concurrency:
-  group: boot-${{ github.event.pull_request.number || 'main' }}
+  group: boot-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -91,7 +91,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then tags="pr-$PR"; else tags="${GITHUB_SHA::12} latest"; fi
+          # latest is main's: a run started by hand on another branch only names its commit.
+          tags="${GITHUB_SHA::12}"
+          [ "$GITHUB_REF_NAME" != main ] || tags+=" latest"
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags="pr-$PR"
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cd out
           for t in $tags; do
