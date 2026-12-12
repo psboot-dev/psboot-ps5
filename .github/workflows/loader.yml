@@ -25,10 +25,11 @@ concurrency:
 env:
   # What the payload is built from. on.push.paths and the changes job list them too: they cannot read env.
   PAYLOAD_PATHS: payload crates Cargo.toml .github/workflows/loader.yml
-  # Bumped by hand: ps5-payload-sdk's release and the sha256 of its ps5-payload-sdk.zip; ps5-linux-loader's commit is in
-  # payload/loader/upstream.
+  # Bumped by hand: ps5-payload-sdk's release, its commit and the sha256 of its ps5-payload-sdk.zip; ps5-linux-loader's
+  # commit is in payload/loader/upstream.
   SDK_REPO: ps5-payload-dev/sdk
   SDK: v0.50
+  SDK_COMMIT: 4122b714c7e7a9449d403812b9d640bf7a55af3f
   SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
   GH_TOKEN: ${{ github.token }}
 
@@ -61,7 +62,6 @@ jobs:
         id: v
         env:
           FORCE: ${{ inputs.force }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           self/payload/loader/fetch.sh "$PS5_LINUX_LOADER_SRC"
           . self/payload/loader/upstream
@@ -102,9 +102,7 @@ jobs:
           gh release download "$SDK" -R "$SDK_REPO" \
             -p ps5-payload-sdk.zip -D "$RUNNER_TEMP"
           sum="$(sha256sum "$RUNNER_TEMP/ps5-payload-sdk.zip" | cut -d' ' -f1)"
-          if [ -z "$SDK_SHA256" ]; then
-            echo "::warning::ps5-payload-sdk.zip $SDK is not pinned: SDK_SHA256 is empty (this one: $sum)"
-          elif [ "$sum" != "$SDK_SHA256" ]; then
+          if [ "$sum" != "$SDK_SHA256" ]; then
             echo "::error::ps5-payload-sdk.zip $SDK is $sum, not SDK_SHA256"; exit 1
           fi
           unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
@@ -140,9 +138,10 @@ jobs:
           # GPL-3.0 corresponding source.
           git -C loader archive --format=tar.gz --prefix="ps5-linux-loader-$VERSION/" \
             -o "$PWD/site/ps5-linux-loader_$VERSION-source.tar.gz" HEAD
-          git clone -q --depth 1 --branch "$SDK" "https://github.com/$SDK_REPO" "$RUNNER_TEMP/sdk-src"
+          git init -q "$RUNNER_TEMP/sdk-src"
+          git -C "$RUNNER_TEMP/sdk-src" fetch -q --depth 1 "https://github.com/$SDK_REPO" "$SDK_COMMIT"
           git -C "$RUNNER_TEMP/sdk-src" archive --format=tar.gz --prefix="ps5-payload-sdk-$SDK/" \
-            -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" HEAD
+            -o "$PWD/site/ps5-payload-sdk_$SDK-source.tar.gz" FETCH_HEAD
           (cd self/payload && cargo vendor --locked -q "$RUNNER_TEMP/src/vendor" > /dev/null)
           git -C self archive "$RSHA" payload crates Cargo.toml Cargo.lock LICENSE | tar -x -C "$RUNNER_TEMP/src"
           cp -r self/payload/deps "$RUNNER_TEMP/src/payload/"
