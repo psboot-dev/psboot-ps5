@@ -18,6 +18,7 @@ permissions:
 jobs:
   crates:
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: The crates; the M.2 and USB drive installer on files and loop devices
@@ -31,6 +32,7 @@ jobs:
 
   payload:
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Toolchain
@@ -50,6 +52,7 @@ jobs:
     if: always()
     needs: [crates, payload]
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
