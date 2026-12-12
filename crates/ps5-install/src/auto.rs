@@ -58,10 +58,7 @@ pub fn run(root: &str) -> Res {
     let conf = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let conf = conf.as_str();
     let dry = on(conf, "dryrun");
-    let mut dest: Box<dyn Target> = match get(conf, "target") {
-        Some("usb") => Box::new(Usb::default()),
-        _ => Box::new(M2::new(Fat::None)),
-    };
+    let mut dest = destination(conf)?;
     let label = get(conf, "label").unwrap_or(dest.name());
     let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
     let r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
@@ -121,6 +118,19 @@ pub fn run(root: &str) -> Res {
     }
     target::install(dest.as_mut(), image, true, &r)
         .map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+}
+
+/// The disk the settings name. Never a default: the M.2 SSD is erased when it has no Linux yet.
+fn destination(conf: &str) -> Res<Box<dyn Target>> {
+    match get(conf, "target") {
+        Some("m2") => Ok(Box::new(M2::new(Fat::None))),
+        Some("usb") => Ok(Box::new(Usb::default())),
+        t => Err(format!(
+            "the installer settings have target={}, not target=m2 or target=usb; update the payload and get the \
+             installer again",
+            t.unwrap_or("")
+        )),
+    }
 }
 
 /// A new token for the page's buttons, readable by root only.
@@ -321,4 +331,20 @@ pub fn serve_log() -> Res {
         let _ = s.write_all(head.as_bytes()).and_then(|_| s.write_all(&body));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ps5_platform::root::{M2_ROOT, USB_ROOT};
+
+    #[test]
+    fn the_target_is_named() {
+        let name = |conf: &str| destination(conf).map(|d| d.name());
+        assert_eq!(name("image=x\ntarget=m2\n"), Ok(M2_ROOT));
+        assert_eq!(name("image=x\ntarget=usb\n"), Ok(USB_ROOT));
+        for conf in ["image=x\n", "image=x\ntarget=\n", "image=x\ntarget=M2\n", "target=sda\n"] {
+            assert!(name(conf).is_err_and(|e| e.contains("update the payload")), "{conf}");
+        }
+    }
 }

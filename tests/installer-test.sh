@@ -25,7 +25,7 @@ check='
     ps5-install install "$LOOKUP" --dry-run
     # The installer itself, as far as a container goes: its settings,
     # ghcr.io and its log on port 8085.
-    printf "image=%s\\ndryrun=1\\n" "$LOOKUP" > /ps5-install.conf
+    printf "image=%s\\ntarget=m2\\ndryrun=1\\n" "$LOOKUP" > /ps5-install.conf
     PS5_INSTALL_NET=eth0 ps5-install auto LABEL=ps5root-m2
     for _ in 1 2 3 4 5; do wget -q -O /tmp/page http://127.0.0.1:8085/ && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
