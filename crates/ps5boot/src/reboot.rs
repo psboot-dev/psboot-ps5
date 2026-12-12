@@ -2,7 +2,7 @@
 use crate::firmware::KEPT_CONNECTION;
 use crate::{count, next};
 use ps5_platform::boot_files;
-use ps5_platform::cmdline::{old, set};
+use ps5_platform::cmdline::set;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{self, DIR, Entry, FILE};
@@ -21,11 +21,7 @@ fn with_param(args: &str, param: &str) -> Option<String> {
         match w.split_once('=') {
             None if w == "ps5" => return None,
             None if w == SHIM => {}
-            Some((k @ ("entry" | "root" | "menu"), v)) => {
-                let key = format!("psboot.{k}");
-                // The FAT's stage-1 may be from before psboot.<key>: both spellings.
-                args = format!("{} {}", set(&args, &key, v), old(&key, v));
-            }
+            Some((k @ ("entry" | "root" | "menu"), v)) => args = set(&args, &format!("psboot.{k}"), v),
             Some((k, v)) if k.starts_with("psboot.") => args = set(&args, k, v),
             _ => log!("reboot parameter {w} not known"),
         }
@@ -207,10 +203,9 @@ mod tests {
 
     #[test]
     fn param() {
-        assert_eq!(with_param("a ps5boot.root=X", ""), Some("a ps5boot.root=X".into()));
-        let both = "a psboot.entry=2 ps5boot.entry=2 psboot.menu=0 ps5boot.menu=0";
-        assert_eq!(with_param("a psboot.entry=1", "entry=2 menu=0"), Some(both.into()));
-        assert_eq!(with_param("a ps5boot.entry=1", "entry=2 menu=0"), Some(both.into()));
+        assert_eq!(with_param("a psboot.root=X", ""), Some("a psboot.root=X".into()));
+        let want = "a psboot.entry=2 psboot.menu=0";
+        assert_eq!(with_param("a psboot.entry=1", "entry=2 menu=0"), Some(want.into()));
         assert_eq!(with_param("a", " ps5\n"), None);
         let shim = "psboot-shim psboot.ps5.shim_mode=1080p120 psboot.ps5.shim_hdcp=none";
         assert_eq!(

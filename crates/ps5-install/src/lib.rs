@@ -217,9 +217,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("ps5-install-root-arg-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         assert_eq!(set_root_arg(&d, "a").unwrap(), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=a"));
-        fs::write(d.join("cmdline.txt"), "quiet ps5boot.root=LABEL=a ps5boot.menu=0\r\n").unwrap();
-        assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b");
-        assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet ps5boot.menu=0 psboot.root=LABEL=b\n");
+        fs::write(d.join("cmdline.txt"), "quiet psboot.root=LABEL=a psboot.menu=0\r\n").unwrap();
+        assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet psboot.menu=0 psboot.root=LABEL=b");
+        assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet psboot.menu=0 psboot.root=LABEL=b\n");
         fs::remove_dir_all(&d).unwrap();
     }
 }
