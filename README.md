@@ -39,6 +39,21 @@ Beside `initrd.img`: `ps5boot`, `psbootctl`, `uboot-shim` and `psboot-stub.efi`.
 `ps5boot`'s `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `ps5boot dump-display <file>`.
 
+## Reboots
+
+`ps5boot load`, as the OS shuts down, makes a reboot a kexec into stage-1, so it stays in Linux. What systemd asks
+of the next boot reaches psboot as on systemd-boot, in U-Boot's EFI variables that psboot saves at shutdown and
+puts back:
+
+```sh
+sudo systemctl reboot --boot-loader-entry=ID   # that entry once (or: sudo bootctl set-oneshot ID)
+sudo systemctl reboot --boot-loader-menu=30    # the menu, once
+sudo systemctl reboot --firmware-setup         # a firmware reboot, back to the PS5 OS
+```
+
+The reboot parameter does the same: `sudo systemctl reboot entry=ID` (`menu=N`, `root=SPEC`), and
+`sudo systemctl reboot ps5`.
+
 ## The installer and an image list
 
 `ps5-install` writes an image's disk image (ext4 on ostree) itself. Other roots (btrfs, xfs, bootc's composefs

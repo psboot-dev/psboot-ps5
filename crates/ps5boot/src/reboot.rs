@@ -6,6 +6,7 @@ use ps5_platform::cmdline::set;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use psboot::{cmdline, kexec, log};
 use psboot_core::cpio::{DIR, Entry, FILE};
+use psboot_core::efivar;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -82,8 +83,8 @@ pub fn fat_dir() -> PathBuf {
         .unwrap_or("/boot/efi".into())
 }
 
-/// Reboots kexec into stage-1, so they stay in Linux; `reboot ps5` is a firmware reboot, back to the
-/// PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
+/// Reboots kexec into stage-1, so they stay in Linux; `--firmware-setup` and `reboot ps5` are a firmware reboot,
+/// back to the PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
 pub fn load() -> Result<(), String> {
     let b = fat_dir();
     count::forget_inherited();
@@ -98,8 +99,9 @@ pub fn load() -> Result<(), String> {
         return Ok(());
     }
     let param = fs::read_to_string("/run/systemd/reboot-param").unwrap_or_default();
-    if with_param("", &param).is_none() {
-        log!("reboot ps5: firmware reboot");
+    let setup = firmware_setup(&efivar::path(&efivar::name("OsIndications", efivar::GLOBAL)));
+    if setup || with_param("", &param).is_none() {
+        log!("{}: firmware reboot", if setup { "the firmware's setup asked for" } else { "reboot ps5" });
         return unload().map_err(|e| format!("kexec unload: {e}"));
     }
     let files = boot_files(&b);
@@ -162,6 +164,29 @@ fn cold_display(on_fat: bool, b: &Path) {
     log!("reboot psboot-shim: {}'s shim, the display off first", b.display());
 }
 
+/// OsIndications' boot into the firmware's setup.
+const BOOT_TO_FW_UI: u64 = 1;
+
+/// Whether the OS asked for the firmware's setup (`systemctl reboot --firmware-setup`), which on the PS5 is its own
+/// OS: OsIndications, at `var`, with BOOT_TO_FW_UI, which is cleared so that the next boot does not ask again.
+fn firmware_setup(var: &Path) -> bool {
+    let Some((attr, value)) = fs::read(var).ok().and_then(|v| Some((v.get(..4)?.to_vec(), v.get(4..12)?.to_vec())))
+    else {
+        return false;
+    };
+    let asked = u64::from_le_bytes(value.try_into().unwrap_or_default());
+    if asked & BOOT_TO_FW_UI == 0 {
+        return false;
+    }
+    let rest = asked & !BOOT_TO_FW_UI;
+    let cleared =
+        if rest == 0 { efivar::unset(var) } else { efivar::set(var, &[attr, rest.to_le_bytes().to_vec()].concat()) };
+    if let Err(e) = cleared {
+        log!("cannot clear OsIndications: {e}");
+    }
+    true
+}
+
 /// Drops a kernel loaded earlier, so the reboot is the firmware's.
 fn unload() -> io::Result<()> {
     const KEXEC_FILE_UNLOAD: libc::c_ulong = 1;
@@ -198,6 +223,27 @@ mod tests {
             with_param("a psboot.ps5.shim_mode=2160p60", shim),
             Some("a psboot.ps5.shim_mode=1080p120 psboot.ps5.shim_hdcp=none".into())
         );
+    }
+
+    #[test]
+    fn firmware_setup_asked() {
+        let d = std::env::temp_dir().join(format!("ps5boot-efivars-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let var = d.join(format!("OsIndications-{}", efivar::GLOBAL));
+        let value = |n: u64| [&efivar::NV_BS_RT.to_le_bytes()[..], &n.to_le_bytes()].concat();
+        assert!(!firmware_setup(&var), "no variable");
+        fs::write(&var, value(4)).unwrap();
+        assert!(!firmware_setup(&var));
+        assert_eq!(fs::read(&var).unwrap(), value(4), "other indications stay");
+        fs::write(&var, value(BOOT_TO_FW_UI | 4)).unwrap();
+        assert!(firmware_setup(&var));
+        assert_eq!(fs::read(&var).unwrap(), value(4), "only the setup's bit cleared");
+        fs::write(&var, value(BOOT_TO_FW_UI)).unwrap();
+        assert!(firmware_setup(&var));
+        assert!(!var.exists(), "nothing else asked: removed");
+        fs::write(&var, [7, 0, 0, 0, 1]).unwrap();
+        assert!(!firmware_setup(&var), "too short");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
