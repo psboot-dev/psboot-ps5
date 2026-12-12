@@ -77,10 +77,8 @@ pack() { # <root> <out>
 : > "$R/modules/modprobe.conf"
 if [ "${3:-none}" != none ]; then
     apk add --no-cache kmod linux-firmware-mediatek linux-firmware-amdgpu >/dev/null
-    if [ -d "$3/modprobe.d" ]; then
-        cat "$3"/modprobe.d/*.conf 2>/dev/null |
-            sed -n 's/^options[[:space:]]\{1,\}//p' > "$R/modules/modprobe.conf"
-    fi
+    { cat /src/stage1/ps5-modprobe.conf; [ ! -d "$3/modprobe.d" ] || cat "$3"/modprobe.d/*.conf 2>/dev/null; } |
+        sed -n 's/^options[[:space:]]\{1,\}//p' > "$R/modules/modprobe.conf"
     kver="$(ls "$3/lib/modules")"
     M="$3/lib/modules/$kver"
     O="$(mktemp -d)"
@@ -137,6 +135,8 @@ pack "$R" "$1"
 # psboot's psbootctl, which an OS's update unit runs with this psboot.efi.
 build psbootctl /shim/p/Cargo.toml
 install -m 0755 "$T/psbootctl" "$(dirname "$1")/"
+# The module options, for an OS to take too.
+install -m 0644 /src/stage1/ps5-modprobe.conf "$(dirname "$1")/"
 
 [ -n "${2:-}" ] || exit 0
 # The installer: stage-1 with ps5-install, e2fsprogs and its modules.
