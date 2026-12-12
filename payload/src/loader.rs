@@ -131,10 +131,7 @@ fn elf_len(elf: &[u8]) -> Option<usize> {
 
 /// The sha256 of the loader on the site, from the build that published it.
 fn pinned() -> Option<String> {
-    let sum = option_env!("PSBOOT_LOADER_SHA256").map(str::to_string);
-    #[cfg(not(target_vendor = "sie"))]
-    let sum = sum.or_else(|| std::env::var("PSBOOT_LOADER_SHA256").ok());
-    sum
+    option_env!("PSBOOT_LOADER_SHA256").map(str::to_string).or_else(|| registry::test_hook("PSBOOT_LOADER_SHA256"))
 }
 
 /// The loader from the site, if it is the one this payload was built with.
@@ -168,9 +165,7 @@ fn loader() -> Result<Vec<u8>, String> {
 }
 
 fn elf_loader() -> Result<TcpStream, String> {
-    let at = ELF_LOADER.to_string();
-    #[cfg(not(target_vendor = "sie"))]
-    let at = std::env::var("PSBOOT_ELF_LOADER").unwrap_or(at);
+    let at = registry::test_hook("PSBOOT_ELF_LOADER").unwrap_or_else(|| ELF_LOADER.to_string());
     for _ in 0..TRIES {
         match TcpStream::connect(&at) {
             Ok(s) => return Ok(s),

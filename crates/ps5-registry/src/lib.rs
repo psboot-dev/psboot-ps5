@@ -12,6 +12,14 @@ use std::sync::atomic::AtomicBool;
 
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
+/// An environment variable the tests set to stand in for a service or a path; None on the PS5.
+pub fn test_hook(name: &str) -> Option<String> {
+    if cfg!(target_vendor = "sie") {
+        return None;
+    }
+    std::env::var(name).ok()
+}
+
 pub struct Hooks {
     pub log: fn(&str),
     /// Bytes done, of total (0: unknown), MiB/s.

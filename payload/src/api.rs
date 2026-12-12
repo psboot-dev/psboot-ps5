@@ -85,7 +85,7 @@ fn auth(req: &Request, path: &str) -> Auth {
     if !settings::lan_token() {
         return Auth::Ok;
     }
-    if from_ps5(req) && (std::env::var_os("PSBOOT_TOKEN_ALL").is_none() || path == "/api/status") {
+    if from_ps5(req) && (crate::registry::test_hook("PSBOOT_TOKEN_ALL").is_none() || path == "/api/status") {
         return Auth::Ok;
     }
     let given = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());

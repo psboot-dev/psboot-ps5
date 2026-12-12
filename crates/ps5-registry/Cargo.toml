@@ -12,3 +12,6 @@ ruzstd = "0.9.1"
 serde_json.workspace = true
 sha2.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("sie"))'] }
