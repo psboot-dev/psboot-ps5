@@ -1,7 +1,8 @@
 name: boot
 
 # psboot's PS5 kernel (ps5boot-kernel, built when kernel/ changes) and ps5boot: the boot files a payload puts
-# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install and psbootctl.
+# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install, psbootctl and
+# the PS5's module options (ps5-modprobe.conf).
 
 on:
   push:
@@ -98,7 +99,8 @@ jobs:
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cd out
           for t in $tags; do
-            sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi ps5boot ps5-install psbootctl
+            sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
+              ps5boot ps5-install psbootctl ps5-modprobe.conf
             sudo podman artifact push "$image:$t"
           done
       - name: Stage-1 with a stub kexec

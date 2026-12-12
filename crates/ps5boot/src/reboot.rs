@@ -53,7 +53,7 @@ fn powering_off(show: &str) -> bool {
 /// A deployment's psboot: the uboot-shim and psboot.efi it ships, None when it has none.
 fn shipped(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let efi = root.join(PSBOOT_EFI);
-    let shim = efi.with_file_name("uboot-shim");
+    let shim = efi.with_file_name(ps5_platform::UBOOT_SHIM);
     (efi.is_file() && shim.is_file()).then_some((shim, efi))
 }
 
