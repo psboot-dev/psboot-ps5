@@ -48,9 +48,27 @@ jobs:
           skopeo inspect --raw "docker://$boot" >/dev/null 2>&1 || boot=
           GHCR_BOOT="$boot" cargo test --locked --features test-hooks
 
+  pins:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The three lock files pin one psboot revision
+        run: |
+          pins="$(for f in Cargo.lock shim/Cargo.lock payload/Cargo.lock; do
+            rev="$(sed -n 's|^source = "git+https://github\.com/[^/]*/psboot\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)"$|\2|p' "$f" | sort -u | paste -sd,)"
+            echo "$f ${rev:-none}"
+          done)"
+          echo "$pins"
+          revs="$(cut -d' ' -f2 <<<"$pins" | sort -u)"
+          if [ "$(wc -l <<<"$revs")" != 1 ] || grep -q ',\|none' <<<"$revs"; then
+            echo "::error::the lock files do not pin one psboot revision: $(paste -sd' ' <<<"$pins")"
+            exit 1
+          fi
+
   tests-ok:
     if: always()
-    needs: [crates, payload]
+    needs: [crates, payload, pins]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
