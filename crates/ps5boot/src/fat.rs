@@ -69,20 +69,19 @@ pub fn write(name: &str, text: &str) {
     umount(c"/fat");
 }
 
-/// psboot's directory: the boot files' folder, or `psboot` when they are at the top of the FAT.
+/// psboot's directory: `psboot` where the boot files' layout starts, the top of the FAT or their folder.
 pub fn home() -> Option<(PathBuf, PathBuf)> {
     static HOME: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     if HOME.get().is_none() {
         let (dev, dir, _) = mount_fat()?;
         umount(c"/fat");
-        let _ = HOME.set((dev, if dir.is_empty() { "psboot" } else { dir }.into()));
+        let _ = HOME.set((dev, Path::new(dir).join("psboot")));
     }
     HOME.get().cloned()
 }
 
 /// systemd.mount-extra= for an ostree or composefs deployment: the ESP of the root's disk (bootc's composefs
-/// backend keeps the entries there), else `fat`, on /boot/efi or on composefs' empty /boot. psboot.efi= goes:
-/// older images' generator would mount it again.
+/// backend keeps the entries there), else `fat`, on /boot/efi or on composefs' empty /boot.
 pub fn esp_mount(b: &mut Boot, fat: Option<&str>) {
     let vfat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
     let esp = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty());
@@ -95,7 +94,6 @@ pub fn esp_mount(b: &mut Boot, fat: Option<&str>) {
     let arg =
         format!("systemd.mount-extra={what}:{at}:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s");
     for args in [&mut b.options, &mut b.extra] {
-        args.retain(|a| !a.starts_with("psboot.efi="));
         let i = args.iter().position(|a| a == "--").unwrap_or(args.len());
         args.insert(i, arg.clone());
     }
