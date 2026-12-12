@@ -1,0 +1,70 @@
+name: bump
+
+# The three lock files follow psboot's main: a new head becomes the psboot-bump pull request, which tests then checks.
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/bump.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  psboot:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Lock files at psboot's main
+        id: lock
+        run: |
+          old="$(grep -om1 '/psboot#[0-9a-f]\{40\}' Cargo.lock | cut -d'#' -f2)"
+          new="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot" refs/heads/main | cut -f1)"
+          echo "psboot $old -> $new"
+          # The payload's manifest names its PS5 crates by path.
+          payload/deps.sh
+          cargo update -p psboot-core --precise "$new"
+          cargo update --manifest-path shim/Cargo.toml -p uboot-shim --precise "$new"
+          cargo update --manifest-path payload/Cargo.toml -p psboot-blk --precise "$new"
+          git diff --stat
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+      - name: The psboot-bump pull request
+        if: github.event_name != 'pull_request'
+        env:
+          OLD: ${{ steps.lock.outputs.old }}
+          NEW: ${{ steps.lock.outputs.new }}
+        run: |
+          locks=(Cargo.lock shim/Cargo.lock payload/Cargo.lock)
+          if git diff --quiet -- "${locks[@]}"; then echo "the lock files are at psboot's main"; exit 0; fi
+          if git fetch -q origin psboot-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- "${locks[@]}"; then
+            echo "psboot-bump already has this"; exit 0
+          fi
+          title="psboot ${NEW::7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "$title" -- "${locks[@]}"
+          git push -f origin HEAD:refs/heads/psboot-bump
+          body="cargo update to psboot $NEW in the three lock files: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/${OLD::12}...${NEW::12}
+          tests runs on this branch; boot runs once it is on main."
+          n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:psboot-bump&state=open" --jq '.[0].number // empty')"
+          if [ -z "$n" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head=psboot-bump -f base=main -f body="$body" --jq .html_url
+          else
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="$title" -f body="$body" --jq .html_url
+          fi
+          # Pushes and pull requests made with this token start no workflows; a dispatch does.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/dispatches" -f ref=psboot-bump
