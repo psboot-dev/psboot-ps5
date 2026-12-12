@@ -25,9 +25,8 @@ concurrency:
 env:
   # What the payload is built from. on.push.paths and the changes job list them too: they cannot read env.
   PAYLOAD_PATHS: payload crates Cargo.toml .github/workflows/loader.yml
-  # Bumped by hand: ps5-linux-loader's commit, ps5-payload-sdk's release and the sha256 of its ps5-payload-sdk.zip.
-  UPSTREAM: ps5-linux/ps5-linux-loader
-  LOADER_REF: 14276a7bdbd735c3b87dcd80a7deabbf351aa0b3
+  # Bumped by hand: ps5-payload-sdk's release and the sha256 of its ps5-payload-sdk.zip; ps5-linux-loader's commit is in
+  # payload/loader/upstream.
   SDK_REPO: ps5-payload-dev/sdk
   SDK: v0.50
   SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
@@ -50,13 +49,9 @@ jobs:
       pages: read
     outputs:
       skip: ${{ steps.v.outputs.skip }}
+    env:
+      PS5_LINUX_LOADER_SRC: ${{ github.workspace }}/loader
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ${{ env.UPSTREAM }}
-          ref: ${{ env.LOADER_REF }}
-          path: loader
-          fetch-depth: 0   # for git describe
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: self
@@ -68,14 +63,16 @@ jobs:
           FORCE: ${{ inputs.force }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha="$(git -C loader rev-parse HEAD)"
+          self/payload/loader/fetch.sh "$PS5_LINUX_LOADER_SRC"
+          . self/payload/loader/upstream
+          sha="$LOADER_REF"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
-          version="$(git -C loader describe --tags --long --always)-psboot.$GITHUB_RUN_NUMBER"
+          version="$(git -C loader describe --tags --long --always "$LOADER_REF")-psboot.$GITHUB_RUN_NUMBER"
           read -ra paths <<<"$PAYLOAD_PATHS"
           rsha="$(git -C self log -1 --format=%H -- "${paths[@]}")"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
-          rdate="$( { git -C self log -1 --format=%cs -- "${paths[@]}"; git -C loader log -1 --format=%cs; } | sort | tail -1)"
+          rdate="$( { git -C self log -1 --format=%cs -- "${paths[@]}"; git -C loader log -1 --format=%cs "$LOADER_REF"; } | sort | tail -1)"
           {
             echo "sha=$sha"
             echo "version=$version"
@@ -125,21 +122,13 @@ jobs:
           RVERSION: ${{ steps.v.outputs.rversion }}
           RDATE: ${{ steps.v.outputs.rdate }}
         run: |
-          # Committed, so the source tarball below has the patches.
-          for p in self/payload/loader/*.patch; do
-            git -C loader apply "$PWD/$p"
-            git -C loader -c user.name=psboot -c user.email=psboot@users.noreply.github.com \
-              commit -q -a -m "psboot: $(basename "$p" .patch)"
-          done
-          make -C loader
           [ -n "$CATALOG" ] || echo "::warning::no CATALOG variable: the payload has no image list unless PSBOOT_CATALOG names one"
           # A pull request's payload takes that pull request's boot files.
           boot_tag=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then boot_tag="pr-$PR"; fi
-          PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_LOADER="$PWD/loader/bin/ps5-linux-loader.elf" \
-            PSBOOT_LOADER_SHA256="$(sha256sum loader/bin/ps5-linux-loader.elf | cut -d' ' -f1)" \
-            PSBOOT_CATALOG="$CATALOG" PSBOOT_SITE="$SITE" PSBOOT_BOOT_TAG="$boot_tag" PS5_LINUX_LOADER_SRC="$PWD/loader" \
-            self/payload/build.sh
+          # The loader at payload/loader/upstream's commit with the patches, built in; its source tarball below.
+          PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_CATALOG="$CATALOG" PSBOOT_SITE="$SITE" \
+            PSBOOT_BOOT_TAG="$boot_tag" self/payload/build.sh
           mkdir site
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
