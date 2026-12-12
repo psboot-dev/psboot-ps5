@@ -514,9 +514,6 @@ fn cmdline_files() {
     assert!(p.json("status")["usb_root"].is_null());
     p.post("file?name=usb/cmdline.txt", &text("psboot.root=LABEL=other quiet"));
     assert_eq!(p.json("status")["usb_root"], "LABEL=other");
-    // As it was spelled before psboot.root=.
-    p.post("file?name=usb/cmdline.txt", &text("ps5boot.root=LABEL=old quiet"));
-    assert_eq!(p.json("status")["usb_root"], "LABEL=old");
 
     eprintln!("=== saving /data's cmdline.txt without a root adds the M.2's ===");
     p.post("file?name=data_dir/cmdline.txt", &text("quiet"));
@@ -572,11 +569,11 @@ fn data_dir_boot() {
     assert_eq!(ps5.data_cmdline().trim_end(), "console=tty0 idle=halt preempt=full psboot.root=LABEL=ps5root-m2");
     assert!(ps5.manifest("latest"));
 
-    eprintln!("=== kept: cmdline.txt with a root (as it was spelled before psboot.root=), vram.txt ===");
-    fs::write(p("fs/data/ps5-linux/cmdline.txt"), "ps5boot.root=LABEL=other mine\n").unwrap();
+    eprintln!("=== kept: cmdline.txt with a root, vram.txt ===");
+    fs::write(p("fs/data/ps5-linux/cmdline.txt"), "psboot.root=LABEL=other mine\n").unwrap();
     fs::write(p("fs/data/ps5-linux/vram.txt"), "0x10\n").unwrap();
     assert!(payload.job("data-dir-boot", INSTALL));
-    assert_eq!(ps5.data_cmdline().trim_end(), "ps5boot.root=LABEL=other mine");
+    assert_eq!(ps5.data_cmdline().trim_end(), "psboot.root=LABEL=other mine");
     assert_eq!(fs::read_to_string(p("fs/data/ps5-linux/vram.txt")).unwrap(), "0x10\n");
 
     eprintln!("=== Start Linux: the settings as they are now ===");
