@@ -53,11 +53,8 @@ A disk named with `--disk` reaches the method as `PS5_INSTALL_DISK`. The runtime
 
 ## psboot's version
 
-`Cargo.lock` and `shim/Cargo.lock` pin one psboot commit, and `stage1/build.sh` refuses two:
-
-```sh
-cargo update -p psboot && cargo update --manifest-path shim/Cargo.toml -p uboot-shim
-```
+`Cargo.lock`, `shim/Cargo.lock` and `payload/Cargo.lock` pin one psboot commit, and the tests refuse two. The
+`bump` workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand.
 
 ## Credits
 

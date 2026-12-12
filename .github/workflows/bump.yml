@@ -1,6 +1,7 @@
 name: bump
 
-# The three lock files follow psboot's main: a new head becomes the psboot-bump pull request, which tests then checks.
+# The three lock files follow psboot's main: a new head becomes the psboot-bump pull request, which tests and boot
+# then check.
 
 on:
   schedule:
@@ -59,7 +60,7 @@ jobs:
           git commit -qm "$title" -- "${locks[@]}"
           git push -f origin HEAD:refs/heads/psboot-bump
           body="cargo update to psboot $NEW in the three lock files: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/${OLD::12}...${NEW::12}
-          tests runs on this branch; boot runs once it is on main."
+          tests and boot run on this branch."
           n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:psboot-bump&state=open" --jq '.[0].number // empty')"
           if [ -z "$n" ]; then
             gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head=psboot-bump -f base=main -f body="$body" --jq .html_url
@@ -67,4 +68,6 @@ jobs:
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$n" -f title="$title" -f body="$body" --jq .html_url
           fi
           # Pushes and pull requests made with this token start no workflows; a dispatch does.
-          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/dispatches" -f ref=psboot-bump
+          for w in tests boot; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/$w.yml/dispatches" -f ref=psboot-bump
+          done
