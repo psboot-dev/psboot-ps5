@@ -18,7 +18,7 @@ build time or when it runs): `prefix` (what the names go after, e.g. `ghcr.io/<o
 `ps5-install` runs the list's method for roots its disk images do not make) and `images` / `per_release`, each with a
 `name`. Other platforms' entries sit beside it.
 
-Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=`, `wifi_psk=`,
+Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory),
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).
 
 Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk):
