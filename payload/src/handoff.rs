@@ -1,7 +1,6 @@
 //! What Linux needs and cannot read itself, as a cpio archive the loader puts in front of the initrd.
 use serde_json::{Value, json};
 use std::path::Path;
-use zeroize::Zeroize;
 
 const WIFI_FW: (&str, &str) = ("lib/nxp/pcieuartiw620_combo_v1.bin", "lib/firmware/nxp/pcieuartiw620_combo_v1.bin");
 /// The pairings as ps5-linux-loader's export names them, at the archive's root.
@@ -73,17 +72,16 @@ fn pairing(slot: &[u8]) -> Result<Option<Value>, ()> {
 
 /// The PS5 OS's Bluetooth pairings and how many make no sense; None: the registry has none to read.
 fn pairings() -> Option<(Vec<Value>, usize)> {
-    let mut slots = crate::ps5os::bluetooth_slots();
+    let slots = crate::ps5os::bluetooth_slots();
     if slots.is_empty() {
         return None;
     }
     let (mut devices, mut skipped) = (vec![], 0);
-    for slot in &mut slots {
+    for slot in &slots {
         match pairing(slot) {
             Ok(d) => devices.extend(d),
             Err(()) => skipped += 1,
         }
-        slot.zeroize();
     }
     Some((devices, skipped))
 }
@@ -139,9 +137,7 @@ pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
     files.push(("ps5-install.time".into(), 0o100644, format!("{now}\n").into_bytes()));
     files.push(("psboot/connection.json".into(), 0o100600, connection(devices)));
     let refs: Vec<_> = files.iter().map(|(n, m, b)| (n.as_str(), *m, b.as_slice())).collect();
-    let out = cpio(&refs);
-    files.iter_mut().for_each(|f| f.2.zeroize());
-    out
+    cpio(&refs)
 }
 
 #[cfg(test)]

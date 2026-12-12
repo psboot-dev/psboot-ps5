@@ -331,7 +331,6 @@ dependencies = [
  "standin",
  "tiny_http",
  "ureq",
- "zeroize",
 ]
 
 [[package]]

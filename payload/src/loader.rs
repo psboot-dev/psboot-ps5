@@ -8,7 +8,6 @@ use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use zeroize::Zeroizing;
 
 /// The loader from PSBOOT_LOADER at build time, zstd-compressed; empty: downloaded from the site.
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf.zst"));
@@ -78,7 +77,7 @@ fn cmdline(dir: &Path, once: &str) -> Result<String, String> {
 struct Handoff {
     header: Vec<u8>,
     kernel: Vec<u8>,
-    initrd: Zeroizing<Vec<u8>>,
+    initrd: Vec<u8>,
 }
 
 impl Handoff {
@@ -91,7 +90,7 @@ impl Handoff {
             Err(e) => Err(format!("{}: {e}", p.display())),
         };
         let kernel = read(&k, KERNEL_MAX)?;
-        let mut initrd = Zeroizing::new(cpio.to_vec());
+        let mut initrd = cpio.to_vec();
         initrd.extend(read(&i, INITRD_MAX - cpio.len().min(INITRD_MAX))?);
         let cmdline = cmdline(dir, once)?;
         log(&format!("boot files: {} and {}", k.display(), i.display()));
@@ -195,10 +194,7 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
     for dir in disk::fat_dir().into_iter().chain([data_dir()]) {
         let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
     }
-    // The pairings' keys and the Wi-Fi passphrases are in the archive.
-    let cpio = Zeroizing::new(handoff::archive(&boot, from_data_dir));
-    let handoff = Handoff::new(&boot, &cpio, once)?;
-    drop(cpio);
+    let handoff = Handoff::new(&boot, &handoff::archive(&boot, from_data_dir), once)?;
     let mut sock = elf_loader()?;
     let out = sock.try_clone().map_err(|e| format!("the ELF loader's connection: {e}"))?;
     let m2 = ps5os::unmount_m2();
