@@ -93,6 +93,10 @@ pub const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
 /// psboot's uboot-shim on a FAT, which the loader starts first when [`UKI`] is there too; a bzImage at the top is
 /// from before it.
 pub const SHIM: &str = "psboot/uboot-shim";
+/// Beside stage-1 as stage1/build.sh makes it, and beside an image's psboot.efi: U-Boot, which becomes [`SHIM`].
+pub const UBOOT_SHIM: &str = "uboot-shim";
+/// Beside stage-1 as stage1/build.sh makes it: the stub `ps5-install boot-files` makes psboot.efi on.
+pub const PSBOOT_STUB: &str = "psboot-stub.efi";
 
 /// What an EFI binary's `#### LoaderInfo: … ####` marker says, as bootctl reads it.
 pub fn loader_info(b: &[u8]) -> Option<&str> {

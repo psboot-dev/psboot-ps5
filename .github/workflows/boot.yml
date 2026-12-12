@@ -80,7 +80,7 @@ jobs:
           sudo env STAGE1_CACHE="$PWD/work/stage1-cache" \
             bash stage1/build.sh out/initrd.img out/install.img "work/kmod/lib/modules/$kver"
           sudo cp "work/kmod/lib/modules/$kver/vmlinuz" out/bzImage
-          # A UKI of the kernel and stage-1, which U-Boot starts, for UEFI.
+          # A UKI of the kernel and stage-1 on psboot-stub.efi beside it (ps5_platform::PSBOOT_STUB), which U-Boot starts, for UEFI.
           sudo out/ps5-install boot-files work/esp out/bzImage out/initrd.img
           sudo mv work/esp/EFI/BOOT/BOOTX64.EFI out/psboot.efi
           ls -l out

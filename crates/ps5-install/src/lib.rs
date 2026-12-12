@@ -11,7 +11,9 @@ pub mod usb;
 
 use ps5_platform::mounts::mount_points;
 use ps5_platform::root::INSTALLER;
-use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, SHIM, UKI, cmdline, dev_name, replace, write_boot_files};
+use ps5_platform::{
+    CMDLINE_TXT, DEFAULT_CMDLINE, PSBOOT_STUB, SHIM, UBOOT_SHIM, UKI, cmdline, dev_name, replace, write_boot_files,
+};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -125,9 +127,9 @@ pub fn me() -> std::path::PathBuf {
 /// and stage-1 on psboot-stub.efi. Both are beside stage-1.
 pub fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
-    let (shim, stub) = (stage1.with_file_name("uboot-shim"), stage1.with_file_name("psboot-stub.efi"));
+    let (shim, stub) = (stage1.with_file_name(UBOOT_SHIM), stage1.with_file_name(PSBOOT_STUB));
     if !(shim.is_file() && stub.is_file()) {
-        return Err(format!("{}: no uboot-shim and psboot-stub.efi beside it", stage1.display()));
+        return Err(format!("{}: no {UBOOT_SHIM} and {PSBOOT_STUB} beside it", stage1.display()));
     }
     let (initrd, linux) = (read(stage1)?, read(kernel)?);
     let version = ps5_platform::build_version().unwrap_or_default();
@@ -142,7 +144,7 @@ pub fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
 /// An image's psboot, [`ps5_platform::root::PSBOOT_EFI`] and uboot-shim beside it, into dir as the boot files.
 pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
-    let (shim, uki) = (read(&efi.with_file_name("uboot-shim"))?, read(efi)?);
+    let (shim, uki) = (read(&efi.with_file_name(UBOOT_SHIM))?, read(efi)?);
     if write_boot_files(dir, &shim, &uki).map_err(|e| format!("{}: {e}", dir.display()))? {
         File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
         log(&format!("{}: boot files from {}", dir.display(), efi.display()));
