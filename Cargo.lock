@@ -221,12 +221,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cpio"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd609f59ec3371b104ae6b123ff63e89736dc50bae0bb6650295993487197f48"
-
-[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -798,7 +792,6 @@ dependencies = [
 name = "ps5boot"
 version = "0.1.0"
 dependencies = [
- "cpio",
  "libc",
  "ps5-platform",
  "psboot",

@@ -1,16 +1,17 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
+use ps5_platform::VIOLA_FIRMWARE;
 use ps5_platform::pci;
 use ps5_platform::root::PSBOOT_EFI;
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
+use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const VIOLA: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
 const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 
 /// Where the root is mounted when the entries came from another file system (composefs: the ESP).
@@ -104,27 +105,33 @@ fn is_pro() -> bool {
 }
 
 fn has_viola(dir: &Path, like: Option<&Path>) -> bool {
-    VIOLA.iter().all(|n| {
+    VIOLA_FIRMWARE.iter().all(|n| {
         let f = dir.join(format!("viola_{n}.bin"));
         f.metadata().is_ok_and(|m| m.len() > 0) && like.is_none_or(|l| same(&f, &l.join(format!("viola_{n}.bin"))))
     })
 }
 
+/// `entries` as a cpio archive, then `initrd`, as `out` (made with `mode`): the kernel unpacks both.
+pub fn in_front<'a>(
+    entries: impl IntoIterator<Item = Entry<'a>>,
+    initrd: &Path,
+    out: &Path,
+    mode: u32,
+) -> io::Result<()> {
+    let archive = cpio::write(entries)?;
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(out)?;
+    f.write_all(&archive)?;
+    io::copy(&mut File::open(initrd)?, &mut f).map(drop)
+}
+
 fn viola_initrd(fw: &Path, initrd: &Path, out: &Path) -> io::Result<()> {
-    let mut items = vec![];
-    for d in ["usr", "usr/lib", "usr/lib/firmware", "usr/lib/firmware/amdgpu"] {
-        items.push((cpio::newc::Builder::new(d).mode(0o040755), io::Cursor::new(vec![])));
-    }
-    for n in VIOLA {
-        let name = format!("viola_{n}.bin");
-        let b = cpio::newc::Builder::new(&format!("usr/lib/firmware/amdgpu/{name}")).mode(0o100644);
-        items.push((b, io::Cursor::new(fs::read(fw.join(name))?)));
-    }
-    let mut f = cpio::write_cpio(items.into_iter(), File::create(out)?)?;
-    let len = f.metadata()?.len() as usize;
-    f.write_all(&vec![0; (512 - len % 512) % 512])?;
-    io::copy(&mut File::open(initrd)?, &mut f)?;
-    Ok(())
+    let names: Vec<_> = VIOLA_FIRMWARE.iter().map(|n| format!("usr/lib/firmware/amdgpu/viola_{n}.bin")).collect();
+    let data =
+        VIOLA_FIRMWARE.iter().map(|n| fs::read(fw.join(format!("viola_{n}.bin")))).collect::<io::Result<Vec<_>>>()?;
+    let dirs =
+        ["usr", "usr/lib", "usr/lib/firmware", "usr/lib/firmware/amdgpu"].map(|d| Entry::new(d, DIR | 0o755, &[]));
+    let files = names.iter().zip(&data).map(|(n, d)| Entry::new(n, FILE | 0o644, d));
+    in_front(dirs.into_iter().chain(files), initrd, out, 0o666)
 }
 
 /// On a PS5 Pro, the initrd with the Viola GPU firmware in front: amdgpu loads it
@@ -138,7 +145,7 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
     let src = if has_viola(fw, None) {
         if let Some((v, k)) = kept.as_ref().filter(|(_, k)| !has_viola(k, Some(fw))) {
             let ok = writable(k)
-                && VIOLA.iter().all(|n| {
+                && VIOLA_FIRMWARE.iter().all(|n| {
                     let name = format!("viola_{n}.bin");
                     File::open(fw.join(&name)).and_then(|f| copy(v, f, &k.join(&name), 0o644)).is_ok()
                 });
@@ -259,6 +266,37 @@ mod tests {
         symlink(out.join("target"), var.join("lib/link")).unwrap();
         assert!(copy(&var, from, &var.join("lib/link"), 0o600).is_err());
         assert!(!out.join("target").exists());
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A firmware directory with every Viola file, each holding its own name, and an initrd.
+    fn viola_dir(t: &Path) -> (PathBuf, PathBuf) {
+        let fw = t.join("amdgpu");
+        fs::create_dir_all(&fw).unwrap();
+        for n in VIOLA_FIRMWARE {
+            fs::write(fw.join(format!("viola_{n}.bin")), format!("firmware {n}")).unwrap();
+        }
+        fs::write(t.join("initrd"), b"\x28\xb5\x2f\xfd compressed").unwrap();
+        (fw, t.join("initrd"))
+    }
+
+    #[test]
+    fn viola_in_front() {
+        let t = std::env::temp_dir().join(format!("ps5boot-viola-{}", std::process::id()));
+        let (fw, initrd) = viola_dir(&t);
+        viola_initrd(&fw, &initrd, &t.join("out")).unwrap();
+        let got = fs::read(t.join("out")).unwrap();
+        let archive = got.strip_suffix(&fs::read(&initrd).unwrap()[..]).unwrap();
+        assert_eq!(archive.len() % 4, 0);
+        let entries = cpio::read(archive).unwrap();
+        let got: Vec<_> = entries.iter().map(|e| (e.name.to_string(), e.mode, e.data.to_vec())).collect();
+        let dirs = ["usr", "usr/lib", "usr/lib/firmware", "usr/lib/firmware/amdgpu"];
+        let mut want: Vec<_> = dirs.iter().map(|d| (d.to_string(), DIR | 0o755, vec![])).collect();
+        for n in VIOLA_FIRMWARE {
+            let file = format!("usr/lib/firmware/amdgpu/viola_{n}.bin");
+            want.push((file, FILE | 0o644, format!("firmware {n}").into_bytes()));
+        }
+        assert_eq!(got, want);
         fs::remove_dir_all(&t).unwrap();
     }
 

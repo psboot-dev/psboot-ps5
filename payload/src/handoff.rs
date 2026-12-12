@@ -1,11 +1,11 @@
 //! What Linux needs and cannot read itself, as a cpio archive the loader puts in front of the initrd.
+use ps5_platform::VIOLA_FIRMWARE;
 use serde_json::{Value, json};
 use std::path::Path;
 
 const WIFI_FW: (&str, &str) = ("lib/nxp/pcieuartiw620_combo_v1.bin", "lib/firmware/nxp/pcieuartiw620_combo_v1.bin");
 /// Where loaders before this one left the pairings, next to the boot files.
 pub const BT_SYNC: &str = "ps5-bt-sync.json";
-const VIOLA: [&str; 8] = ["ce", "me", "mec", "mec2", "pfp", "rlc", "sdma", "sdma1"];
 
 /// A newc archive of `files` (name, mode, data), with the directories above them.
 pub fn cpio(files: &[(&str, u32, &[u8])]) -> Vec<u8> {
@@ -120,7 +120,7 @@ pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
     if from_data_dir && let Some(b) = read(dir, WIFI_FW.0, 4 << 20) {
         files.push((WIFI_FW.1.into(), 0o100644, b));
     }
-    let viola: Vec<_> = VIOLA.iter().map(|n| format!("lib/firmware/amdgpu/viola_{n}.bin")).collect();
+    let viola: Vec<_> = VIOLA_FIRMWARE.iter().map(|n| format!("lib/firmware/amdgpu/viola_{n}.bin")).collect();
     let viola: Option<Vec<_>> = viola.into_iter().map(|n| read(dir, &n, 1 << 20).map(|b| (n, 0o100644, b))).collect();
     files.extend(viola.unwrap_or_default());
     // Linux on the PS5 has no clock before the network, and the installer's TLS needs one.
