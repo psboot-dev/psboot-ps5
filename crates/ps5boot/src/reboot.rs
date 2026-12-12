@@ -76,9 +76,9 @@ fn next_boot() -> (Option<(PathBuf, PathBuf)>, Option<next::Next>) {
 
 /// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
 pub fn fat_dir() -> PathBuf {
-    match std::env::var("PS5BOOT_EFI") {
-        Ok(b) => PathBuf::from(b),
-        Err(_) => ["/boot/efi", "/boot"]
+    match crate::test_hook("PS5BOOT_EFI") {
+        Some(b) => PathBuf::from(b),
+        None => ["/boot/efi", "/boot"]
             .into_iter()
             .map(PathBuf::from)
             .find(|b| boot_files(b).is_some())

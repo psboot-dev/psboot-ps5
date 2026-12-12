@@ -10,6 +10,8 @@ publish.workspace = true
 # The display register dump, register tracing and mode cycling (psboot.ps5.dump_display, trace_display,
 # trace_modes, `ps5boot dump-display`): reading the wrong register has powered the PS5 off.
 display-debug = []
+# PS5BOOT_PCI and PS5BOOT_EFI, with which the tests stand in for sysfs and the FAT.
+test-hooks = []
 
 [dependencies]
 cpio = "0.4.2"

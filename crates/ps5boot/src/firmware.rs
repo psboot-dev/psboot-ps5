@@ -99,7 +99,7 @@ fn keep_from(var: Option<&Path>, what: &str, from: impl io::Read, to: &str, mode
 }
 
 fn is_pro() -> bool {
-    let dir = std::env::var("PS5BOOT_PCI").unwrap_or_else(|_| pci::DEVICES.into());
+    let dir = crate::test_hook("PS5BOOT_PCI").unwrap_or_else(|| pci::DEVICES.into());
     pci::find(dir, |d| pci::is(d, pci::AMD, &pci::VIOLA)).is_some()
 }
 

@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The PS5_INSTALL_ overrides the tests point it at files with, and ps5-registry's.
+test-hooks = ["ps5-registry/test-hooks"]
+
 [dependencies]
 libc.workspace = true
 ps5-platform.workspace = true
@@ -17,3 +21,7 @@ tar = { version = "0.4", default-features = false }
 
 [dev-dependencies]
 standin.workspace = true
+
+[[test]]
+name = "m2"
+required-features = ["test-hooks"]

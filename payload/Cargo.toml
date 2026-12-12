@@ -10,6 +10,10 @@ publish = false
 name = "psboot"
 path = "src/main.rs"
 
+[features]
+# The tests' stand-ins, read with ps5-registry's test_hook: PS5_REGISTRY and the PSBOOT_ ones.
+test-hooks = ["ps5-registry/test-hooks"]
+
 # Without these (on a PC) it runs as is, for tests.
 [target.'cfg(target_vendor = "sie")'.dependencies]
 ps5 = { path = "deps/ps5-rust/crates/ps5", features = ["notify", "system"] }
@@ -31,6 +35,10 @@ ruzstd = "0.9.1"
 
 [dev-dependencies]
 standin = { path = "../crates/standin" }
+
+[[test]]
+name = "payload"
+required-features = ["test-hooks"]
 
 [profile.release]
 opt-level = 3

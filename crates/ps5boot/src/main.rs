@@ -59,6 +59,18 @@ fn rollback() -> bool {
     psboot_core::kernel_option("ps5.rollback").as_deref().and_then(psboot_core::boolean) == Some(true)
 }
 
+/// An environment variable the tests set to stand in for a path.
+#[cfg(feature = "test-hooks")]
+fn test_hook(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// Release builds read no test hooks.
+#[cfg(not(feature = "test-hooks"))]
+fn test_hook(_: &str) -> Option<String> {
+    None
+}
+
 /// The entry bootc would roll back to, of a root's in boot order: the first that has tries left and is not the
 /// default one, which is the one `want` names as psboot.entry= does, else the first.
 fn previous<'a>(list: &'a [Listed], want: Option<&str>) -> Option<&'a str> {
@@ -224,6 +236,12 @@ impl Plugin for Ps5 {
 mod tests {
     use psboot::Plugin;
     use std::path::Path;
+
+    #[test]
+    fn test_hooks_only_with_the_feature() {
+        // PATH is set wherever tests run.
+        assert_eq!(super::test_hook("PATH").is_some(), cfg!(feature = "test-hooks"));
+    }
 
     #[test]
     fn pad() {

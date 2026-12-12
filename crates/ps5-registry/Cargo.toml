@@ -6,12 +6,13 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# test_hook reads the environment: the tests' stand-ins for a registry (PS5_REGISTRY, PS5_REGISTRY_CA) and paths.
+test-hooks = []
+
 [dependencies]
 ps5-platform.workspace = true
 ruzstd = "0.9.1"
 serde_json.workspace = true
 sha2.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("sie"))'] }
