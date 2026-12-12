@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use tiny_http::{Header, Method, Request, Response};
 
 type Resp = Response<std::io::Cursor<Vec<u8>>>;
@@ -60,6 +61,22 @@ enum Auth {
     Ok,
     NoToken,
     WrongToken,
+    /// A wrong token came less than WRONG_TOKEN_WAIT ago, from any address.
+    Locked,
+}
+
+/// The given token against [`token`], unless a wrong one came too recently; a wrong one locks for WRONG_TOKEN_WAIT.
+fn check_token(given: &str) -> Auth {
+    static LOCKED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut until = LOCKED_UNTIL.lock().unwrap();
+    if until.is_some_and(|t| Instant::now() < t) {
+        return Auth::Locked;
+    }
+    if given.trim().eq_ignore_ascii_case(token()) {
+        return Auth::Ok;
+    }
+    *until = Some(Instant::now() + WRONG_TOKEN_WAIT);
+    Auth::WrongToken
 }
 
 /// A request from the PS5 itself, or one with the token; any when the settings turn the token off. PSBOOT_TOKEN_ALL
@@ -72,11 +89,7 @@ fn auth(req: &Request, path: &str) -> Auth {
         return Auth::Ok;
     }
     let given = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
-    match given.and_then(|a| a.strip_prefix("Bearer ")) {
-        None => Auth::NoToken,
-        Some(t) if t.trim().eq_ignore_ascii_case(token()) => Auth::Ok,
-        Some(_) => Auth::WrongToken,
-    }
+    given.and_then(|a| a.strip_prefix("Bearer ")).map_or(Auth::NoToken, check_token)
 }
 
 /// `f` with the POST's JSON arguments; T's defaults when it has none.
@@ -128,11 +141,13 @@ pub fn handle(mut req: Request) {
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let auth = if path == "/" { Auth::Ok } else { auth(&req, path) };
-    if !matches!(auth, Auth::Ok) {
-        if matches!(auth, Auth::WrongToken) {
-            std::thread::sleep(WRONG_TOKEN_WAIT);
-        }
-        let _ = req.respond(json_reply(401, json!({ "error": "the code on the PS5 screen is needed" })));
+    let refusal = match auth {
+        Auth::Ok => None,
+        Auth::NoToken | Auth::WrongToken => Some((401, "the code on the PS5 screen is needed")),
+        Auth::Locked => Some((429, "a wrong code came a moment ago: try again in a second")),
+    };
+    if let Some((code, why)) = refusal {
+        let _ = req.respond(json_reply(code, json!({ "error": why })));
         return;
     }
     let res = match (req.method().clone(), path) {

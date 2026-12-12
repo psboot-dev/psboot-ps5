@@ -6,7 +6,7 @@ pub const PORT: u16 = 8085;
 /// HTTP workers: the PS5 browser can leave a response unsent for a minute.
 pub const WORKERS: usize = 4;
 pub const MAX_BODY: usize = 64 << 10;
-/// Before the answer to a wrong token: guessing one takes long.
+/// After a wrong token, how long every request with one is refused: guessing it takes long.
 pub const WRONG_TOKEN_WAIT: Duration = Duration::from_secs(1);
 /// What the page's log keeps.
 pub const LOG_BYTES: usize = 64 << 10;
