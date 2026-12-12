@@ -3,7 +3,7 @@ use crate::firmware;
 use psboot::{Boot, Plugin};
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::Path;
 
 /// Where the shim leaves its log (uboot_shim::SCRATCH): "PS5SHIM1", the text's length (u32), the text from +16.
@@ -13,7 +13,8 @@ const SHIM_TMP: &str = "/tmp/shim.log";
 const SHIM_KEPT: &str = "lib/ps5boot/shim.log";
 const DMESG_TMP: &str = "/tmp/psboot-dmesg.txt";
 const DMESG_KEPT: &str = "lib/ps5boot/psboot-dmesg.txt";
-const MODE: u32 = 0o644;
+/// psboot's log names the PS5 OS's Wi-Fi networks.
+const MODE: u32 = 0o600;
 
 /// This kernel's log as dmesg prints it, from /dev/kmsg ("<prio>,<seq>,<usec>,<flags>;<text>").
 fn dmesg() -> io::Result<String> {
@@ -53,6 +54,12 @@ fn shim_log() -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
+/// Whether `kept` holds what `tmp` does, as a file only root reads.
+fn up_to_date(tmp: &Path, kept: &Path) -> bool {
+    let private = fs::symlink_metadata(kept).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o777 == MODE);
+    private && firmware::same(tmp, kept)
+}
+
 pub struct BootLogs;
 
 impl Plugin for BootLogs {
@@ -65,7 +72,7 @@ impl Plugin for BootLogs {
         // A warm reboot finds the same shim log again.
         if let Ok(text) = shim_log()
             && fs::write(SHIM_TMP, text).is_ok()
-            && !firmware::same(Path::new(SHIM_TMP), &var.join(SHIM_KEPT))
+            && !up_to_date(Path::new(SHIM_TMP), &var.join(SHIM_KEPT))
         {
             firmware::keep(Some(&var), "the shim's log", Path::new(SHIM_TMP), SHIM_KEPT, MODE);
         }
@@ -74,5 +81,27 @@ impl Plugin for BootLogs {
         {
             firmware::keep(Some(&var), "psboot's kernel log", Path::new(DMESG_TMP), DMESG_KEPT, MODE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_log_readable_by_all_is_kept_again() {
+        let d = std::env::temp_dir().join(format!("ps5boot-logs-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let (tmp, kept) = (d.join("tmp"), d.join("kept"));
+        fs::write(&tmp, "log").unwrap();
+        assert!(!up_to_date(&tmp, &kept), "none kept");
+        fs::write(&kept, "log").unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!up_to_date(&tmp, &kept), "readable by all");
+        fs::set_permissions(&kept, fs::Permissions::from_mode(MODE)).unwrap();
+        assert!(up_to_date(&tmp, &kept));
+        fs::write(&kept, "older").unwrap();
+        assert!(!up_to_date(&tmp, &kept), "another log");
+        fs::remove_dir_all(&d).unwrap();
     }
 }
