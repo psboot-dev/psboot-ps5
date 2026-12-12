@@ -151,5 +151,7 @@ for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "$T/ps5-install" "$d/"
 done
 build_test ps5-install
-add_modules /src/stage1/modules.installer installer.list "$3"
+lists="$(mktemp)"
+cat /src/stage1/modules.installer /src/stage1/modules.net > "$lists"
+add_modules "$lists" installer.list "$3"
 pack "$R" "$2"
