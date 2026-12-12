@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Once, OnceLock};
 
 mod boot_logs;
-mod chain;
 mod count;
 #[cfg(feature = "display-debug")]
 mod display_debug;
@@ -118,7 +117,7 @@ impl Plugin for Ps5 {
     }
 
     fn options(&self) -> &'static [&'static str] {
-        &["ps5.keep_display", "ps5.chain"]
+        &["ps5.keep_display"]
     }
 
     /// The shim's, for this kernel: the entry's own options say how quiet its boot is (rhgb), and its programs'
@@ -176,11 +175,9 @@ impl Plugin for Ps5 {
         }
     }
 
-    /// First, a newer stage-1 on the M.2 SSD's ESP boots over this one from /data ([`chain`]). psboot.ps5.rollback=1:
-    /// the previous deployment as psboot.entry= for this boot, over a saved one; without one, the menu, which waits.
+    /// psboot.ps5.rollback=1: the previous deployment as psboot.entry= for this boot, over a saved one; without one,
+    /// the menu, which waits.
     fn scanned(&self, _: &[Root]) {
-        static CHAIN: Once = Once::new();
-        CHAIN.call_once(chain::boot_newer);
         static ASKED: Once = Once::new();
         if !rollback() {
             return;

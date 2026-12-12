@@ -2,7 +2,7 @@
 use crate::config::{ELF_LOADER, RETRY_WAIT, TRIES};
 use crate::settings::data_dir;
 use crate::{data_dir_boot, disk, handoff, log, ps5os, registry, site};
-use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT, arg};
+use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, DEFAULT_VRAM, INITRD, SHIM, UKI, VRAM_TXT};
 use serde::Deserialize;
 use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
@@ -21,18 +21,6 @@ pub enum Source {
     Order,
     Usb,
     DataDir,
-}
-
-impl Source {
-    /// [`arg::FROM`] for stage-1, when picked.
-    pub fn arg(self) -> Option<String> {
-        let name = match self {
-            Source::Order => return None,
-            Source::Usb => "usb",
-            Source::DataDir => "data_dir",
-        };
-        Some(format!("{}={name}", arg::FROM))
-    }
 }
 
 /// What the patched loader reads after itself (payload/loader/handoff.patch): this header, the kernel, the initrd.

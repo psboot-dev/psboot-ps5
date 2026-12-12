@@ -141,10 +141,6 @@ pub fn load() -> Result<(), String> {
         log!("a key is held: psboot's menu next");
         args = with_param(&args, &format!("menu={}", u64::MAX)).unwrap_or(args);
     }
-    if shim && on_fat {
-        // Its stage-1 is the one to test, not the ESP UKI's it would boot over itself.
-        args += " psboot.ps5.chain=0";
-    }
     let kept = Path::new("/var").join(KEPT_PAIRINGS);
     let joined = Path::new("/run/ps5boot-initrd.img");
     let loaded = kexec::load(&kernel, &with_pairings(&initrd, &kept, joined), &args);
