@@ -58,7 +58,7 @@ jobs:
   boot:
     needs: kernel
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -98,6 +98,13 @@ jobs:
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi ps5boot ps5-install psbootctl
             sudo podman artifact push "$image:$t"
           done
+      - name: Stage-1 with a stub kexec
+        run: sudo bash tests/stage1-test.sh out/initrd.img
+      - name: What the installer carries runs
+        env:
+          # An image whose disk image is on a registry, for the installer's dry run.
+          TEST_IMAGE: ${{ vars.TEST_IMAGE }}
+        run: sudo bash tests/installer-test.sh out/install.img "${TEST_IMAGE:-ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-bazzite:latest}"
 
   boot-ok:
     if: ${{ !cancelled() }}
