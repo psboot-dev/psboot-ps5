@@ -5,8 +5,8 @@
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
 //! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
-//! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. psboot.ps5.shim_hdcp= (after, first, quiet, none) moves
-//! when the bridge's HDCP is stopped ([`Hdcp`]): by default only on event 4, as Linux does.
+//! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. The bridge's HDCP is stopped only on event 4, as Linux
+//! does.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::bgrt;
@@ -130,44 +130,6 @@ unsafe fn option(bp: u64, key: &[u8]) -> Option<&'static [u8]> {
 /// psboot.ps5.shim_mode=<mode>; `edid` is none.
 unsafe fn asked(bp: u64) -> Option<&'static [u8]> {
     option(bp, b"psboot.ps5.shim_mode=").filter(|&m| m != b"edid")
-}
-
-/// When the shim stops the bridge's HDCP (psboot.ps5.shim_hdcp=). At 1080p120 the bridge held it 10 s whenever it
-/// came, relinking the TV meanwhile; without it, done in 3 s with no relink. At 2160p60 both work alike (the signal
-/// lost there came from a forced mode set before the EDID), and psboot's kernel stops it at once anyway: None.
-#[derive(Clone, Copy, PartialEq)]
-enum Hdcp {
-    /// Right after the replay, with both unmutes.
-    After,
-    /// Before the mode's bridge steps (the first `replug` one); the unmutes after the replay.
-    First,
-    /// Once the bridge has sent nothing for 1 s after the replay (at most 5 s), then both unmutes.
-    Quiet,
-    /// Not unless the bridge says HDCP failed (event 4), as Linux does; the unmutes after the replay. The default.
-    None,
-}
-
-impl Hdcp {
-    /// psboot.ps5.shim_hdcp=, if it names one. Matches, not a table of names: the shim relocates only its GOT, so a
-    /// table holding pointers would point at the link address.
-    unsafe fn asked(bp: u64) -> Option<Hdcp> {
-        match option(bp, b"psboot.ps5.shim_hdcp=")? {
-            b"after" => Some(Hdcp::After),
-            b"first" => Some(Hdcp::First),
-            b"quiet" => Some(Hdcp::Quiet),
-            b"none" => Some(Hdcp::None),
-            _ => None,
-        }
-    }
-
-    unsafe fn log(self, log: &mut Log) {
-        match self {
-            Hdcp::After => log.s("after"),
-            Hdcp::First => log.s("first"),
-            Hdcp::Quiet => log.s("quiet"),
-            Hdcp::None => log.s("none"),
-        };
-    }
 }
 
 /// The EDID's maker, product, preferred timing, and the table's modes it takes, into the log.
@@ -476,9 +438,8 @@ unsafe fn aux(log: &mut Log, regs: *mut u32, step: u64, req: &[u8], want: &[u8])
     false
 }
 
-// As spcie's sceHdmiDeviceSetVideoMute(0) and sceHdmiSetAudioMute(0) send them; the bridge's events off.
-// stopHdcpHw and both unmutes right after the replay, as spcie's keep path: else the bridge's own
-// HDCP attempt fails 2.6 s later, mutes and replugs (alone, stopHdcpHw left the screen dark).
+// As spcie's stopHdcpHw (on event 4 only), sceHdmiDeviceSetVideoMute(0) and sceHdmiSetAudioMute(0) send them;
+// the bridge's events off.
 const STOP_HDCP: &str = "00021f0000000000200000000000000000000000000000000000000000000000";
 const UNMUTE_VIDEO: &str = "001000000000000018000000040c00010208020101705f00";
 const UNMUTE_AUDIO: &str = "001000000000000019000000040d0001020903010170a80004";
@@ -497,7 +458,7 @@ struct Icc {
     video: Video,
     /// Seen and not yet handled: event 4 (HDCP failed), event 2 (the EDID).
     hdcp: bool,
-    /// On event 4, stop HDCP before the unmutes (psboot.ps5.shim_hdcp=none).
+    /// On event 4, stop HDCP before the unmutes: from the mode's choice on.
     stop_on_fail: bool,
     new_edid: bool,
     /// Unplugged (event 1) and its EDID not back yet; when the last notification came (TSC).
@@ -695,8 +656,6 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         log.s(": not in display-modes.txt");
         asked = None;
     }
-    let asked_hdcp = Hdcp::asked(bp);
-    let mut when = Hdcp::After;
     let mut icc = Icc {
         db,
         mb,
@@ -722,6 +681,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
         icc.notes(&mut log);
         ms(1);
     }
+    // Where the display path hung, when it does: white from here, orange once the PSP answered.
     led(db, mb, 2);
     let (mut fb, mut pitch, mut w, mut h) = (0, 0, 0, 0);
     let mut drawn = None;
@@ -732,7 +692,6 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     let mut videos = 0;
     let mut i = 0u64;
     let (mut ok, mut differ) = (true, 0u64);
-    let mut stopped = false;
     for (t, op, mut f) in steps() {
         i += 1;
         if i.is_multiple_of(1000) {
@@ -790,13 +749,7 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
                 "" => log.s(" the recipe's mode"),
                 name => log.s(" mode ").s(name).s(", ").dec(mode.n as u64).s(" registers"),
             };
-            when = asked_hdcp.unwrap_or(Hdcp::None);
-            icc.stop_on_fail = when == Hdcp::None;
-            log.at().s("HDCP stopped: ");
-            when.log(&mut log);
-            if asked_hdcp.is_some() {
-                log.s(" (psboot.ps5.shim_hdcp=)");
-            }
+            icc.stop_on_fail = true;
             let total;
             (fb, pitch, w, h, total) = surface(&mode);
             log.at().s("buffer ").hex(fb, 10).s(" pitch ").dec(pitch).s(", ").dec(w).s("x").dec(h);
@@ -887,11 +840,6 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
             "i" => {
                 icc.notes(&mut log);
                 let m = f.next().unwrap_or("");
-                if when == Hdcp::First && !stopped && f.clone().any(|t| t == "replug") {
-                    stopped = true;
-                    log.at().s("stop HDCP before the mode's bridge steps");
-                    icc.send(&mut log, i, STOP_HDCP);
-                }
                 icc.send(&mut log, i, mode.video.message(m, f, &mut videos));
             }
             _ => {}
@@ -900,21 +848,9 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     icc.notes(&mut log);
     // The mode's bridge steps are sent: a relink before now is theirs.
     (icc.armed, icc.relinked) = (true, false);
-    if when == Hdcp::Quiet {
-        let since = _rdtsc();
-        icc.last = icc.last.max(since);
-        while _rdtsc() - since < 5000 * TSC_KHZ as u64 && _rdtsc() - icc.last < 1000 * TSC_KHZ as u64 {
-            icc.notes(&mut log);
-            ms(1);
-        }
-        log.at().s("the bridge quiet");
-    }
-    let stop = matches!(when, Hdcp::After | Hdcp::Quiet);
-    log.at().s(if stop { "stop HDCP, unmute" } else { "unmute" });
-    for m in [STOP_HDCP, UNMUTE_VIDEO, UNMUTE_AUDIO] {
-        if stop || m != STOP_HDCP {
-            icc.send(&mut log, 0, m);
-        }
+    log.at().s("unmute");
+    for m in [UNMUTE_VIDEO, UNMUTE_AUDIO] {
+        icc.send(&mut log, 0, m);
     }
     log.at().s("replayed ").dec(i).s(" steps, ").dec(differ).s(" AUX replies unlike the trace, ");
     log.dec(icc.rejected).s(" ICC messages rejected");
