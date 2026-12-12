@@ -1,5 +1,6 @@
 //! What the loader put into the initramfs, kept in the deployment's /var:
 //! Linux cannot read /data. The Viola GPU firmware goes on to amdgpu too.
+use ps5_platform::pci;
 use ps5_platform::root::PSBOOT_EFI;
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
@@ -89,12 +90,8 @@ pub fn keep(var: Option<&Path>, what: &str, from: &Path, to: &str, mode: u32) {
 }
 
 fn is_pro() -> bool {
-    let dir = std::env::var("PS5BOOT_PCI").unwrap_or_else(|_| "/sys/bus/pci/devices".into());
-    let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default().trim().to_string();
-    fs::read_dir(dir).into_iter().flatten().flatten().any(|d| {
-        read(d.path().join("vendor")) == "0x1002"
-            && matches!(read(d.path().join("device")).as_str(), "0x13da" | "0x13dc")
-    })
+    let dir = std::env::var("PS5BOOT_PCI").unwrap_or_else(|_| pci::DEVICES.into());
+    pci::find(dir, |d| pci::is(d, pci::AMD, &pci::VIOLA)).is_some()
 }
 
 fn has_viola(dir: &Path, like: Option<&Path>) -> bool {
