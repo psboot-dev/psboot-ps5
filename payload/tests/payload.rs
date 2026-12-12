@@ -125,7 +125,8 @@ impl Ps5 {
         fs::create_dir_all(w.p("fs/dev")).unwrap();
         let reg = Registry::start(b"no disk image".to_vec(), Some(w.p("boot")));
         let list = json!({"ps5": {"prefix": ghcr(""), "runtime": ghcr("install-runtime:latest"),
-            "images": [{"name": "bazzite"}], "per_release": [{"name": "fedora-kinoite"}]},
+            "images": [{"name": "bazzite"}, {"name": "bluefin", "tag": "stable"}, {"name": "bluefin", "tag": "lts"}],
+            "per_release": [{"name": "fedora-kinoite"}]},
             "asahi": {"prefix": ghcr("asahi-"), "images": [{"name": "fedora-asahi"}]}});
         reg.with(|s| s.images = list.to_string());
         Ps5 { w, reg }
@@ -917,11 +918,8 @@ fn the_images_to_pick_from() {
         .iter()
         .map(|i| i["ref"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(images[0], ghcr("bazzite:latest"));
-    let kinoite: Vec<_> =
-        images.iter().filter(|r| r.contains("/ps5-fedora-kinoite:")).map(|r| r.rsplit(':').next().unwrap()).collect();
-    assert_eq!(kinoite, ["latest", "44", "43"]);
-    assert!(!images.iter().any(|r| r.contains("asahi")), "{images:?}");
+    let tags = ["bazzite:latest", "bluefin:stable", "bluefin:lts", "fedora-kinoite:latest", "fedora-kinoite:44"];
+    assert_eq!(images, tags.into_iter().chain(["fedora-kinoite:43"]).map(ghcr).collect::<Vec<_>>());
 }
 
 #[test]

@@ -317,7 +317,7 @@ source = "git+https://github.com/psboot-dev/psboot#348cd865f2478db4cd0ee13f8caf6
 
 [[package]]
 name = "psboot-payload"
-version = "0.2.48"
+version = "0.2.49"
 dependencies = [
  "ps5",
  "ps5-platform",

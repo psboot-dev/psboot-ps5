@@ -129,7 +129,11 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         return head(&mut c, "401 Unauthorized", 0, &challenge).map(drop);
     } else if let Some((name, query)) = path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")) {
         // Two to a page, as ?n=2&last=… in the Link header.
-        let all = if name.contains("/ps5-fedora-") { vec!["43", "latest", "44"] } else { vec!["latest"] };
+        let all = match name {
+            n if n.contains("/ps5-fedora-") => vec!["43", "latest", "44"],
+            n if n.contains("/ps5-bluefin") => vec!["latest", "lts", "stable"],
+            _ => vec!["latest"],
+        };
         let from = query.split_once("last=").and_then(|(_, l)| all.iter().position(|t| *t == l)).map_or(0, |i| i + 1);
         let page = &all[from..all.len().min(from + 2)];
         let link = match page.last() {
