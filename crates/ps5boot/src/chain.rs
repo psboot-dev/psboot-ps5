@@ -49,7 +49,8 @@ fn kernel_version(linux: &[u8]) -> Option<String> {
         return None;
     }
     let at = u16::from_le_bytes(linux.get(0x20e..0x210)?.try_into().ok()?) as usize + 0x200;
-    let s = std::ffi::CStr::from_bytes_until_nul(linux.get(at..at + 512.min(linux.len() - at))?).ok()?;
+    let rest = linux.get(at..)?;
+    let s = std::ffi::CStr::from_bytes_until_nul(&rest[..rest.len().min(512)]).ok()?;
     Some(s.to_string_lossy().into_owned())
 }
 
@@ -200,6 +201,8 @@ mod tests {
         assert!(!same_kernel(&theirs, "7.3.6-ogc4.ps5", "#1 SMP PREEMPT_DYNAMIC Sun Dec  6 01:02:03 UTC 2026"));
         assert!(!same_kernel(&theirs, "7.3.6", version), "a release that only starts it");
         assert_eq!(kernel_version(b"MZ no header"), None);
+        bz.truncate(0x400);
+        assert_eq!(kernel_version(&bz), None, "a version string past the end");
     }
 
     #[test]
