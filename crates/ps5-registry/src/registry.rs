@@ -436,6 +436,9 @@ mod tests {
         assert_eq!(disk("ghcr.io/o/ps5-bazzite-disk:43").unwrap(), "ghcr.io/o/ps5-bazzite-disk:43");
         let d = format!("sha256:{}", "a".repeat(64));
         assert_eq!(disk(&format!("ghcr.io/o/x-disk@{d}")).unwrap(), format!("ghcr.io/o/x-disk@{d}"));
+        let pinned = format!("ghcr.io/o/x-disk:latest@{d}");
+        assert_eq!(disk(&pinned).unwrap(), pinned);
+        assert_eq!(Reference::parse(&pinned).unwrap().reference(), d);
         assert!(disk(&format!("ghcr.io/o/x@{d}")).is_err());
     }
 }

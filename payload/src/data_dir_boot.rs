@@ -225,8 +225,9 @@ pub fn run(m2: M2) -> Result<(), String> {
     let (image, fit): (_, fn(&str) -> String) = match m2 {
         M2::Install => {
             let (conf, image) = install_conf()?;
-            write(UKI, &[&installer(&files, settings::installer(&conf, InstallTarget::M2).as_bytes())])?;
-            (Some(image), with_label)
+            let settings = settings::installer(&conf, InstallTarget::M2);
+            write(UKI, &[&installer(&files, settings.as_bytes())])?;
+            (Some(get(&settings, "image").map_or(image, str::to_string)), with_label)
         }
         M2::Keep => {
             write(UKI, &[&files[ART_UKI]])?;

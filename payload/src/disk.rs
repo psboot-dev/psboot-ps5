@@ -139,16 +139,18 @@ pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
         "" => usb_image(&root).map_err(|e| format!("cannot tell which image {dev} has ({e}); name one"))?,
         i => i.to_string(),
     };
-    log(&format!("looking up {image}"));
-    let blob: Blob = crate::registry::find_layer(&crate::registry::disk(&image)?)?;
+    let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
+    let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
+    let pinned = is_disk_image(fs, backend).then(|| crate::images::pinned_disk(&image)).flatten();
+    log(&format!("looking up {image}{}", pinned.as_ref().map_or(String::new(), |p| format!(" as {p}"))));
+    let disk = pinned.map_or_else(|| crate::registry::disk(&image), Ok)?;
+    let blob: Blob = crate::registry::find_layer(&disk)?;
     if let Some(d) = fat_dir() {
         let saved = std::fs::write(d.join(LAST), format!("# psboot: the image it installs here\n{image}\n"));
         if let Err(e) = saved {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
-    let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
     match is_disk_image(fs, backend) {
         true => write_image(&root, &image, &blob),
         false => in_linux(&root, &image, fs.name, backend.name()),
