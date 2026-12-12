@@ -207,6 +207,10 @@ mod tests {
         let from = t.join("from");
         copy(&var, &from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
         assert_eq!(fs::read_to_string(var.join("lib/ps5boot/a/kept")).unwrap(), "x");
+        fs::set_permissions(var.join("lib/ps5boot/a/kept"), fs::Permissions::from_mode(0o644)).unwrap();
+        copy(&var, &from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
+        let mode = fs::metadata(var.join("lib/ps5boot/a/kept")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "an existing file readable by all");
         symlink(&out, var.join("lib/out")).unwrap();
         assert!(copy(&var, &from, &var.join("lib/out/new/kept"), 0o600).is_err());
         assert!(!out.join("new").exists());
