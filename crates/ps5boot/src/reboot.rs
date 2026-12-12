@@ -141,6 +141,11 @@ pub fn load() -> Result<(), String> {
         }
     };
     let mut args = with_param(&args, &param).unwrap_or(args);
+    // Held as the reboot goes, as a key held as psboot starts: the next psboot sees only keyboards up by then.
+    if psboot::ui::key_down() {
+        log!("a key is held: psboot's menu next");
+        args = with_param(&args, &format!("menu={}", u64::MAX)).unwrap_or(args);
+    }
     if shim && on_fat {
         // Its stage-1 is the one to test, not the ESP UKI's it would boot over itself.
         args += " psboot.ps5.chain=0";
