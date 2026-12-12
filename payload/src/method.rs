@@ -100,19 +100,9 @@ pub struct Linux {
 const MENU_WAITS: u64 = u64::MAX;
 
 impl Linux {
-    /// The stage-1 options for this start, [`arg::FROM`] last.
+    /// The stage-1 options for this start: the root and the entry; or [`arg::ROLLBACK`], for which stage-1 shows
+    /// the menu when there is no previous deployment.
     fn args(&self) -> Result<String, String> {
-        let args = self.start_args()?;
-        Ok(match self.from.arg() {
-            Some(from) if !args.is_empty() => format!("{args} {from}"),
-            Some(from) => from,
-            None => args,
-        })
-    }
-
-    /// The root and the entry; or [`arg::ROLLBACK`], for which stage-1 shows the menu when there is no previous
-    /// deployment.
-    fn start_args(&self) -> Result<String, String> {
         if self.rollback {
             return Ok(format!("{}=1", arg::ROLLBACK));
         }

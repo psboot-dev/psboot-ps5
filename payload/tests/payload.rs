@@ -803,9 +803,9 @@ fn start_linux() {
     let got = sent("{}");
     assert!(got.kernel == b"shim" && got.initrd.ends_with(b"uki"));
 
-    eprintln!("=== /data with a USB drive in: the loader is told, and the files are /data's ===");
+    eprintln!("=== /data with a USB drive in: the files are /data's ===");
     let got = sent(r#"{"from":"data_dir"}"#);
-    assert!(got.cmdline.ends_with(" psboot.ps5.from=data_dir"));
+    assert_eq!(got.cmdline, cmdline.trim_end(), "no option for stage-1");
     assert!(got.kernel == read(&p("fs/data/linux2").join(SHIM)));
     assert!(names(&got.initrd).contains("lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "Linux cannot read /data");
     assert_eq!(payload.send("linux", br#"{"from":"m2"}"#), 400);

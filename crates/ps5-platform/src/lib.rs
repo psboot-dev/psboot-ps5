@@ -16,7 +16,7 @@ pub mod udev;
 
 /// This build's version, `<crate version>+nightly.<build>-g<commit>`, which stage1/build.sh compiles in
 /// (PS5BOOT_BUILD: the commit's UTC time, YYYYMMDDhhmmss, and the commit); none outside a git checkout. psboot.efi
-/// carries it in its `.psbver` section, by which `psbootctl update` and stage-1's chain order builds.
+/// carries it in its `.psbver` section, by which `psbootctl update` orders builds.
 pub fn build_version() -> Option<String> {
     let build = option_env!("PS5BOOT_BUILD").filter(|b| !b.is_empty())?;
     Some(format!("{}+{build}", env!("CARGO_PKG_VERSION")))
@@ -30,8 +30,6 @@ pub mod arg {
     pub const ENTRY: &str = "psboot.entry";
     /// `=1`: the deployment before the default one.
     pub const ROLLBACK: &str = "psboot.ps5.rollback";
-    /// `usb` or `data`: where the boot files came from (stage-1 chains to a newer UKI only after `data`).
-    pub const FROM: &str = "psboot.ps5.from";
 }
 
 /// Next to the boot files, optional: the kernel arguments' first line, and VRAM in hex.
