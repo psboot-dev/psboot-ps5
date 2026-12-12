@@ -64,14 +64,7 @@ fn previous<'a>(list: &'a [Listed], want: Option<&str>) -> Option<&'a str> {
 
 fn main() {
     psboot::set_name(PREFIX);
-    // A command line from before the options were psboot.<key>. Nothing else runs yet.
     let mut line = psboot_core::kernel_cmdline();
-    if let Some((now, old)) = cmdline::renamed(&line) {
-        if !old.is_empty() {
-            log!("{} read as psboot.<key>", old.join(" "));
-        }
-        line = now;
-    }
     // Boots are counted also without EFI variables (warm reboots): `ps5boot bless` marks them good.
     if cmdline::get(&line, "psboot.count").is_none() {
         line.push_str(" psboot.count=always");

@@ -135,8 +135,7 @@ fn m2() {
     // A FAT from before UEFI: the kernel and stage-1.
     fs::write(p("efi/bzImage"), "old-kernel\n").unwrap();
     fs::write(p("efi/initrd.img"), "old-stage1\n").unwrap();
-    // As it was spelled before psboot.root=.
-    fs::write(p("efi/cmdline.txt"), "root=LABEL=ps5root rw ps5boot.root=LABEL=other console=tty0\r\n").unwrap();
+    fs::write(p("efi/cmdline.txt"), "root=LABEL=ps5root rw psboot.root=LABEL=other console=tty0\r\n").unwrap();
     let image = "ghcr.io/test/ps5-test:latest";
     let r = reg.url.as_str();
     let env = |part, efi| vec![("PS5_REGISTRY", r), ("PS5_INSTALL_PART", part), ("PS5_INSTALL_EFI", efi)];
