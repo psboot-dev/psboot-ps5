@@ -5,13 +5,9 @@ use std::process::{Command, Stdio};
 
 pub const DIR: &str = "/modules";
 
-/// insmod reads neither modprobe.d nor the command line. Defaults as in 10-ps5.toml.
+/// insmod reads neither modprobe.d nor the command line.
 pub fn args(module: &str, modprobe: &str, cmdline: &str) -> Vec<String> {
-    let mut args: Vec<String> = match module {
-        "amdgpu" => vec!["dpm=0".into()],
-        "btusb" => vec!["enable_autosuspend=0".into()],
-        _ => vec![],
-    };
+    let mut args = vec![];
     for l in modprobe.lines() {
         if let Some((m, opts)) = l.split_once(char::is_whitespace)
             && m == module
@@ -54,9 +50,9 @@ mod tests {
 
     #[test]
     fn module_args() {
-        let a = args("amdgpu", "amdgpu  dc=1\nmoal x=1\n", "quiet amdgpu.dpm=1 amdgpux.y=1");
+        let a = args("amdgpu", "amdgpu dpm=0  dc=1\nmoal x=1\n", "quiet amdgpu.dpm=1 amdgpux.y=1");
         assert_eq!(a, ["dpm=0", "dc=1", "dpm=1"]);
         assert_eq!(args("snd-hda", "", "snd_hda.a=b"), ["a=b"]);
-        assert_eq!(args("btusb", "", "btusb.enable_autosuspend=1"), ["enable_autosuspend=0", "enable_autosuspend=1"]);
+        assert_eq!(args("btusb", "", "btusb.enable_autosuspend=1"), ["enable_autosuspend=1"]);
     }
 }

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
-# Beside <out.img>: ps5boot, psbootctl, uboot-shim and psboot-stub.efi. <install.img>: stage-1 with the installer
-# (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
+# Beside <out.img>: ps5boot, psbootctl, ps5-modprobe.conf, uboot-shim and psboot-stub.efi. <install.img>: stage-1
+# with the installer (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the
+# settings name none.
 # In test/ beside them: the tests' ps5boot and ps5-install, built with the test-hooks feature.
 set -euo pipefail
 
