@@ -1,4 +1,5 @@
-//! Overrides from the environment, read once. The tests use them to point the installer at files.
+//! Overrides from the environment, read once: the tests point the installer at files with them (the test-hooks
+//! feature); a method gets the disk.
 use ps5_platform::conf;
 use ps5_platform::root::EFI_MOUNT;
 use std::path::{Path, PathBuf};
@@ -36,13 +37,16 @@ pub struct Config {
     pub init_esp: bool,
 }
 
+/// The disk ps5-install works on, as it names it to its runtime's method.
+pub(crate) const METHOD_DISK: &str = "PS5_INSTALL_DISK";
+
 fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
 impl Config {
     pub fn from_env() -> Config {
-        let v = |name: &str| var(&format!("PS5_INSTALL_{name}"));
+        let v = |name: &str| ps5_registry::test_hook(&format!("PS5_INSTALL_{name}")).filter(|v| !v.is_empty());
         Config {
             settings: v("CONF").map_or_else(|| PathBuf::from("/").join(conf::INSTALL), PathBuf::from),
             sys_block: v("SYS").unwrap_or_else(|| "/sys/class/block".into()).into(),
@@ -74,5 +78,6 @@ pub fn set(c: Config) {
 }
 
 pub fn config() -> &'static Config {
-    CONFIG.get_or_init(Config::from_env)
+    // Not set: a method, which ps5-install runs in its runtime with the disk it works on.
+    CONFIG.get_or_init(|| Config { disk: var(METHOD_DISK), ..Config::from_env() })
 }

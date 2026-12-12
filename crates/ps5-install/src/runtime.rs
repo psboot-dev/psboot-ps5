@@ -1,6 +1,6 @@
 //! Roots the disk image does not make (another file system, or bootc's composefs backend): the image list's
 //! runtime, unpacked into RAM, makes them with its [`METHOD`].
-use crate::config::config;
+use crate::config::{METHOD_DISK, config};
 use crate::root::Root;
 use crate::{Res, log, out, run};
 use ps5_platform::dev_name;
@@ -85,7 +85,7 @@ pub fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
 }
 
 /// Like [`inside`], but returns the exit status instead of failing on one that is not 0. At the terminal: with
-/// its stdin, output not logged. The PS5_INSTALL_ settings go along.
+/// its stdin, output not logged. The disk, when one is named, goes along.
 pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool) -> Res<i32> {
     let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut c = Command::new(cmd);
@@ -95,7 +95,7 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool) -> Res
         .env("HOME", "/root")
         .env("TERM", if terminal { "linux" } else { "dumb" })
         .env("LANG", "C.UTF-8")
-        .envs(std::env::vars().filter(|(k, _)| k.starts_with("PS5_INSTALL_")));
+        .envs(config().disk.as_deref().map(|d| (METHOD_DISK, d)));
     if !terminal {
         c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     }

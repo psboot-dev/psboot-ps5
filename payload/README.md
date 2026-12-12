@@ -26,4 +26,4 @@ builds ps5-linux-loader at `loader/upstream`'s commit with `loader/*.patch`, and
 payload built without `PSBOOT_LOADER` downloads the loader from Pages and runs it only if its sha256 is
 `PSBOOT_LOADER_SHA256` at build time.
 
-Test on a Linux host: `./deps.sh && cargo test` (needs `cpio`, `zstd`, `mke2fs`, `sfdisk`, `mkfs.vfat`, `mcopy`).
+Test on a Linux host: `./deps.sh && cargo test --features test-hooks` (needs `cpio`, `zstd`, `mke2fs`, `sfdisk`, `mkfs.vfat`, `mcopy`).

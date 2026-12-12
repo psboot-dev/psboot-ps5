@@ -12,12 +12,16 @@ use std::sync::atomic::AtomicBool;
 
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
-/// An environment variable the tests set to stand in for a service or a path; None on the PS5.
+/// An environment variable the tests set to stand in for a service or a path.
+#[cfg(feature = "test-hooks")]
 pub fn test_hook(name: &str) -> Option<String> {
-    if cfg!(target_vendor = "sie") {
-        return None;
-    }
     std::env::var(name).ok()
+}
+
+/// Release builds read no test hooks.
+#[cfg(not(feature = "test-hooks"))]
+pub fn test_hook(_: &str) -> Option<String> {
+    None
 }
 
 pub struct Hooks {
@@ -49,5 +53,14 @@ pub(crate) fn progress(done: u64, total: u64, mib_s: f64) {
 pub(crate) fn tick() {
     if let Some(h) = HOOKS.get() {
         (h.tick)()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_hooks_only_with_the_feature() {
+        // PATH is set wherever tests run.
+        assert_eq!(super::test_hook("PATH").is_some(), cfg!(feature = "test-hooks"));
     }
 }
