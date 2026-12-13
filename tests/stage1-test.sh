@@ -138,7 +138,7 @@ mv "$B/loader/entries/ostree-1+0-3.conf" "$B/loader/entries/ostree-1.conf"
 umount "$W/mnt"
 
 # A deployment not blessed yet: its boot counted, without EFI variables too (none here: the host's are
-# hidden), and the file renamed named on the kernel's command line for `ps5boot bless`.
+# hidden), and the file renamed named on the kernel's command line for `psbootctl bless good`.
 mount "$LOOP" "$W/mnt"
 mv "$B/loader/entries/ostree-2.conf" "$B/loader/entries/ostree-2+3.conf"
 umount "$W/mnt"

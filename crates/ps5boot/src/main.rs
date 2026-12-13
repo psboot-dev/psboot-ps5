@@ -81,7 +81,8 @@ fn previous<'a>(list: &'a [Listed], want: Option<&str>) -> Option<&'a str> {
 fn main() {
     psboot::set_name(PREFIX);
     let mut line = psboot_core::kernel_cmdline();
-    // Boots count also where LoaderBootCountPath cannot be set: `ps5boot bless` marks them good by psboot.counted=.
+    // Boots count also where LoaderBootCountPath cannot be set: `psbootctl bless good` marks them good by
+    // psboot.counted=.
     if cmdline::get(&line, "psboot.count").is_none() {
         line.push_str(" psboot.count=always");
     }
@@ -93,8 +94,7 @@ fn main() {
             return regdump::dump(Path::new(&to)).unwrap_or_else(|e| fail(format!("dump-display: {e}")));
         }
         Some("load") => return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec"))),
-        Some("bless") => return count::bless().unwrap_or_else(|e| fail(format!("bless: {e}"))),
-        Some("health") => return count::health().unwrap_or_else(|e| fail(format!("health: {e}"))),
+        Some("blessed") => return count::bless().unwrap_or_else(|e| fail(format!("blessed: {e}"))),
         _ => {}
     }
     ui::pad::add(PAD);

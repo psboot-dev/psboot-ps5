@@ -1,25 +1,20 @@
 //! Boot counting, as systemd-boot does it, for a deployment not blessed yet: `ps5boot load` gives its entry tries
 //! (`x+3.conf`), psboot takes one off at each boot (`x+2-1.conf`) and boots another entry first once none are
-//! left, and `ps5boot bless`, after boot-complete.target, takes the counter off. systemd-bless-boot can't: it
-//! leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
+//! left, and `psbootctl bless good` (psboot-bless.service), after boot-complete.target, takes the counter off.
+//! systemd-bless-boot can't: it leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
 use crate::next::{self, Deployment, Next};
 use ps5_platform::bls;
 use psboot::log;
 use psboot_core::bls::{Root, counter};
 use std::fs::{self, File};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 const TRIES: u32 = 3;
-/// Where `ps5boot bless` mounts the file system psboot.counted= names.
-const MNT: &str = "/run/ps5boot-bless";
 /// Where `ps5boot load` binds an entries directory whose mount is read-only.
 const ENTRIES: &str = "/run/ps5boot-entries";
-/// How long a health check may take: systemd's default for a unit's start.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
-const BLESS_UNIT: &str = "usr/lib/systemd/system/ps5boot-bless.service";
+/// psboot's unit that takes the counter off.
+const BLESS_UNIT: &str = "usr/lib/systemd/system/psboot-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last.
 const BLESSED: &str = "/var/lib/ps5boot/blessed";
 /// The deployments that got tries, the latest last.
@@ -152,35 +147,10 @@ fn rename_bound(from: &Path, to: &Path, at: &Path) -> std::io::Result<()> {
     r
 }
 
-/// `psboot.counted=<file system UUID>:<path from its top>`: the file psboot renamed when it counted this boot.
-fn counted(cmdline: &str) -> Option<(String, PathBuf)> {
-    let v = cmdline.split_whitespace().rev().find_map(|a| a.strip_prefix("psboot.counted="))?;
-    let (uuid, path) = v.split_once(':')?;
-    let path = PathBuf::from(path);
-    let plain = path.components().skip(1).all(|c| matches!(c, Component::Normal(_)));
-    let ok = path.has_root() && plain && path.extension().is_some_and(|e| e == "conf") && !uuid.contains('/');
-    ok.then(|| (uuid.to_string(), path))
-}
-
 /// The name a counted entry's file gets once its boot is good: without the counter.
 fn good(file: &Path) -> Option<PathBuf> {
     let (plain, tries) = counter(file.file_name()?.to_str()?);
     tries.map(|_| file.with_file_name(plain))
-}
-
-/// Renames the counted file under `top` to its good name; already done when only that is there.
-fn bless_in(top: &Path, path: &Path) -> std::io::Result<Option<PathBuf>> {
-    let file = top.join(path.strip_prefix("/").unwrap_or(path));
-    let Some(to) = good(&file) else { return Ok(None) };
-    if fs::symlink_metadata(&file).is_err() && fs::symlink_metadata(&to).is_ok() {
-        return Ok(None);
-    }
-    if fs::symlink_metadata(&to).is_ok() {
-        return Err(std::io::Error::other(format!("{} is there already", to.display())));
-    }
-    fs::rename(&file, &to)?;
-    File::open(to.parent().unwrap())?.sync_all()?;
-    Ok(Some(to))
 }
 
 fn blessed() -> Vec<String> {
@@ -198,12 +168,9 @@ fn with(list: Vec<String>, me: &str, there: impl Fn(&str) -> bool) -> String {
     list.join("\n") + "\n"
 }
 
-/// `ps5boot bless`: this boot reached boot-complete.target. The entry psboot counted loses its counter, and
-/// this deployment joins [`BLESSED`] when it is the default entry's (not one picked in the menu while another is).
+/// `ps5boot blessed`, after psboot-bless.service took the counter off (or found none to take): this deployment
+/// joins [`BLESSED`] when it is the default entry's (not one picked in the menu while another is).
 pub fn bless() -> Result<(), String> {
-    if let Some((uuid, path)) = counted(&psboot_core::kernel_cmdline()) {
-        mark(&uuid, &path)?;
-    }
     let Some((Some(me), true)) = next::default_entry().map(|(d, running)| (d.id(), running)) else {
         log!("not the default entry's deployment: the boot files stay");
         return Ok(());
@@ -216,77 +183,10 @@ pub fn bless() -> Result<(), String> {
     ps5_platform::replace(Path::new(BLESSED), with(list, &me, there).as_bytes()).map_err(|e| format!("{BLESSED}: {e}"))
 }
 
-fn mark(uuid: &str, path: &Path) -> Result<(), String> {
-    let dev = Path::new("/dev/disk/by-uuid").join(uuid);
-    let btrfs = ps5_platform::probe::probe(&dev).is_some_and(|f| f.kind == "btrfs");
-    let _ = fs::create_dir_all(MNT);
-    let _ = fs::set_permissions(MNT, fs::Permissions::from_mode(0o700));
-    // A btrfs one's path is from its top level.
-    let opts = if btrfs { "rw,subvolid=5" } else { "rw" };
-    let mounted = Command::new("mount").args(["-o", opts]).arg(&dev).arg(MNT).status();
-    if !mounted.is_ok_and(|s| s.success()) {
-        return Err(format!("{}: not mounted", dev.display()));
-    }
-    let r = bless_in(Path::new(MNT), path);
-    unsafe { libc::sync() };
-    let _ = Command::new("umount").arg(MNT).status();
-    if let Ok(Some(to)) = &r {
-        log!("{}: good", to.display());
-    }
-    r.map(|_| ()).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// Runs one check: an error when it fails, or has not ended after `limit` (it is killed).
-fn check(file: &Path, limit: Duration) -> Result<(), String> {
-    let mut child = Command::new(file).spawn().map_err(|e| e.to_string())?;
-    let end = Instant::now() + limit;
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) if s.success() => return Ok(()),
-            Ok(Some(s)) => return Err(s.to_string()),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(100)),
-            r => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(r.map_or_else(|e| e.to_string(), |_| format!("not done after {} s", limit.as_secs())));
-            }
-        }
-    }
-}
-
-/// `ps5boot health`: what /usr/lib/ps5boot/health.d and /etc/ps5boot/health.d hold (/etc's in place of
-/// one of the same name) runs before boot-complete.target; one that fails keeps the boot from counting as good.
-pub fn health() -> Result<(), String> {
-    health_in(&["/usr/lib/ps5boot/health.d", "/etc/ps5boot/health.d"].map(Path::new), CHECK_TIMEOUT)
-}
-
-fn health_in(dirs: &[&Path], limit: Duration) -> Result<(), String> {
-    let mut checks = std::collections::BTreeMap::new();
-    for dir in dirs {
-        for f in fs::read_dir(dir).into_iter().flatten().flatten() {
-            checks.insert(f.file_name(), f.path());
-        }
-    }
-    let mut failed = vec![];
-    for file in checks.values() {
-        let ok = fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-        if !ok {
-            continue;
-        }
-        match check(file, limit) {
-            Ok(()) => log!("{}: good", file.display()),
-            Err(e) => {
-                log!("{}: failed: {e}", file.display());
-                failed.push(file.display().to_string());
-            }
-        }
-    }
-    if failed.is_empty() { Ok(()) } else { Err(format!("failed: {}", failed.join(" "))) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn tmp(name: &str) -> PathBuf {
         let t = std::env::temp_dir().join(format!("ps5boot-{name}-{}", std::process::id()));
@@ -381,9 +281,9 @@ mod tests {
     }
 
     /// The disk tests/bootc-test.sh installed with the ostree backend, mounted at $PS5BOOT_INSTALLED as ostree
-    /// mounts /sysroot (read-only), from $PS5BOOT_INSTALLED_DEV.
-    fn installed() -> Option<(PathBuf, PathBuf)> {
-        Some((std::env::var_os("PS5BOOT_INSTALLED")?.into(), std::env::var_os("PS5BOOT_INSTALLED_DEV")?.into()))
+    /// mounts /sysroot (read-only).
+    fn installed() -> Option<PathBuf> {
+        std::env::var_os("PS5BOOT_INSTALLED").map(PathBuf::from)
     }
 
     fn one<T>(mut all: Vec<T>) -> T {
@@ -393,7 +293,7 @@ mod tests {
 
     #[test]
     fn installed_load() {
-        let Some((top, _)) = installed() else { return };
+        let Some(top) = installed() else { return };
         let stateroot = one(fs::read_dir(top.join("ostree/deploy")).unwrap().flatten().collect()).path();
         let deploys = fs::read_dir(stateroot.join("deploy")).unwrap().flatten().map(|d| d.path());
         let d = Deployment::Ostree(one(deploys.filter(|p| p.is_dir()).collect()));
@@ -404,34 +304,15 @@ mod tests {
         assert_eq!(add_tries_in(&top, &d, &top, 3).unwrap(), None, "counted already");
     }
 
-    /// psboot counts a boot of that entry (on its own writable mount) and names it; bless takes the counter off.
-    #[test]
-    fn installed_bless() {
-        let Some((top, dev)) = installed() else { return };
-        let (file, _) = one(Root(&top).entries());
-        let fs = ps5_platform::probe::probe(&dev).unwrap();
-        // As psboot names it: from the file system's top, a btrfs one's top level.
-        let subvol = psboot_core::disk::fs_root(&top).unwrap();
-        let rel = Path::new(&subvol).join(file.strip_prefix(&top).unwrap());
-        let rw = tmp("psboot");
-        let opts = if fs.kind == "btrfs" { "rw,subvolid=5" } else { "rw" };
-        assert!(mount(&["-o", opts, dev.to_str().unwrap(), rw.to_str().unwrap()]));
-        let to = psboot_core::bls::count_boot(&rw.join(rel.strip_prefix("/").unwrap())).unwrap();
-        let _ = Command::new("umount").arg(&rw).status();
-        let name = to.unwrap().file_name().unwrap().to_string_lossy().into_owned();
-        assert!(name.ends_with("+2-1.conf"), "{name}");
-        let arg = format!("rw psboot.counted={}:{}", fs.uuid, rel.with_file_name(&name).display());
-        let (uuid, path) = counted(&arg).unwrap();
-        mark(&uuid, &path).unwrap();
-        let (good, e) = one(Root(&top).entries());
-        assert_eq!((e.tries, good), (None, file.with_file_name(counter(&name).0)));
-    }
-
     #[test]
     fn counted_deployments() {
         let t = tmp("counts");
         let blessed = ["default/ab.0".to_string()];
         assert!(!counts(Some("default/cd.0"), &blessed, &t), "an image without the unit");
+        let old = t.join("usr/lib/systemd/system/ps5boot-bless.service");
+        fs::create_dir_all(old.parent().unwrap()).unwrap();
+        fs::write(&old, "").unwrap();
+        assert!(!counts(Some("default/cd.0"), &blessed, &t), "one with ps5boot's own unit from before psbootctl's");
         fs::create_dir_all(t.join(BLESS_UNIT).parent().unwrap()).unwrap();
         fs::write(t.join(BLESS_UNIT), "").unwrap();
         assert!(counts(Some("default/cd.0"), &blessed, &t));
@@ -450,60 +331,9 @@ mod tests {
     }
 
     #[test]
-    fn health_checks() {
-        let t = tmp("health");
-        let (lib, etc) = (t.join("lib"), t.join("etc"));
-        let script = |dir: &Path, name: &str, body: &str| {
-            fs::create_dir_all(dir).unwrap();
-            fs::write(dir.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let run = || health_in(&[&lib, &etc], Duration::from_millis(300));
-        assert_eq!(run(), Ok(()), "no checks");
-        script(&lib, "10-ok", "true");
-        script(&lib, "20-net", "exit 3");
-        fs::write(lib.join("notes"), "not a check").unwrap();
-        assert!(run().unwrap_err().ends_with("lib/20-net"));
-        script(&etc, "20-net", "true");
-        assert_eq!(run(), Ok(()), "/etc's in its place");
-        script(&etc, "30-hangs", "sleep 30");
-        let start = Instant::now();
-        assert!(run().unwrap_err().ends_with("etc/30-hangs"));
-        assert!(start.elapsed() < Duration::from_secs(5));
-        fs::remove_dir_all(&t).unwrap();
-    }
-
-    #[test]
     fn blessed_list() {
         let list = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(with(vec![], "b", |_| true), "b\n");
         assert_eq!(with(list(&["a", "b", "c"]), "b", |id| id != "a"), "c\nb\n", "a is gone; b the latest");
-    }
-
-    #[test]
-    fn counted_arg() {
-        let c = |s: &str| counted(s);
-        let file = "/root/boot/loader/entries/ostree-2+2-1.conf";
-        assert_eq!(c(&format!("rw psboot.counted=ab-cd:{file}")), Some(("ab-cd".into(), file.into())));
-        assert_eq!(c("psboot.counted=ab:/loader/entries/../../etc/x.conf"), None);
-        assert_eq!(c("psboot.counted=ab:loader/entries/x+1.conf"), None);
-        assert_eq!(c("psboot.counted=ab:/loader/entries/x+1"), None);
-        assert_eq!(c("rw quiet"), None);
-    }
-
-    #[test]
-    fn blessed() {
-        let t = tmp("bless");
-        let entries = t.join("loader/entries");
-        fs::create_dir_all(&entries).unwrap();
-        fs::write(entries.join("a+1-2.conf"), "x").unwrap();
-        let p = Path::new("/loader/entries/a+1-2.conf");
-        assert_eq!(bless_in(&t, p).unwrap(), Some(entries.join("a.conf")));
-        assert_eq!(bless_in(&t, p).unwrap(), None, "done before");
-        fs::write(entries.join("b+0-3.conf"), "x").unwrap();
-        fs::write(entries.join("b.conf"), "x").unwrap();
-        assert!(bless_in(&t, Path::new("/loader/entries/b+0-3.conf")).is_err());
-        assert_eq!(bless_in(&t, Path::new("/loader/entries/c.conf")).unwrap(), None);
-        fs::remove_dir_all(&t).unwrap();
     }
 }
