@@ -35,6 +35,11 @@ jobs:
           old="$(grep -om1 '/psboot#[0-9a-f]\{40\}' Cargo.lock | cut -d'#' -f2)"
           new="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot" refs/heads/main | cut -f1)"
           echo "psboot $old -> $new"
+          # Stage-1's build takes psboot-build, psboot-stub and psbootctl from it, which psboot's CI publishes after its tests.
+          if ! skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:${new::12}" >/dev/null; then
+            echo "no ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:${new::12} yet"
+            exit 0
+          fi
           # The payload's manifest names its PS5 crates by path.
           payload/deps.sh
           cargo update -p psboot-core --precise "$new"
@@ -44,7 +49,7 @@ jobs:
           echo "old=$old" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"
       - name: The psboot-bump pull request
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.lock.outputs.new
         env:
           OLD: ${{ steps.lock.outputs.old }}
           NEW: ${{ steps.lock.outputs.new }}

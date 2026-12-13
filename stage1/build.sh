@@ -32,28 +32,49 @@ else
     cmd+=(/kmod)
 fi
 
-# From the psboot that Cargo.lock pins: psboot-build, which packs stage-1 and makes the UKI U-Boot starts,
-# U-Boot behind a bzImage header (with shim/, the PS5's part), and psboot-stub, the UKI's stub.
-# UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built. STAGE1_CACHE=<dir> keeps
-# them (by psboot rev and shim/) and cargo's downloads and builds between runs.
+# psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
+# publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub, and
+# psbootctl. PSBOOT_BUILD=<file>, PSBOOT_STUB=<file> and PSBOOTCTL=<file> take others (a local psboot's).
+# U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
+# UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
+# downloads and builds between runs.
 SHIM="$(mktemp -d)"
 trap 'rm -rf "$SHIM"' EXIT
 read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
 grep -q "psboot#$rev\"" "$ROOT/shim/Cargo.lock" || { echo "shim/Cargo.lock is not at psboot $rev" >&2; exit 1; }
-git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
+owner="${url#https://github.com/}"
+PSBOOT="ghcr.io/${owner%%/*}/psboot:${rev::12}"
+PSBOOT="${PSBOOT,,}"
+pulled=""
+take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
+    if [ -n "$2" ]; then
+        cp "$2" "$SHIM/$1"
+        return
+    fi
+    if [ -z "$pulled" ] && ! "$PODMAN" artifact inspect "$PSBOOT" >/dev/null 2>&1 && ! "$PODMAN" artifact pull "$PSBOOT"; then
+        echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB= and PSBOOTCTL=<file> take others" >&2
+        exit 1
+    fi
+    pulled=1
+    "$PODMAN" artifact extract --title "$3" "$PSBOOT" "$SHIM/$1"
+}
+take psboot-build "${PSBOOT_BUILD:-}" psboot-build-x86_64
+take psboot-stub.efi "${PSBOOT_STUB:-}" psboot-stub-x86_64.efi
+take psbootctl "${PSBOOTCTL:-}" psbootctl-x86_64
+# An artifact's files keep no mode.
+chmod 0755 "$SHIM/psboot-build" "$SHIM/psbootctl"
 C="${STAGE1_CACHE:-}"
 if [ -n "$C" ]; then
     # shellcheck disable=SC2046 # one path per word
     shim="$C/shim-$rev-$(cat $(find "$ROOT/shim" -name target -prune -o -type f -print | sort) | sha256sum | cut -c1-12)"
-    stub="$C/stub-$rev"
     mkdir -p "$C/cargo"
     [ -e "$shim/uboot-shim" ] && : "${UBOOT_SHIM:=$shim/uboot-shim}"
-    [ -e "$stub/psboot-stub.efi" ] && : "${PSBOOT_STUB:=$stub/psboot-stub.efi}"
     args+=(-v "$C/cargo:/cache" -e CARGO_HOME=/cache/home -e CARGO_TARGET_DIR=/cache/target)
 fi
-[ -z "${UBOOT_SHIM:-}" ] || cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
-[ -z "${PSBOOT_STUB:-}" ] || cp "$PSBOOT_STUB" "$SHIM/psboot-stub.efi"
-if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
+if [ -n "${UBOOT_SHIM:-}" ]; then
+    cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
+else
+    git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
     # Bumped by hand: Rust, and rustup-init with the sha256 next to it in
     # static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/.
     rust=(-e RUST=1.100.1 -e RUSTUP=1.29.3
@@ -64,16 +85,12 @@ if [ ! -e "$SHIM/uboot-shim" ] || [ ! -e "$SHIM/psboot-stub.efi" ]; then
             bison flex bc libssl-dev libgnutls28-dev uuid-dev python3 >/dev/null &&
         curl -sSfo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init" &&
         echo "$RUSTUP_SHA256  /tmp/rustup-init" | sha256sum -c && chmod +x /tmp/rustup-init &&
-        /tmp/rustup-init -y -q --profile minimal --default-toolchain "$RUST" --target x86_64-unknown-none,x86_64-unknown-uefi &&
-        . "$HOME/.cargo/env" &&
-        { [ -e /out/uboot-shim ] || SHIM=/shim sh /out/p/uefi/build.sh /out/uboot-shim; } &&
-        { [ -e /out/psboot-stub.efi ] || { cargo build -q --release --locked --manifest-path /out/p/stub/Cargo.toml \
-            --target x86_64-unknown-uefi --target-dir /tmp/stub && cp /tmp/stub/x86_64-unknown-uefi/release/psboot-stub.efi /out/; }; }'
+        /tmp/rustup-init -y -q --profile minimal --default-toolchain "$RUST" --target x86_64-unknown-none &&
+        . "$HOME/.cargo/env" && SHIM=/shim sh /out/p/uefi/build.sh /out/uboot-shim'
     if [ -n "$C" ]; then
-        rm -rf "$C"/shim-* "$C"/stub-*
-        mkdir -p "$shim" "$stub"
+        rm -rf "$C"/shim-*
+        mkdir -p "$shim"
         cp "$SHIM/uboot-shim" "$shim/"
-        cp "$SHIM/psboot-stub.efi" "$stub/"
     fi
 fi
 args+=(-v "$SHIM:/shim:ro")
