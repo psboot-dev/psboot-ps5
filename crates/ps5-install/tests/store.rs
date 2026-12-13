@@ -258,13 +258,14 @@ fn store_into_a_directory() {
 }
 
 /// An install whose method checks that its --source is a read-only layout. It makes the root in a file of its own:
-/// the partition is the test's root.img, which is no device in the runtime.
+/// the partition is the test's root.img, which is no device in the runtime. Not a file in the runtime's /tmp: the
+/// loop device lets go of it a moment after /target is unmounted, and /tmp, a mount, is busy until then.
 fn runtime(w: &Work) -> Vec<u8> {
     let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 3; exit 0; }\necho \"method: $*\"\n\
                   [ -f /run/psboot-install/source/index.json ] && ! touch /run/psboot-install/source/x 2>/dev/null &&\n\
                   echo 'method: the layout is there, read-only'\n\
-                  mke2fs -q -F -t ext4 -d /tree /tmp/root.img 16M && mkdir -p /target /run/psboot-install &&\n\
-                  mount /tmp/root.img /target && echo /target > /run/psboot-install/tree\n";
+                  mke2fs -q -F -t ext4 -d /tree /root.img 16M && mkdir -p /target /run/psboot-install &&\n\
+                  mount /root.img /target && echo /target > /run/psboot-install/tree\n";
     fs::create_dir_all(w.p("tree")).unwrap();
     fs::write(w.p("tree/data"), "installed\n").unwrap();
     standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount", "touch"], &[], Some("tree"))
