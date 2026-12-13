@@ -146,7 +146,7 @@
 </details>
 
 <script>
-  var PREFIX, DEFAULT;
+  var DEFAULT;
   var next = 0, s = null, job = null, target = null, mode = null, images = null;
   var chosen = { usb: '', m2: '' };
   function $(id) { return document.getElementById(id); }
@@ -179,9 +179,8 @@
   }
   function short(ref) {
     if (!ref) return '?';
-    if (ref.indexOf(PREFIX) != 0) return ref;
-    var r = ref.slice(PREFIX.length);
-    return r.slice(-7) == ':latest' ? r.slice(0, -7) : r.replace(':', ' ');
+    var i = (images || []).filter(function (i) { return i.ref == ref; })[0];
+    return !i ? ref : i.tag == 'latest' ? i.name : i.name + ' ' + i.tag;
   }
   function has(f) { return s.data_dir_files.indexOf(f) >= 0; }
 
@@ -363,7 +362,7 @@
   function log(line) { var el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight; }
 
   function show(first) {
-    PREFIX = s.prefix || ''; DEFAULT = s.default_image || '';
+    DEFAULT = s.default_image || '';
     var p = plan(), i = s.install;
     $('status').textContent = 'v' + s.version + ' · http://' + s.ip + (location.port ? ':' + location.port : '') + (s.job ? ' · running ' + s.job : '');
     $('lan').hidden = !s.lan;

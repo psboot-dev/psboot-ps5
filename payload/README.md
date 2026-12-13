@@ -13,10 +13,13 @@ the page's From picks), reads them with `cmdline.txt` and `vram.txt` (both optio
 the loader on the ELF loader's connection, the loader's stdin (`loader/handoff.patch`). The Wi-Fi networks reach Linux only
 in memory, as `/psboot/connection.json`, with the Bluetooth pairings.
 
-The image list is the `ps5` entry of a JSON file at the `CATALOG` repository variable's URL (`PSBOOT_CATALOG` at
-build time or when it runs): `prefix` (what the names go after, e.g. `ghcr.io/<owner>/ps5-`), `runtime` (where
-`ps5-install` runs the list's method for roots its disk images do not make) and `images` / `per_release`, each with a
-`name`. Other platforms' entries sit beside it.
+The image list is the `ps5` list of a catalog, version 2, at the `CATALOG` repository variable's URL
+(`PSBOOT_CATALOG` at build time or when it runs; https only), such as images' `catalog.json`: `method` (`bootc`, the only
+one the payload installs), `runtime` (where `ps5-install` runs the method for roots its disk images do not make), and
+`images` (each with its `name`, `image` and `tag`, and `disk`, its disk image by digest) and `per_release` (each with
+its `name`, `image` and `releases`, each with its `tag`, `image` and `disk`). The payload offers an image whose disk
+image's tag the registry has now, and installs a disk image by the digest the list names; a catalog of another
+version gets one line saying so. Other platforms' lists sit beside it.
 
 Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory),
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).

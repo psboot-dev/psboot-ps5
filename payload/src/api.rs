@@ -245,7 +245,7 @@ fn status(from_ps5: bool) -> Value {
     let listed = disk::boot_entries();
     let entries: Vec<Value> =
         listed.iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect();
-    let (prefix, default_image) = images::known();
+    let default_image = images::known();
     let on = settings::lan_token();
     let lan = from_ps5.then(|| {
         let code = if on { format!("?token={}", token()) } else { String::new() };
@@ -253,7 +253,6 @@ fn status(from_ps5: bool) -> Value {
     });
     json!({
         "version": VERSION,
-        "prefix": prefix,
         "default_image": default_image,
         "boot_repo": crate::ps5boot(Some("")).trim_end_matches(':').to_string(),
         "ip": local_ip(),

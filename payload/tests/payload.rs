@@ -126,11 +126,7 @@ impl Ps5 {
         fs::write(w.p("boot/rootfs.tar"), b"not a boot file").unwrap();
         fs::create_dir_all(w.p("fs/dev")).unwrap();
         let reg = Registry::start(b"no disk image".to_vec(), Some(w.p("boot")));
-        let list = json!({"ps5": {"prefix": ghcr(""), "runtime": ghcr("install-runtime:latest"),
-            "images": [{"name": "bazzite"}, {"name": "bluefin", "tag": "stable"}, {"name": "bluefin", "tag": "lts"}],
-            "per_release": [{"name": "fedora-kinoite"}]},
-            "asahi": {"prefix": ghcr("asahi-"), "images": [{"name": "fedora-asahi"}]}});
-        reg.with(|s| s.images = list.to_string());
+        reg.with(|s| s.images = catalog().to_string());
         Ps5 { w, reg }
     }
 
@@ -294,6 +290,23 @@ fn origin(dir: &Path, name: &str, reference: &str, time: Option<u64>) {
 /// ghcr.io/test/ps5-<name>: the stand-in image list's.
 fn ghcr(name: &str) -> String {
     format!("ghcr.io/test/ps5-{name}")
+}
+
+/// The stand-in image list, version 2: bazzite's disk image in a repository of another name, aurora without one,
+/// a release (42) the registry does not have.
+fn catalog() -> Value {
+    let pinned = |r: String| format!("{r}@sha256:{}", "a".repeat(64));
+    let image = |n: &str, t: &str| json!({"name": n, "image": ghcr(&format!("{n}:{t}")), "tag": t, "disk": pinned(ghcr(&format!("{n}-disk:{t}")))});
+    let release = |t: &str| json!({"tag": t, "image": ghcr(&format!("fedora-kinoite:{t}")), "disk": pinned(ghcr(&format!("fedora-kinoite-disk:{t}")))});
+    json!({"version": 2, "platforms": {
+        "ps5": {"method": "bootc", "runtime": ghcr("install-runtime:latest"), "images": [
+            {"name": "bazzite", "image": ghcr("bazzite:latest"), "tag": "latest",
+                "disk": pinned("ghcr.io/test/disks/bazzite:latest".into())},
+            {"name": "aurora", "image": ghcr("aurora:latest"), "tag": "latest"},
+            image("bluefin", "stable"), image("bluefin", "lts")],
+            "per_release": [{"name": "fedora-kinoite", "image": ghcr("fedora-kinoite:latest"),
+                "releases": (["latest", "44", "43", "42"].map(release))}]},
+        "asahi": {"method": "bootc", "images": [{"name": "fedora-asahi", "image": "ghcr.io/test/asahi-fedora-asahi:latest"}]}}})
 }
 
 const INSTALL: &str = r#"{"install":true,"erase_ok":true}"#;
@@ -549,7 +562,7 @@ fn data_dir_boot() {
     assert_eq!(payload.json("status")["install"]["image"], "ghcr.io/x/old");
     assert_eq!(payload.json("status")["install"]["wifi_psk"], false, "a passphrase in the file is not read");
     payload.post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
-    assert_eq!(payload.json("status")["install"]["image"], ghcr("aurora"));
+    assert_eq!(payload.json("status")["install"]["image"], ghcr("aurora:latest"), "a name alone gets the list's tag");
     payload.post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);
     let st = payload.json("status");
     assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
@@ -922,6 +935,22 @@ fn the_images_to_pick_from() {
         .collect();
     let tags = ["bazzite:latest", "bluefin:stable", "bluefin:lts", "fedora-kinoite:latest", "fedora-kinoite:44"];
     assert_eq!(images, tags.into_iter().chain(["fedora-kinoite:43"]).map(ghcr).collect::<Vec<_>>());
+    assert_eq!(payload.json("status")["default_image"], ghcr("bazzite:latest"));
+
+    eprintln!("=== a name alone is the list's, and the installer gets its disk image by digest ===");
+    payload.post("settings", r#"{"image":"ps5-bluefin:lts"}"#);
+    assert_eq!(payload.json("status")["install"]["image"], ghcr("bluefin:lts"));
+    assert!(payload.job("data-dir-boot", INSTALL));
+    let conf = ps5.installer_conf(DATA);
+    let pinned = format!("image={}@sha256:{}\n", ghcr("bluefin-disk:lts"), "a".repeat(64));
+    assert!(conf.contains(&pinned), "{conf}");
+
+    eprintln!("=== another catalog version: one line, nothing offered ===");
+    ps5.reg.with(|s| s.images = json!({"ps5": {"prefix": ghcr(""), "images": [{"name": "bazzite"}]}}).to_string());
+    let payload = ps5.serve(&[]);
+    assert!(until(30, || payload.json("images")["pending"].is_null()));
+    let e = payload.json("images")["error"].as_str().unwrap().to_string();
+    assert!(e.ends_with("/images.json: catalog version null, this payload reads version 2"), "{e}");
 }
 
 #[test]
