@@ -9,8 +9,8 @@ installer and the payload that starts it all. Images come from an image list, su
 |---|---|
 | `crates/psboot-ps5` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `psboot-ps5 load` and `blessed` in the OS |
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt`, kernel modules |
-| `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's root, the disk image, stage-1's `auto`; a library an image list's installer builds on |
-| `crates/ps5-registry` | pulls disk images, boot files and runtimes from an OCI registry |
+| `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's (a blank one's by its size), the runtime that makes every root, stage-1's `auto`; a library an image list's installer builds on |
+| `crates/ps5-registry` | pulls boot files and runtimes from an OCI registry |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
 | `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches`), which an image list's PS5 kernel starts from too; psboot's kernel is it with `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
@@ -67,10 +67,15 @@ The reboot parameter does the same: `sudo systemctl reboot entry=ID` (`menu=N`, 
 
 ## The installer and an image list
 
-`ps5-install` writes an image's disk image (ext4 on ostree) itself. Other roots (btrfs, xfs, bootc's composefs
-backend) come from the image list's runtime, an OCI image that `ps5-install` unpacks into RAM and chroots into to
-run its method. The runtime comes from the settings (`runtime=`), the running image's
-`/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME` as it was when `ps5-install` was built.
+Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) comes from the image list's runtime, an OCI
+image that `ps5-install` unpacks into RAM and chroots into to run its method. The runtime comes from the settings
+(`runtime=`), the running image's `/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME` as it was when
+`ps5-install` was built.
+
+On a USB drive the root is the partition named `ps5root`, the FAT the one named `ps5boot`. With `usb_size=BYTES` in
+its settings, which the payload writes for a drive without Linux, `ps5-install` takes the one USB drive of exactly
+that size (none or several: it refuses, and it never takes the M.2 SSD) and, unless it has both partitions already,
+erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the end of the drive.
 
 The method contract, version 1, is what a list's method may rely on:
 
