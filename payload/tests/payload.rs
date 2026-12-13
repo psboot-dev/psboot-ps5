@@ -392,7 +392,7 @@ fn reinstall_from_ghcr() {
     fs::write(p("in/notes-with-a-long-name.bin"), random(5 * MIB)).unwrap();
     sized(&p("disk.img"), 201 << 20);
     pipe(&ps5.w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=204800, size=204800, type=linux, name=ps5root\nstart=2048, size=202752, type=uefi, name=ps5boot\n");
-    cmd(&ps5.w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "101376"]);
+    cmd(&ps5.w.0, "mkfs.vfat", &["-F", "32", "-n", "BOOT", "-C", "fat.img", "101376"]);
     let files = ["notes-with-a-long-name.bin", "uboot-shim", "psboot.efi", "install.img", "cmdline.txt"]
         .map(|f| format!("in/{f}"));
     let mut a = vec!["-i", "fat.img"];

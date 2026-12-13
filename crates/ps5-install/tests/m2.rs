@@ -219,7 +219,7 @@ fn usb() {
 
     fs::copy(p("disk.img"), p("usb.img")).unwrap();
     File::options().write(true).open(p("usb.img")).unwrap().set_len(300 << 20).unwrap();
-    cmd(&w.0, "mkfs.vfat", &["-F", "32", "-n", "boot", "-C", "fat.img", "3072"]);
+    cmd(&w.0, "mkfs.vfat", &["-n", "BOOT", "-C", "fat.img", "3072"]);
     write_at(&p("usb.img"), 1 << 20, &fs::read(p("fat.img")).unwrap());
     // What the payload does before handing over to Linux.
     let mut emptied = ps5_platform::root::PENDING.to_vec();
