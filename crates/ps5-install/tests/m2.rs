@@ -123,9 +123,9 @@ fn m2() {
     let data = random(20 * MIB);
     fs::write(p("tree/data"), &data).unwrap();
     // The image's psboot, for the FAT partition.
-    fs::create_dir_all(p("tree/usr/lib/ps5boot")).unwrap();
-    fs::write(p("tree/usr/lib/ps5boot/psboot.efi"), "new-psboot\n").unwrap();
-    fs::write(p("tree/usr/lib/ps5boot/uboot-shim"), "new-shim\n").unwrap();
+    fs::create_dir_all(p("tree/usr/lib/psboot")).unwrap();
+    fs::write(p("tree/usr/lib/psboot/psboot.efi"), "new-psboot\n").unwrap();
+    fs::write(p("tree/usr/lib/psboot/uboot-shim"), "new-shim\n").unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
     write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
     let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
@@ -208,9 +208,9 @@ fn usb() {
     sized(&p("disk.img"), 69 << 20);
     pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
     let dep = "tree/ostree/deploy/default/deploy/x.0/usr/lib";
-    fs::create_dir_all(p(&format!("{dep}/ps5boot"))).unwrap();
-    fs::write(p(&format!("{dep}/ps5boot/psboot.efi")), "image-psboot\n").unwrap();
-    fs::write(p(&format!("{dep}/ps5boot/uboot-shim")), "image-shim\n").unwrap();
+    fs::create_dir_all(p(&format!("{dep}/psboot"))).unwrap();
+    fs::write(p(&format!("{dep}/psboot/psboot.efi")), "image-psboot\n").unwrap();
+    fs::write(p(&format!("{dep}/psboot/uboot-shim")), "image-shim\n").unwrap();
     fs::create_dir_all(p("tree/boot/loader/entries")).unwrap();
     fs::write(p("tree/boot/loader/entries/ostree-1.conf"), "title Test\noptions root=LABEL=ps5root rw\n").unwrap();
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);

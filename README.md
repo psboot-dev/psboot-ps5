@@ -31,10 +31,10 @@ installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `psboot-ps
 Under `test-<tag>` there: `ps5-install` built with `test-hooks` and `psboot-ps5-tests`, for an image list's install tests.
 An image list's OS kernel is its own build of the same source; psboot's needs nothing from it.
 
-An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `psboot-ps5` in
+An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/psboot/`, `psboot-ps5` in
 `/usr/libexec/ps5/`, `ps5-install` and `psbootctl` in `/usr/bin/`, `rootfs/`, and psboot's units for `psbootctl`
 (`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`). The installer writes the boot files from there, a warm reboot
-starts the next deployment's, and psboot-update.service, its drop-in naming `/usr/lib/ps5boot/psboot.efi`, puts a
+starts the next deployment's, and psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a
 newer one on the ESP (or the USB drive's FAT) at every boot, never an older one, as systemd-boot-update.service
 does. A new deployment's boots are counted when its image has psboot-bless.service: `psboot-ps5 load` gives its entry
 tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` before boot-complete.target,
