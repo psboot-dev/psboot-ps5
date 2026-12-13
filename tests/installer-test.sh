@@ -15,6 +15,11 @@ mkdir "$W/r"
 for f in init modules/installer.list usr/bin/ps5-install; do
     [ -e "$W/r/$f" ] || { echo "missing /$f" >&2; exit 1; }
 done
+# exFAT for image stores, in an installer built with modules.
+if [ -s "$W/r/modules/installer.list" ] && ! grep -qx exfat "$W/r/modules/installer.list"; then
+    echo "no exfat in /modules/installer.list" >&2
+    exit 1
+fi
 # Its ps5-install, built with the environment hooks the test uses (PS5_INSTALL_NET).
 install -m 0755 "$TEST_BIN" "$W/r/usr/bin/ps5-install"
 check='
@@ -22,6 +27,7 @@ check='
     /bin/busybox --install -s
     export PATH=/bin:/sbin:/usr/bin:/usr/sbin
     mkfs.vfat --version | grep "^mkfs.fat"
+    mkfs.exfat -V | grep "^exfatprogs"
     wpa_supplicant -v | head -1
     ps5-install --help | head -1
     PS5_INSTALL_RUNTIME="$RUNTIME" ps5-install install "$LOOKUP" --dry-run

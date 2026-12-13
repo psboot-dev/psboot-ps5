@@ -102,6 +102,15 @@ fn store_into_a_directory() {
     let (ok, out) = store("vfat", IMAGE);
     assert!(ok && out.matches("already; left as it is").count() == 2, "{out}");
     assert_eq!(reg.with(|s| s.blobs_asked.len()), 0);
+    let file = w.p("catalog.json");
+    fs::write(&file, catalog(Some(&image), &runtime)).unwrap();
+    let e = [
+        ("PS5_REGISTRY", url.as_str()),
+        ("PS5_INSTALL_CATALOG", file.to_str().unwrap()),
+        ("PS5_INSTALL_STORE_FS", "vfat"),
+    ];
+    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    assert!(ok && out.matches("already; left as it is").count() == 2, "the catalog from a file: {out}");
 
     eprintln!("=== a run cut short goes on: the blobs there are not fetched again ===");
     let (gone, kept) = (&image.blobs[1].0, &image.blobs[2].0);

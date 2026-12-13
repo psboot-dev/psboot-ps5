@@ -291,9 +291,12 @@ impl Found {
 }
 
 /// The catalog `store` reads: `--catalog`, else PSBOOT_CATALOG at build time (the repository's CATALOG variable),
-/// else psboot's. PS5_INSTALL_CATALOG (tests, whose stand-in serves http) before them.
+/// else psboot's. PS5_INSTALL_CATALOG (tests: the stand-in's over http, or a file) before them.
 fn catalog(url: Option<&str>) -> Res<Vec<u8>> {
     if let Some(u) = ps5_registry::test_hook("PS5_INSTALL_CATALOG").filter(|u| !u.is_empty()) {
+        if u.starts_with('/') {
+            return fs::read(&u).map_err(|e| format!("{u}: {e}"));
+        }
         return ps5_registry::get_bytes(&u);
     }
     let built = option_env!("PSBOOT_CATALOG").filter(|u| !u.is_empty());
