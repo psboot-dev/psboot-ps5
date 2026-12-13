@@ -36,9 +36,10 @@ fi
 
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
 # publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
-# psbootctl, the https plugin's program (stage-1 has it, for "Install Linux…"'s catalog) and, for rootfs.tar,
-# psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>, PSBOOTCTL=<file>,
-# PSBOOT_HTTPS=<file> and PSBOOT_ROOTFS=<file> take others (a local psboot's).
+# psbootctl, the https plugin's program (stage-1 has it, for "Install Linux…"'s catalog), the live /init (stage-1
+# has it, for "Try Linux…") and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>,
+# PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file> and PSBOOT_ROOTFS=<file> take others
+# (a local psboot's).
 # U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
 # UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
 # downloads and builds between runs.
@@ -56,7 +57,7 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
         return
     fi
     if [ -z "$pulled" ] && ! "$PODMAN" artifact inspect "$PSBOOT" >/dev/null 2>&1 && ! "$PODMAN" artifact pull "$PSBOOT"; then
-        echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL= and PSBOOT_ROOTFS=<file> take others" >&2
+        echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE= and PSBOOT_ROOTFS=<file> take others" >&2
         exit 1
     fi
     pulled=1
@@ -66,13 +67,14 @@ take psboot-build "${PSBOOT_BUILD:-}" psboot-build-x86_64
 take psboot-stub.efi "${PSBOOT_STUB:-}" psboot-stub-x86_64.efi
 take psbootctl "${PSBOOTCTL:-}" psbootctl-x86_64
 take psboot-https.so "${PSBOOT_HTTPS:-}" psboot-https-x86_64.so
+take psboot-live "${PSBOOT_LIVE:-}" psboot-live-x86_64
 rootfs=""
 if [ -n "${INSTALL:-}" ] && [ -n "${mods:-}" ] && [ -e "$mods/vmlinuz" ]; then
     rootfs=1
     take psboot-rootfs.tar "${PSBOOT_ROOTFS:-}" psboot-rootfs.tar
 fi
 # An artifact's files keep no mode.
-chmod 0755 "$SHIM/psboot-build" "$SHIM/psbootctl"
+chmod 0755 "$SHIM/psboot-build" "$SHIM/psbootctl" "$SHIM/psboot-live"
 C="${STAGE1_CACHE:-}"
 if [ -n "$C" ]; then
     # shellcheck disable=SC2046 # one path per word

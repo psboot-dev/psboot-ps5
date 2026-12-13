@@ -42,9 +42,10 @@ deployment, which gets no tries again.
 
 Beside `initrd.img`: `psboot-ps5`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` beside them.
-psboot-build, psboot-stub, `psbootctl`, the https plugin's program and `psboot-rootfs.tar` come from psboot's CI,
-`ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin (`podman artifact pull`); `PSBOOT_BUILD=`,
-`PSBOOT_STUB=`, `PSBOOTCTL=`, `PSBOOT_HTTPS=` and `PSBOOT_ROOTFS=<file>` take others, such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
+psboot-build, psboot-stub, `psbootctl`, the https plugin's program, the live /init and `psboot-rootfs.tar` come from
+psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin (`podman artifact pull`);
+`PSBOOT_BUILD=`, `PSBOOT_STUB=`, `PSBOOTCTL=`, `PSBOOT_HTTPS=`, `PSBOOT_LIVE=` and `PSBOOT_ROOTFS=<file>` take others,
+such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
 
 The psboot-ps5 command's `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `psboot-ps5 dump-display <file>`.
@@ -83,7 +84,8 @@ Stage-1 has `ps5-install` too: psboot's "Install Linux…" (in Advanced) chooses
 drives, then the catalog when psboot has a network), the M.2 SSD or a USB drive, the file system and the backend,
 and runs `ps5-install auto` with those settings on psboot's own network. It names the drive by Linux's name and size
 (`drive=sda` and `drive_size=BYTES`, refused when they do not name one disk): a USB drive named so is erased, all
-of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`.
+of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`. psboot's "Try Linux…" boots an
+image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init stage-1 has.
 
 The method contract, version 3 (psboot-install's), is what a list's method may rely on:
 
@@ -142,11 +144,16 @@ and `method convert`) installs without the network:
 
 A store is trusted as much as the drive it is on: the digests are checked, there are no signatures to check.
 
-Three ways to fill one, each storing the image and the runtime by the digests the catalog gives them:
+Four ways to fill one, each storing the image and the runtime by the digests the catalog gives them:
 
 - The payload's page: under Install Linux, pick the image, then a FAT or exFAT USB drive other than the one with
   Linux, and press "Download to the USB drive for an offline install". PS5 OS does not say whether a drive is FAT
   or exFAT, so the page keeps to FAT's 4 GiB a file.
+- psboot's menu in stage-1: "Install Linux…", an image from the network, "Download to a USB drive"; or "Try
+  Linux…", "Download and try NAME" (with its live files, then booted) or "Make NAME ready to try" for one stored
+  without them (its live files only, from the catalog stored beside it when there is no network). It runs
+  `ps5-install store --to <partition> [--live] -- IMAGE` on the FAT or exFAT partition of a USB drive picked there,
+  which writes nothing on it but under `psboot/images/`; Cancel stops it before it reads on.
 - In Linux, with the network: `sudo ps5-install store IMAGE --to /dev/sdb1` (a partition, or the directory one is
   mounted on), IMAGE a reference, an alias of one or a name the catalog has (`bazzite`). It checks that every file
   fits the file system and that there is room for what it downloads, before it downloads; a layout that holds the

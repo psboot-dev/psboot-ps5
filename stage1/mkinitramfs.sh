@@ -1,6 +1,6 @@
 #!/bin/sh
 # In Alpine: mkinitramfs.sh <out.img> <install.img>|"" <modules root>|none
-# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl and uboot-shim.
+# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl, psboot-https.so, psboot-live and uboot-shim.
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
@@ -57,8 +57,9 @@ build_test psboot-ps5
 PSBOOT_BUILD=/shim/psboot-build
 
 # What goes in besides busybox, psboot-ps5 (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
-# with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps and its https plugin, by which
-# "Install Linux…" has the catalog.
+# with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps, its https plugin, by which
+# "Install Linux…" has the catalog, and its live /init (the live set), which "Try Linux…" boots an image stored on a
+# USB drive with.
 R="$(mktemp -d)"
 mkdir -p "$R/modules"
 pack() { # <root> <out>
@@ -66,8 +67,8 @@ pack() { # <root> <out>
     mkdir -p "$sets/base"
     : > "$sets/base/set"
     cp -a "$1" "$sets/base/files"
-    SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap,https PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
-        UBOOT_SHIM=/shim/uboot-shim PSBOOT_HTTPS=/shim/psboot-https.so \
+    SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap,https,live PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
+        UBOOT_SHIM=/shim/uboot-shim PSBOOT_HTTPS=/shim/psboot-https.so PSBOOT_LIVE=/shim/psboot-live \
         "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | grep -v "^base\|: 0 modules"
     mv "$o/stage1.initrd" "$2"
     rm -rf "$sets" "$o" "$tree"
