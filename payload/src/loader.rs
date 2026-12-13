@@ -177,22 +177,31 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
     if let Err(e) = data_dir_boot::refresh_settings() {
         log(&format!("installer settings left as they were: {e}"));
     }
-    let elf = loader()?;
-    let elf = &elf[..elf_len(&elf).ok_or("ps5-linux-loader is not a whole ELF file")?];
-    if !once.is_empty() {
-        log(&format!("for this start: {once}"));
-    }
     let (boot, from_data_dir) = match (source, disk::fat_dir()) {
         (Source::Usb, None) => return Err("no USB drive with boot files".into()),
         (Source::DataDir, _) | (_, None) => (data_dir(), true),
         (_, Some(d)) => (d, false),
     };
-    ps5os::dump(&boot);
+    send(&boot, from_data_dir, once)
+}
+
+/// Starts Linux from the boot files in `dir` on /data, as they are.
+pub fn start_from(dir: &Path) -> Result<(), String> {
+    send(dir, true, "")
+}
+
+fn send(boot: &Path, from_data_dir: bool, once: &str) -> Result<(), String> {
+    let elf = loader()?;
+    let elf = &elf[..elf_len(&elf).ok_or("ps5-linux-loader is not a whole ELF file")?];
+    if !once.is_empty() {
+        log(&format!("for this start: {once}"));
+    }
+    ps5os::dump(boot);
     // The pairings go in memory: none in a file, where loaders before this one put them.
     for dir in disk::fat_dir().into_iter().chain([data_dir()]) {
         let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
     }
-    let handoff = Handoff::new(&boot, &handoff::archive(&boot, from_data_dir)?, once)?;
+    let handoff = Handoff::new(boot, &handoff::archive(boot, from_data_dir)?, once)?;
     let mut sock = elf_loader()?;
     let out = sock.try_clone().map_err(|e| format!("the ELF loader's connection: {e}"))?;
     let m2 = ps5os::unmount_m2();

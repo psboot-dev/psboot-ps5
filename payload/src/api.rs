@@ -260,6 +260,10 @@ fn status(from_ps5: bool) -> Value {
         "job": STATE.lock().unwrap().job,
         "usb": usb.as_ref().ok(),
         "usb_error": usb.err(),
+        "usb_drives": disk::drives()
+            .iter()
+            .map(|d| json!({ "dev": d.dev, "bytes": d.size, "mib": d.size >> 20, "linux": d.linux }))
+            .collect::<Vec<_>>(),
         "fat": disk::fat_dir(),
         "data_dir_files": data,
         "data_dir_boot": data_dir_boot::has_boot_files(&settings::data_dir()),

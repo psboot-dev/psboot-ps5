@@ -88,8 +88,9 @@
   </label>
 
   <div id="t-usb">
+    <label id="drive-box">USB drive <select id="drive" onchange="texts(); buttons()"></select></label>
     <div class="dim note" id="usb-info"></div>
-    <button class="danger" id="reinstall" onclick="reinstall()">Erase Linux on the USB drive and install</button>
+    <button class="danger" id="reinstall" onclick="reinstall()"></button>
   </div>
   <div id="t-m2-go">
     <div class="dim note" id="m2-info"></div>
@@ -184,16 +185,17 @@
   }
   function has(f) { return s.data_dir_files.indexOf(f) >= 0; }
 
-  var names = { linux: 'Starting Linux', reinstall: 'Reinstalling the USB drive', 'data-dir-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
+  var names = { linux: 'Starting Linux', reinstall: 'Installing on the USB drive', 'data-dir-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
   function run(name, args) {
     showJob(name, null);
     return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); status(); return j; });
   }
   function cancelJob() {
-    var warn = job == 'reinstall' ? ' The USB drive will not boot until a reinstall finishes.' : '';
+    var warn = job == 'reinstall' ? ' A USB drive whose Linux was erased does not boot until an install finishes.' : '';
     if (confirm('Cancel ' + (names[job] || job).toLowerCase() + '?' + warn)) post('/api/cancel');
   }
   function mib(b) { return Math.round(b / 1048576); }
+  function gib(b) { return (b / 1073741824).toFixed(1) + ' GiB'; }
   function showJob(name, p) {
     job = name;
     $('job').hidden = !name;
@@ -215,7 +217,7 @@
   function buttons() {
     if (!s) return;
     $('linux').disabled = !!job || !plan().from;
-    $('reinstall').disabled = !!job || !s.usb;
+    $('reinstall').disabled = !!job || !s.usb && !v('drive');
     $('data-dir-boot').disabled = !!job;
     $('boot-files').disabled = !!job;
   }
@@ -286,11 +288,15 @@
   }
   function texts() {
     var i = s.install;
-    $('usb-info').textContent = s.usb
-      ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Writes the image over the Linux on the USB drive; its boot files and cmdline.txt stay.'
-      : 'No USB drive with Linux on it (' + s.usb_error + '). Write a disk image to one on a computer first, or install to the M.2 SSD.';
-    if (s.usb && v('filesystem') != 'ext4') $('usb-info').textContent += ' PS5 OS cannot make ' + v('filesystem') + ': it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
-    else if (s.usb && v('backend') == 'composefs') $('usb-info').textContent += ' composefs (Advanced): it empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi).';
+    var drive = drives().filter(function (d) { return d.dev == v('drive'); })[0];
+    $('drive-box').hidden = !drives().length;
+    $('reinstall').textContent = drive ? 'Erase the whole USB drive and install' : 'Erase Linux on the USB drive and install';
+    $('usb-info').textContent = drive
+      ? 'ERASES ALL of ' + drive.dev + ' (' + gib(drive.bytes) + '), whatever is on it. Linux starts at once: its installer partitions the drive and installs the image (needs ethernet or a Wi-Fi), then boots it.'
+      : s.usb
+      ? s.usb.dev + ', ' + s.usb.mib + ' MiB, now ' + (s.usb.image ? short(s.usb.image) : 'unknown (' + s.usb.image_error + ')') + '. Empties the root, and the next start of Linux installs the image (needs ethernet or a Wi-Fi); its boot files and cmdline.txt stay.'
+      : drives().length ? 'Pick the USB drive to erase.'
+      : 'No USB drive (' + s.usb_error + '). Plug one in to erase and install Linux on, or install to the M.2 SSD.';
     var net = i.wifi_ssid ? 'the Wi-Fi ' + i.wifi_ssid : s.wifi ? 'the Wi-Fi ' + s.wifi + ' (from the PS5 settings)' : null;
     $('m2-info').textContent = mode == 'keep' ? ''
       : 'The installer needs ethernet' + (net ? ' or ' + net : '; or set a Wi-Fi under Advanced') + '.'
@@ -300,10 +306,25 @@
     $('wifi-info').textContent = 'No name: ' + (s.wifi ? 'the PS5\'s Wi-Fi ' + s.wifi : 'ethernet only') + '. Takes effect when Linux starts. The password is kept only in memory, until psboot quits' + (i.wifi_psk ? ': one is set; leave it empty to keep it.' : '.');
   }
 
+  // USB drives without Linux, which an install erases whole.
+  function drives() { return (s.usb_drives || []).filter(function (d) { return !d.linux; }); }
+  function fillDrives() {
+    var sel = $('drive'), was = sel.value;
+    sel.innerHTML = '';
+    if (s.usb) sel.add(new Option(s.usb.dev + ': its Linux', ''));
+    drives().forEach(function (d) { sel.add(new Option(d.dev + ', ' + gib(d.bytes) + ': erase it all', d.dev)); });
+    sel.value = was;
+    if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+  }
   function reinstall() {
     var image = imageValue() || (s.usb && s.usb.image);
-    var fs = v('filesystem'), backend = v('backend');
-    if (confirm('ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?')) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, erase_ok: true });
+    var fs = v('filesystem'), backend = v('backend'), drive = v('drive');
+    var d = drives().filter(function (d) { return d.dev == drive; })[0];
+    var ask = d
+      ? 'ERASE ALL of ' + d.dev + ' (' + gib(d.bytes) + ')? Everything on this USB drive is lost.\n\nLinux starts now and installs ' + image + ' as ' + fs + ' on ' + backend + ' on it.'
+      : 'ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?';
+    if (d && !image) return alert('Pick an image.');
+    if (confirm(ask)) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, drive: drive, erase_ok: true });
   }
   function dataDirBoot() {
     if (mode == 'keep') return run('data-dir-boot', { install: false });
@@ -380,6 +401,7 @@
       mode = s.installer || !s.data_dir_boot ? 'install' : 'keep';
       pick(s.usb ? 'usb' : 'm2');
     }
+    fillDrives();
     texts();
     buttons();
   }

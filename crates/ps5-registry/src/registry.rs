@@ -1,5 +1,5 @@
-//! An OCI distribution client: anonymous bearer tokens, manifests and image indexes, tags, blobs.
-//! Disk images are artifacts (ps5-<name>-disk, one zstd layer), boot files one layer per file.
+//! An OCI distribution client: anonymous bearer tokens, manifests and image indexes, blobs.
+//! Runtimes are artifacts of one zstd layer, boot files one layer per file.
 use crate::blob::BlobReader;
 use crate::reference::{Reference, is_sha256};
 use serde_json::Value;
@@ -270,62 +270,7 @@ fn layers(image: &str) -> Result<Vec<Blob>, String> {
     Ok(blobs)
 }
 
-/// The URL of the `rel="next"` link in a Link header.
-pub(crate) fn next_link(h: &str) -> Option<&str> {
-    let mut s = h;
-    while let Some(a) = s.find('<') {
-        let b = a + s[a..].find('>')?;
-        let rest = &s[b + 1..];
-        let end = rest.find('<').unwrap_or(rest.len());
-        let next =
-            rest[..end].split(';').filter_map(|p| p.trim().trim_end_matches(',').split_once('=')).any(|(k, v)| {
-                k.trim().eq_ignore_ascii_case("rel")
-                    && v.trim().trim_matches('"').split_whitespace().any(|r| r.eq_ignore_ascii_case("next"))
-            });
-        if next {
-            return Some(&s[a + 1..b]);
-        }
-        s = &rest[end..];
-    }
-    None
-}
-
-/// The tags of image's repository, every page of them.
-pub fn tags(image: &str) -> Result<Vec<String>, String> {
-    let r = Reference::parse(image)?;
-    let repo = Repo::of(&r);
-    let mut url = repo.url("tags/list");
-    let mut tags = vec![];
-    for _ in 0..100 {
-        let mut resp = get(&repo, &url, &[])?;
-        let links = resp.headers().get_all("link");
-        let next = links.iter().filter_map(|v| v.to_str().ok()).find_map(next_link).map(str::to_string);
-        let body = resp.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
-        let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))?;
-        tags.extend(v["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_string)));
-        url = match next {
-            None => return Ok(tags),
-            Some(n) if n.starts_with('/') => format!("{}{n}", repo.endpoint),
-            Some(n) if n.starts_with(&format!("{}/", repo.endpoint)) => n,
-            Some(n) => return Err(format!("{url}: next page {n} is on another host")),
-        };
-    }
-    Err(format!("{r}: more than 100 pages of tags"))
-}
-
-/// The disk image artifact of image, as ps5-<name>-disk for ps5-<name>, with the same tag.
-pub fn disk(image: &str) -> Result<String, String> {
-    let r = Reference::parse(image)?;
-    if r.repository.ends_with("-disk") {
-        return Ok(r.to_string());
-    }
-    if r.digest.is_some() {
-        return Err(format!("{image}: the digest is the image's, not its disk image's"));
-    }
-    Ok(Reference { repository: format!("{}-disk", r.repository), ..r }.to_string())
-}
-
-/// The first layer of image, as it is named: [`disk`] names a disk image.
+/// The first layer of image.
 pub fn find_layer(image: &str) -> Result<Blob, String> {
     layers(image)?.into_iter().next().ok_or_else(|| format!("{image} has no layers"))
 }
@@ -402,16 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn link_next() {
-        let h = r#"</v2/o/x/tags/list?last=b&n=2>; rel="next""#;
-        assert_eq!(next_link(h), Some("/v2/o/x/tags/list?last=b&n=2"));
-        let h = r#"<https://r/v2/x/tags/list?n=1&last=a>; rel="prev", <https://r/v2/x/tags/list?n=1&last=c>;rel=next"#;
-        assert_eq!(next_link(h), Some("https://r/v2/x/tags/list?n=1&last=c"));
-        assert_eq!(next_link(r#"</a>; rel="prev""#), None);
-        assert_eq!(next_link("</a"), None);
-    }
-
-    #[test]
     fn index() {
         let d = |c: char| format!("sha256:{}", c.to_string().repeat(64));
         let platform = |os: &str, arch: &str| json!({"os": os, "architecture": arch});
@@ -429,18 +364,5 @@ mod tests {
         assert!(select(&json!({"manifests": [{"digest": d('a'), "platform": platform("linux", "arm64")}]})).is_err());
         assert!(select(&json!({"manifests": []})).is_err());
         assert!(select(&json!({"manifests": [{"digest": "sha256:../x"}]})).is_err());
-    }
-
-    #[test]
-    fn disk_names() {
-        assert_eq!(disk("ghcr.io/o/ps5-bazzite").unwrap(), "ghcr.io/o/ps5-bazzite-disk:latest");
-        assert_eq!(disk("ghcr.io/o/ps5-bazzite:43").unwrap(), "ghcr.io/o/ps5-bazzite-disk:43");
-        assert_eq!(disk("ghcr.io/o/ps5-bazzite-disk:43").unwrap(), "ghcr.io/o/ps5-bazzite-disk:43");
-        let d = format!("sha256:{}", "a".repeat(64));
-        assert_eq!(disk(&format!("ghcr.io/o/x-disk@{d}")).unwrap(), format!("ghcr.io/o/x-disk@{d}"));
-        let pinned = format!("ghcr.io/o/x-disk:latest@{d}");
-        assert_eq!(disk(&pinned).unwrap(), pinned);
-        assert_eq!(Reference::parse(&pinned).unwrap().reference(), d);
-        assert!(disk(&format!("ghcr.io/o/x@{d}")).is_err());
     }
 }

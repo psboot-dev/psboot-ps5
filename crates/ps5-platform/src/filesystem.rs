@@ -1,5 +1,4 @@
 //! The file systems a root can have.
-use crate::backend::Backend;
 
 pub struct Filesystem {
     pub name: &'static str,
@@ -53,11 +52,6 @@ impl Filesystem {
             false => Err(format!("label {label}: 1 to {} letters, digits, -, _ or . on {}", self.label_max, self.name)),
         }
     }
-}
-
-/// What the published disk images hold. Other roots are made with bootc install.
-pub fn is_disk_image(fs: &Filesystem, backend: Backend) -> bool {
-    fs.name == EXT4.name && backend == Backend::Ostree
 }
 
 #[cfg(test)]

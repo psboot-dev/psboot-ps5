@@ -292,7 +292,6 @@ dependencies = [
 name = "ps5-registry"
 version = "0.1.0"
 dependencies = [
- "ps5-platform",
  "ruzstd",
  "serde_json",
  "sha2",
@@ -322,7 +321,7 @@ source = "git+https://github.com/psboot-dev/psboot#4a380f7f4de76fcde450c49a96396
 
 [[package]]
 name = "psboot-payload"
-version = "0.2.52"
+version = "0.2.53"
 dependencies = [
  "ps5",
  "ps5-platform",

@@ -1,15 +1,13 @@
 //! Only daNpM nodes are written; whole USB disks (daN) are only read, for
-//! their GPT. Never the SSD or the flash.
+//! their GPT and size. Never the SSD or the flash: a USB drive without a root is the installer's to partition.
 use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
-use crate::registry::{Blob, Image, partition, write_partition};
 use crate::{log, sys};
 use ps5_platform::backend::Backend;
 use ps5_platform::cmdline;
-use ps5_platform::filesystem::{EXT4, Filesystem, is_disk_image};
+use ps5_platform::filesystem::{EXT4, Filesystem};
 use ps5_platform::probe::{PROBE, fs_in, probe};
 use ps5_platform::root::{Disks, PENDING, USB_ROOT};
 use std::fs::{File, OpenOptions};
-use std::io::Read;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
@@ -69,12 +67,14 @@ fn what(dev: &Path) -> Option<&'static str> {
     Some(fs_in(&b).filter(|f| Filesystem::named(f.kind).is_ok()).map_or("none", |f| f.kind))
 }
 
-/// A file system labelled ps5root or one reinstall() emptied; else the
-/// disk image's partition named ps5root, whatever is on it.
+/// A file system labelled ps5root, or a root reinstall() or the installer emptied.
+fn labelled(dev: &Path) -> bool {
+    what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == USB_ROOT))
+}
+
+/// A file system labelled ps5root or a root left for the installer; else the partition named ps5root the installer
+/// made, whatever is on it.
 pub fn find_root() -> Result<Root, String> {
-    let labelled = |dev: &Path| {
-        what(dev).is_some_and(|w| w == "pending" || w != "none" && probe(dev).is_some_and(|f| f.label == USB_ROOT))
-    };
     let mut found: Vec<PathBuf> = Usb.devices().into_iter().filter(|d| labelled(d)).collect();
     if found.is_empty() {
         found = Usb.partitions().into_iter().filter(|p| p.entry.name == USB_ROOT).map(|p| p.dev).collect();
@@ -124,56 +124,100 @@ pub fn usb_image(root: &Root) -> Result<String, String> {
     })
 }
 
-/// `image` to the USB drive's root: the disk image now when it has `fs` on `backend`, else the installer at the
-/// next start.
-pub fn reinstall(image: &str, fs: &str, backend: &str) -> Result<(), String> {
+/// `image` as `fs` on `backend` by the installer at the next start: on the USB drive's root; or, with `drive`, on
+/// that USB drive, which has none and which the installer erases, Linux started now to do it.
+pub fn reinstall(image: &str, fs: &str, backend: &str, drive: &str) -> Result<(), String> {
+    let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
+    let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
+    if !drive.is_empty() {
+        return erase(Path::new(drive), image, fs.name, backend.name());
+    }
     let root = find_root()?;
     let dev = root.dev.display().to_string();
     let image = match image {
         "" => usb_image(&root).map_err(|e| format!("cannot tell which image {dev} has ({e}); name one"))?,
         i => i.to_string(),
     };
-    let fs = if fs.is_empty() { &EXT4 } else { Filesystem::named(fs)? };
-    let backend = if backend.is_empty() { Backend::default() } else { backend.parse()? };
-    let pinned = is_disk_image(fs, backend).then(|| crate::images::pinned_disk(&image)).flatten();
-    log(&format!("looking up {image}{}", pinned.as_ref().map_or(String::new(), |p| format!(" as {p}"))));
-    let disk = pinned.map_or_else(|| crate::registry::disk(&image), Ok)?;
-    let blob: Blob = crate::registry::find_layer(&disk)?;
+    log(&format!("looking up {image}"));
+    crate::registry::find_layer(&image)?;
     if let Some(d) = fat_dir() {
         let saved = std::fs::write(d.join(LAST), format!("# psboot: the image it installs here\n{image}\n"));
         if let Err(e) = saved {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    match is_disk_image(fs, backend) {
-        true => write_image(&root, &image, &blob),
-        false => in_linux(&root, &image, fs.name, backend.name()),
-    }
+    in_linux(&root, &image, fs.name, backend.name())
 }
 
-/// The disk image's root, written over the USB drive's; its first MiB last, once the rest is in and checked.
-fn write_image(root: &Root, image: &str, blob: &Blob) -> Result<(), String> {
-    let dev = root.dev.display().to_string();
-    let mut img = Image::new(blob);
-    let mut gpt = vec![0; 1 << 20];
-    img.read_exact(&mut gpt).map_err(|e| format!("download: {e}"))?;
-    let (start, size) = partition(&gpt, USB_ROOT)?;
-    if size > root.size {
-        return Err(format!("the image's root ({} MiB) does not fit {dev} ({} MiB)", size >> 20, root.size >> 20));
+/// A USB drive as the page lists it.
+pub struct Drive {
+    pub dev: PathBuf,
+    /// In bytes: what the installer finds the drive by.
+    pub size: u64,
+    /// It has a ps5root partition, or a file system labelled ps5root: Linux, which a reinstall keeps the drive of.
+    pub linux: bool,
+}
+
+/// The USB drives PS5 OS has, whole.
+pub fn drives() -> Vec<Drive> {
+    let parts = Usb.partitions();
+    Usb.disks()
+        .into_iter()
+        .filter_map(|(dev, _)| {
+            let size = File::open(&dev).ok().and_then(|f| media_size(&f))?;
+            let on = format!("{}p", dev.display());
+            let named = parts.iter().any(|p| p.dev.to_string_lossy().starts_with(&on) && p.entry.name == USB_ROOT);
+            let linux = named || Usb.devices().iter().any(|d| d.to_string_lossy().starts_with(&on) && labelled(d));
+            Some(Drive { dev, size, linux })
+        })
+        .collect()
+}
+
+/// Where the installer for a USB drive without a root waits on /data for the start this payload makes.
+const ERASE_DIR: &str = "usb-install";
+
+/// The installer for `drive`, which has no root, in /data, and Linux started with it: it finds the drive by its size,
+/// erases and partitions it, and installs `image`. PS5 OS cannot write a FAT the loader reads.
+fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), String> {
+    let all = drives();
+    let dev = drive.display();
+    let d = all.iter().find(|d| d.dev == drive).ok_or_else(|| format!("{dev} is not a USB drive here"))?;
+    if d.linux {
+        return Err(format!("{dev} has Linux (a ps5root partition): reinstall it without picking the drive"));
     }
-    let f = open_rw(root)?;
-    crate::toast(&format!("Installing {image} to {dev}. Keep the PS5 on."));
-    log(&format!("{}: {} MiB download, root {} MiB", blob.title, blob.size >> 20, size >> 20));
-    let head = write_partition(&mut img, start, size, &f, &dev)?;
-    f.write_all_at(&head, 0).map_err(|e| format!("{dev}: writing the first MiB: {e}"))?;
-    let _ = f.sync_all();
-    let mut check = vec![0; head.len()];
-    f.read_exact_at(&mut check, 0).map_err(|e| format!("{dev}: {e}"))?;
-    if check != head {
-        return Err(format!("{dev}: the first MiB reads back differently"));
+    let same = all.iter().filter(|o| o.size == d.size).count();
+    if same > 1 {
+        return Err(format!(
+            "{same} USB drives of {} bytes, which the installer cannot tell apart: unplug all but the one to erase",
+            d.size
+        ));
     }
-    crate::toast(&format!("{image} is installed. Start Linux to boot it."));
-    Ok(())
+    if image.is_empty() {
+        return Err("no image named for the USB drive".into());
+    }
+    log(&format!("looking up {image}"));
+    crate::registry::find_layer(image)?;
+    let files = crate::data_dir_boot::boot_files("")?;
+    crate::registry::find_layer(&crate::images::runtime()?)?;
+    let settings = crate::settings::installer(
+        &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
+        crate::settings::InstallTarget::Usb(Some(d.size)),
+    );
+    let dir = crate::settings::data_dir().join(ERASE_DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
+    let write = |name: &str, b: &[u8]| crate::data_dir_boot::write_in(&dir, name, &[b]);
+    write(ps5_platform::SHIM, &files[crate::config::ART_SHIM])?;
+    write(ps5_platform::UKI, &installer)?;
+    write(ps5_platform::CMDLINE_TXT, format!("{}\n", ps5_platform::DEFAULT_CMDLINE).as_bytes())?;
+    let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
+    log(&format!(
+        "Linux starts the installer: with the ethernet cable in{net}, it ERASES {dev} ({} MiB), installs {image} on \
+         it as {fs} on {backend}, then boots it.",
+        d.size >> 20
+    ));
+    crate::toast(&format!("Starting Linux to erase the USB drive and install {image}."));
+    crate::loader::start_from(&dir)
 }
 
 /// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
@@ -191,7 +235,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
     let backend = if backend.is_empty() { "ostree" } else { backend };
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
-        crate::settings::InstallTarget::Usb,
+        crate::settings::InstallTarget::Usb(None),
     );
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
     ps5_platform::write_boot_files(&dir, &files[crate::config::ART_SHIM], &installer)

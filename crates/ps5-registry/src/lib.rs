@@ -1,9 +1,8 @@
 mod blob;
-mod image;
+mod layer;
 mod reference;
 mod registry;
-pub use blob::BlobReader;
-pub use image::{Image, checked, partition, write_partition};
+pub use layer::checked;
 pub use reference::Reference;
 pub use registry::*;
 

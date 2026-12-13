@@ -20,9 +20,8 @@ pub const ELF_LOADER: &str = "127.0.0.1:9021";
 /// Any address off the LAN: the route to it gives the PS5's own address. Nothing is sent.
 pub const ROUTE_PROBE: &str = "1.1.1.1:53";
 
-/// Stack size of a job's thread and of an image lookup's.
+/// Stack size of a job's thread and of the image list's lookup.
 pub const STACK: usize = 8 << 20;
-pub const LOOKUP_THREADS: usize = 4;
 pub const IMAGE_CACHE: Duration = Duration::from_secs(600);
 /// How long a lookup that failed is not tried again.
 pub const IMAGE_RETRY: Duration = Duration::from_secs(30);

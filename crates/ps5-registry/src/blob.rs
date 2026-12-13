@@ -17,7 +17,6 @@ pub struct BlobReader<'a> {
     /// The total to show progress against, 0 for none; None: not shown.
     pub show: Option<u64>,
     pub pos: u64,
-    pub resumes: u32,
     /// Why the last read failed: the zstd decoder hides it.
     pub(crate) failed: Option<String>,
 }
@@ -35,7 +34,6 @@ impl<'a> BlobReader<'a> {
             shown: now,
             show: Some(blob.size),
             pos: 0,
-            resumes: 0,
             failed: None,
         }
     }
@@ -53,16 +51,6 @@ impl<'a> BlobReader<'a> {
 
     fn rate(&self) -> f64 {
         self.pos as f64 / 1048576.0 / self.started.elapsed().as_secs_f64().max(0.001)
-    }
-
-    pub fn summary(&self) -> String {
-        format!(
-            "{} MiB in {:.0} s, {:.1} MiB/s, {} resumes",
-            self.pos >> 20,
-            self.started.elapsed().as_secs_f64(),
-            self.rate(),
-            self.resumes
-        )
     }
 
     fn open(&mut self) -> Result<Box<dyn Read + Send>, String> {
@@ -106,9 +94,6 @@ impl Read for BlobReader<'_> {
                 return Err(io::Error::other(stop));
             }
             if self.body.is_none() {
-                if self.pos > 0 {
-                    self.resumes += 1;
-                }
                 match self.open() {
                     Ok(b) => self.body = Some(b),
                     Err(e) => {

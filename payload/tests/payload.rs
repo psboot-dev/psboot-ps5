@@ -292,20 +292,15 @@ fn ghcr(name: &str) -> String {
     format!("ghcr.io/test/ps5-{name}")
 }
 
-/// The stand-in image list, version 2: bazzite's disk image in a repository of another name, aurora without one,
-/// a release (42) the registry does not have.
+/// The stand-in image list, version 3: four images, and a release list with the releases its registry has.
 fn catalog() -> Value {
-    let pinned = |r: String| format!("{r}@sha256:{}", "a".repeat(64));
-    let image = |n: &str, t: &str| json!({"name": n, "image": ghcr(&format!("{n}:{t}")), "tag": t, "disk": pinned(ghcr(&format!("{n}-disk:{t}")))});
-    let release = |t: &str| json!({"tag": t, "image": ghcr(&format!("fedora-kinoite:{t}")), "disk": pinned(ghcr(&format!("fedora-kinoite-disk:{t}")))});
-    json!({"version": 2, "platforms": {
+    let image = |n: &str, t: &str| json!({"name": n, "base": "fedora", "image": ghcr(&format!("{n}:{t}")), "tag": t});
+    let release = |t: &str| json!({"tag": t, "image": ghcr(&format!("fedora-kinoite:{t}"))});
+    json!({"version": 3, "platforms": {
         "ps5": {"method": "bootc", "runtime": ghcr("install-runtime:latest"), "images": [
-            {"name": "bazzite", "image": ghcr("bazzite:latest"), "tag": "latest",
-                "disk": pinned("ghcr.io/test/disks/bazzite:latest".into())},
-            {"name": "aurora", "image": ghcr("aurora:latest"), "tag": "latest"},
-            image("bluefin", "stable"), image("bluefin", "lts")],
-            "per_release": [{"name": "fedora-kinoite", "image": ghcr("fedora-kinoite:latest"),
-                "releases": (["latest", "44", "43", "42"].map(release))}]},
+            image("bazzite", "latest"), image("aurora", "latest"), image("bluefin", "stable"), image("bluefin", "lts")],
+            "per_release": [{"name": "fedora-kinoite", "base": "fedora", "image": ghcr("fedora-kinoite:latest"),
+                "releases": (["latest", "44", "43"].map(release))}]},
         "asahi": {"method": "bootc", "images": [{"name": "fedora-asahi", "image": "ghcr.io/test/asahi-fedora-asahi:latest"}]}}})
 }
 
@@ -385,86 +380,104 @@ fn only_the_pages_own_requests() {
 }
 
 #[test]
-fn reinstall_from_ghcr() {
+fn reinstall_the_usb_drives_root() {
     let ps5 = Ps5::new("psboot-reinstall");
     let p = |rel: &str| ps5.p(rel);
-    // The disk image: p2 "ps5boot" FAT32 1..100 MiB, p1 "ps5root" 100..200 MiB.
-    fs::write(p("in/notes-with-a-long-name.bin"), random(5 * MIB)).unwrap();
-    sized(&p("disk.img"), 201 << 20);
-    pipe(&ps5.w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=204800, size=204800, type=linux, name=ps5root\nstart=2048, size=202752, type=uefi, name=ps5boot\n");
-    cmd(&ps5.w.0, "mkfs.vfat", &["-F", "32", "-n", "BOOT", "-C", "fat.img", "101376"]);
-    let files = ["notes-with-a-long-name.bin", "uboot-shim", "psboot.efi", "install.img", "cmdline.txt"]
-        .map(|f| format!("in/{f}"));
-    let mut a = vec!["-i", "fat.img"];
-    a.extend(files.iter().map(String::as_str));
-    a.push("::/");
-    cmd(&ps5.w.0, "mcopy", &a);
-    write_at(&p("disk.img"), 1 << 20, &read(&p("fat.img")));
-    // The image's root: another image, and incompressible bulk.
-    let o = p("tree2/ostree/deploy/default/deploy");
-    fs::create_dir_all(&o).unwrap();
-    origin(&o, "cccc.0.origin", "ostree-unverified-registry:ghcr.io/someone/ps5-aurora:latest", None);
-    fs::write(p("tree2/bulk"), random(60 * MIB)).unwrap();
-    ps5.mkfs(Some("tree2"), "root.bin", "100M");
-    let root_bin = read(&p("root.bin"));
-    write_at(&p("disk.img"), 100 << 20, &root_bin);
-    // Two zstd frames.
-    let disk = read(&p("disk.img"));
-    let mut blob = pipe(&ps5.w.0, "zstd", &["-q", "-T0", "-c"], &disk[..150 * MIB]);
-    blob.extend(pipe(&ps5.w.0, "zstd", &["-q", "-T0", "-c"], &disk[150 * MIB..]));
-    ps5.reg.with(|s| (s.digest, s.blob) = (sha256(&blob), blob));
     let orig = ps5.usb();
     let dev = ps5.root_dev();
-    let same_head = || read(&dev)[..MIB] == orig[..MIB];
     let payload = ps5.serve(&[]);
 
     eprintln!("=== the image the USB drive follows: no boot entries, the newest origin ===");
     assert_eq!(payload.json("status")["usb"]["image"], "ghcr.io/someone/ps5-bazzite:latest");
 
-    eprintln!("=== reinstall ===");
+    eprintln!("=== ext4 on ostree, like every root: the installer in stage-1 makes it at the next start ===");
     assert_eq!(payload.send("reinstall", b"{}"), 400, "the page did not ask before the USB drive is erased");
-    assert!(same_head());
+    assert!(read(&dev) == orig);
     assert!(payload.job("reinstall", &erase("{}")));
     let now = read(&dev);
-    assert!(now[..100 * MIB] == root_bin[..] && now[100 * MIB..] == orig[100 * MIB..]);
+    assert!(now.starts_with(b"ps5-install: ") && now[64..MIB].iter().all(|&b| b == 0) && now[MIB..] == orig[MIB..]);
+    assert_eq!(payload.json("status")["usb"]["fs"], "pending");
+    let conf = ps5.installer_conf(USB);
+    assert!(
+        conf.contains("image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\ntarget=usb\n"),
+        "{conf}"
+    );
+    assert!(!conf.contains("usb_size="), "the drive with the root: no size to find it by");
+    assert!(payload.log().contains("looking up ghcr.io/someone/ps5-bazzite:latest"));
     let last = fs::read_to_string(p("fs/mnt/usb0/ps5-reinstall.last")).unwrap();
     assert!(last.lines().any(|l| l == "ghcr.io/someone/ps5-bazzite:latest"));
-    let l = payload.log();
-    let words: Vec<&str> = l.split_whitespace().collect();
-    assert!(
-        words.windows(2).any(|v| v[1].starts_with("resumes") && v[0].parse::<u32>().is_ok_and(|n| n > 0)),
-        "no resume"
+    assert_eq!(payload.json("status")["usb"]["image"], "ghcr.io/someone/ps5-bazzite:latest", "from the FAT now");
+}
+
+/// A USB drive of `size` bytes as PS5 OS has it, `/dev/daN`.
+fn drive(ps5: &Ps5, n: u32, size: u64) -> PathBuf {
+    let d = ps5.p(&format!("fs/dev/da{n}"));
+    sized(&d, size);
+    d
+}
+
+#[test]
+fn a_usb_drive_without_linux() {
+    let ps5 = Ps5::new("psboot-blank-usb");
+    let p = |rel: &str| ps5.p(rel);
+    let (elf, _) = loaders();
+    ps5.reg.with(|s| s.loader = elf.clone());
+    let loader = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = loader.local_addr().unwrap().to_string();
+    // da0 with something on it, but no Linux; da1 with a partition named ps5root.
+    let blank = drive(&ps5, 0, 96 << 20);
+    write_at(&blank, 0, &random(MIB));
+    let before = read(&blank);
+    let linux = drive(&ps5, 1, 64 << 20);
+    pipe(&ps5.w.0, "sfdisk", &["--quiet", "fs/dev/da1"], b"label: gpt\nstart=2048, size=4096, name=ps5root\n");
+    sized(&p("fs/dev/da1p1"), 2 << 20);
+    let payload = ps5.serve(&[("PSBOOT_LOADER_SHA256", &sum(&elf)), ("PSBOOT_ELF_LOADER", &at)]);
+
+    eprintln!("=== the page lists the USB drives, with their sizes and whether they have Linux ===");
+    let s = payload.json("status");
+    assert_eq!(
+        s["usb_drives"],
+        json!([
+            { "dev": blank, "bytes": 96 << 20, "mib": 96, "linux": false },
+            { "dev": linux, "bytes": 64 << 20, "mib": 64, "linux": true },
+        ])
     );
-    assert_eq!(payload.json("status")["usb"]["image"], "ghcr.io/someone/ps5-aurora:latest");
+    assert_eq!(s["usb"]["dev"], json!(p("fs/dev/da1p1")), "the root on the drive with Linux");
+    let dev = blank.to_str().unwrap();
+    let install =
+        |drive: &str| erase(&json!({ "image": "ghcr.io/someone/ps5-bazzite:latest", "drive": drive }).to_string());
 
-    eprintln!("=== a wrong digest writes everything but the first MiB ===");
-    ps5.put_root(&orig);
-    let digest = ps5.reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
-    assert!(!payload.job("reinstall", &erase(r#"{"image":"x/y:t"}"#)));
-    assert!(payload.log().contains("looking up ghcr.io/x/y:t"));
-    assert!(payload.log().contains("FAILED: digest"));
-    assert!(same_head());
-    ps5.reg.with(|s| s.digest = digest);
+    eprintln!("=== refused: not asked, a drive with Linux, one that is not a USB drive, two of its size ===");
+    assert_eq!(payload.send("reinstall", json!({ "drive": dev }).to_string().as_bytes()), 400);
+    assert!(!payload.job("reinstall", &install(linux.to_str().unwrap())));
+    assert!(payload.log().contains("has Linux (a ps5root partition)"));
+    assert!(!payload.job("reinstall", &install("/dev/nvme0n1")));
+    assert!(payload.log().contains("/dev/nvme0n1 is not a USB drive here"));
+    let twin = drive(&ps5, 2, 96 << 20);
+    assert!(!payload.job("reinstall", &install(dev)));
+    assert!(payload.log().contains("2 USB drives of 100663296 bytes"));
+    fs::remove_file(twin).unwrap();
+    assert!(read(&blank) == before);
 
-    eprintln!("=== cancelled ===");
-    ps5.put_root(&orig);
-    ps5.reg.with(|s| s.slow = true);
-    let n = payload.ends("reinstall").len();
-    payload.post("reinstall", &erase("{}"));
-    assert!(until(30, || payload.json("log")["progress"]["done"].as_u64().is_some_and(|d| d > 10_000_000)));
-    payload.post("cancel", "");
-    assert!(until(30, || payload.ends("reinstall").len() > n));
-    assert!(payload.ends("reinstall").last().unwrap().contains("cancelled"));
-    assert!(same_head());
-    ps5.reg.with(|s| s.slow = false);
-
-    eprintln!("=== an image that does not fit writes nothing ===");
-    ps5.mkfs(None, "small.img", "64M");
-    let small = read(&p("small.img"));
-    ps5.put_root(&small);
-    assert!(!payload.job("reinstall", &erase("{}")));
-    assert!(payload.log().contains("does not fit"));
-    assert!(read(&dev) == small);
+    eprintln!("=== the installer in /data, told the drive's size, and Linux started with it ===");
+    let got = std::thread::scope(|t| {
+        let got = t.spawn(|| handoff(&mut loader.accept().unwrap().0, &elf));
+        assert!(payload.job("reinstall", &install(dev)));
+        got.join().unwrap()
+    });
+    let dir = format!("{DATA}/usb-install");
+    let conf = ps5.installer_conf(&dir);
+    let want =
+        "image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\ntarget=usb\nusb_size=100663296\n";
+    assert!(conf.starts_with(want), "{conf}");
+    assert!(has(&conf, &format!("runtime={}", ghcr("install-runtime:latest"))), "{conf}");
+    assert!(got.kernel == read(&p("boot/uboot-shim")), "U-Boot");
+    let uki = read(&p(&dir).join(UKI));
+    assert!(got.initrd.ends_with(&uki) && got.initrd.len() > uki.len(), "the archive, then the installer");
+    assert_eq!(got.cmdline, ps5_platform::DEFAULT_CMDLINE, "no root named: stage-1 looks for the one it installs");
+    assert!(read(&blank) == before, "the installer erases it, not the payload");
+    assert!(!p(DATA).join(UKI).exists() && !p(DATA).join(SHIM).exists(), "nothing for the M.2 SSD");
+    assert!(payload.log().contains(&format!("it ERASES {dev} (96 MiB)")));
 }
 
 #[test]
@@ -509,7 +522,7 @@ fn install_at_the_next_start() {
     let conf = ps5.installer_conf(USB);
     assert!(conf.contains("filesystem=ext4\nbackend=composefs\ntarget=usb\n"), "{conf}");
 
-    eprintln!("=== no label: the disk image's partition named ps5root ===");
+    eprintln!("=== no label: the installer's partition named ps5root ===");
     ps5.put_root(&vec![0; 64 * MIB]);
     assert!(payload.json("status")["usb"].is_null());
     File::create(p("fs/dev/da0")).unwrap().set_len(8 << 20).unwrap();
@@ -914,24 +927,26 @@ fn the_images_to_pick_from() {
         .iter()
         .map(|i| i["ref"].as_str().unwrap().to_string())
         .collect();
-    let tags = ["bazzite:latest", "bluefin:stable", "bluefin:lts", "fedora-kinoite:latest", "fedora-kinoite:44"];
-    assert_eq!(images, tags.into_iter().chain(["fedora-kinoite:43"]).map(ghcr).collect::<Vec<_>>());
+    let tags = ["bazzite:latest", "aurora:latest", "bluefin:stable", "bluefin:lts", "fedora-kinoite:latest"];
+    assert_eq!(
+        images,
+        tags.into_iter().chain(["fedora-kinoite:44", "fedora-kinoite:43"]).map(ghcr).collect::<Vec<_>>()
+    );
     assert_eq!(payload.json("status")["default_image"], ghcr("bazzite:latest"));
 
-    eprintln!("=== a name alone is the list's, and the installer gets its disk image by digest ===");
+    eprintln!("=== a name alone is the list's, and the installer gets the image as the list names it ===");
     payload.post("settings", r#"{"image":"ps5-bluefin:lts"}"#);
     assert_eq!(payload.json("status")["install"]["image"], ghcr("bluefin:lts"));
     assert!(payload.job("data-dir-boot", INSTALL));
     let conf = ps5.installer_conf(DATA);
-    let pinned = format!("image={}@sha256:{}\n", ghcr("bluefin-disk:lts"), "a".repeat(64));
-    assert!(conf.contains(&pinned), "{conf}");
+    assert!(has(&conf, &format!("image={}", ghcr("bluefin:lts"))), "{conf}");
 
     eprintln!("=== another catalog version: one line, nothing offered ===");
     ps5.reg.with(|s| s.images = json!({"ps5": {"prefix": ghcr(""), "images": [{"name": "bazzite"}]}}).to_string());
     let payload = ps5.serve(&[]);
     assert!(until(30, || payload.json("images")["pending"].is_null()));
     let e = payload.json("images")["error"].as_str().unwrap().to_string();
-    assert!(e.ends_with("/images.json: catalog version null, this payload reads version 2"), "{e}");
+    assert!(e.ends_with("/images.json: catalog version null, this payload reads version 3"), "{e}");
 }
 
 #[test]

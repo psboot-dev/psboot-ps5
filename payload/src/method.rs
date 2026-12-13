@@ -17,14 +17,18 @@ pub trait InstallMethod: DeserializeOwned + Default + Send + 'static {
     fn run(self) -> Result<(), String>;
 }
 
-/// The USB drive's root from ghcr.io: the disk image now, or the installer at the next start ([`disk::reinstall`]).
+/// An image from ghcr.io on a USB drive, by the installer in Linux ([`disk::reinstall`]): on the root of the USB drive
+/// that has one, at the next start; or, with `drive`, on that USB drive, which has none, erased and partitioned,
+/// Linux started now.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Reinstall {
     image: String,
     filesystem: String,
     backend: String,
-    /// The user was told that the Linux on the USB drive is erased.
+    /// A USB drive without a root, as the status lists it: erased whole.
+    drive: String,
+    /// The user was told that the Linux on the USB drive, or with `drive` the whole drive, is erased.
     erase_ok: bool,
 }
 
@@ -34,12 +38,13 @@ impl InstallMethod for Reinstall {
     fn check(&self) -> Result<(), String> {
         match self.erase_ok {
             true => Ok(()),
+            false if !self.drive.is_empty() => Err(format!("this erases all of {}: erase_ok is needed", self.drive)),
             false => Err("this erases the Linux on the USB drive: erase_ok is needed".into()),
         }
     }
 
     fn run(self) -> Result<(), String> {
-        disk::reinstall(&images::normalize(&self.image), &self.filesystem, &self.backend)
+        disk::reinstall(&images::normalize(&self.image), &self.filesystem, &self.backend, &self.drive)
     }
 }
 
