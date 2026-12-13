@@ -5,6 +5,8 @@ use ps5_platform::pci;
 use ps5_platform::root::PSBOOT_EFI;
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
+use psboot_bootc_layout::Bootc;
+use psboot_core::bls::Layout;
 use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -22,36 +24,33 @@ pub const KEPT_PAIRINGS: &str = "lib/ps5boot/ps5-bt-sync.json";
 /// An older stage-1's copy of the handed connection.json, with the Wi-Fi passphrases.
 const OLD_CONNECTION: &str = "lib/ps5boot/connection.json";
 
-/// The deployment's /var: in ostree's tree, or in composefs' state on the root, which `root=` names.
-/// Found once per boot: the plugins that keep files share it.
+/// The deployment's /var ([`psboot_bootc_layout::var`]), on the root, or for composefs on the one `root=` names
+/// when the entries came from the ESP. Found once per boot: the plugins that keep files share it.
 pub fn var(options: &[String]) -> Option<PathBuf> {
     static VAR: OnceLock<Option<PathBuf>> = OnceLock::new();
     VAR.get_or_init(|| find_var(options)).clone()
 }
 
-/// Only an ostree deployment, which `ostree=` links to, has stage-1. composefs' is in an
-/// EROFS image, not looked into.
 fn find_var(options: &[String]) -> Option<PathBuf> {
-    if let Some(o) = options.iter().find_map(|a| a.strip_prefix("ostree=/")).filter(|o| o.starts_with("ostree/boot.")) {
-        let s = o.split('/').nth(2)?;
-        let ours = Path::new(psboot::MNT).join(o).join(PSBOOT_EFI).is_file();
-        return Some(Path::new(psboot::MNT).join("ostree/deploy").join(s).join("var")).filter(|v| ours && v.is_dir());
-    }
-    if !composefs(options) {
-        return None;
-    }
-    let state = |root: &Path| Some(root.join("state/os/default/var")).filter(|v| v.is_dir());
-    state(Path::new(psboot::MNT)).or_else(|| {
+    var_on(Path::new(psboot::MNT), options, || {
         let dev = options.iter().find_map(|a| a.strip_prefix("root=")).and_then(node)?;
         fs::create_dir_all(ROOT).ok()?;
         mount_at(&dev, ROOT, 0).map_err(|e| log!("{}: {e}", dev.display())).ok()?;
-        state(Path::new(ROOT))
+        Some(ROOT.into())
     })
 }
 
-/// An entry of bootc's composefs backend.
-pub fn composefs(options: &[String]) -> bool {
-    options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest="))
+/// On the root `top`, else composefs' on the one `root` mounts. Only an ostree deployment, which `ostree=` names,
+/// has stage-1; composefs' is in an EROFS image, not looked into.
+fn var_on(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    let var = psboot_bootc_layout::var(options)?;
+    let args: Vec<&str> = options.iter().map(String::as_str).collect();
+    if let Some(tree) = Bootc.tree(&args) {
+        let ours = top.join(tree.trim_start_matches('/')).join(PSBOOT_EFI).is_file();
+        return Some(top.join(var)).filter(|v| ours && v.is_dir());
+    }
+    let there = |r: &Path| Some(r.join(&var)).filter(|v| v.is_dir());
+    there(top).or_else(|| there(&root()?))
 }
 
 /// `v` writable: /mnt is mounted read-only, the root on its own read-write.
@@ -246,6 +245,62 @@ impl Plugin for Handed {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    /// find_var as it was before psboot-bootc-layout knew where /var is.
+    fn old_var(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+        let ostree = options.iter().find_map(|a| a.strip_prefix("ostree=/")).filter(|o| o.starts_with("ostree/boot."));
+        if let Some(o) = ostree {
+            let s = o.split('/').nth(2)?;
+            let ours = top.join(o).join(PSBOOT_EFI).is_file();
+            return Some(top.join("ostree/deploy").join(s).join("var")).filter(|v| ours && v.is_dir());
+        }
+        if !options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest=")) {
+            return None;
+        }
+        let state = |root: &Path| Some(root.join("state/os/default/var")).filter(|v| v.is_dir());
+        state(top).or_else(|| state(&root()?))
+    }
+
+    #[test]
+    fn var_as_before() {
+        let t = std::env::temp_dir().join(format!("ps5boot-var-{}", std::process::id()));
+        let (ostree, cfs, other) = (t.join("ostree"), t.join("cfs"), t.join("other"));
+        for d in ["ostree/deploy/default/var", "ostree/deploy/fedora/var", "ostree/boot.1/fedora/cd/0"] {
+            fs::create_dir_all(ostree.join(d)).unwrap();
+        }
+        let efi = ostree.join("ostree/boot.1/default/ab/0").join(PSBOOT_EFI);
+        fs::create_dir_all(efi.parent().unwrap()).unwrap();
+        fs::write(efi, "").unwrap();
+        fs::create_dir_all(cfs.join("state/os/default/var")).unwrap();
+        fs::create_dir_all(other.join("state/os/default/var")).unwrap();
+        let cases = [
+            "root=x ostree=/ostree/boot.1/default/ab/0 rw",
+            "ostree=/ostree/boot.1/fedora/cd/0",
+            "ostree=/ostree/boot.1/gone/ef/0",
+            "ostree=/ostree/boot.1",
+            "ostree=/elsewhere/x",
+            "rw composefs=c0ffee",
+            "composefs.digest=v1-sha512-12:c0ffee",
+            "root=x rw",
+            "",
+        ];
+        let mut found = vec![];
+        for top in [&ostree, &cfs, &other.join("none")] {
+            for root in [Some(other.clone()), None] {
+                for c in cases {
+                    let o: Vec<String> = c.split_whitespace().map(String::from).collect();
+                    let new = var_on(top, &o, || root.clone());
+                    assert_eq!(new, old_var(top, &o, || root.clone()), "{c} on {}, root {root:?}", top.display());
+                    found.extend(new);
+                }
+            }
+        }
+        found.sort();
+        found.dedup();
+        let state = |r: &Path| r.join("state/os/default/var");
+        assert_eq!(found, [state(&cfs), ostree.join("ostree/deploy/default/var"), state(&other)]);
+        fs::remove_dir_all(&t).unwrap();
+    }
 
     #[test]
     fn copy_stays_in_var() {

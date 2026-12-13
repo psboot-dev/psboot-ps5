@@ -86,7 +86,7 @@ pub fn esp_mount(b: &mut Boot, fat: Option<&str>) {
     let vfat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
     let esp = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty());
     let Some(what) = esp.map(|f| format!("UUID={}", f.uuid)).or(fat.map(String::from)) else { return };
-    let composefs = firmware::composefs(&b.options);
+    let composefs = psboot_bootc_layout::composefs(&b.options);
     if !composefs && firmware::var(&b.options).is_none() {
         return;
     }

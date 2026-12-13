@@ -7,6 +7,8 @@ use ps5_platform::filesystem::{EXT4, Filesystem, is_disk_image};
 use ps5_platform::replace;
 use ps5_platform::root::{PENDING, PSBOOT_EFI, USB_ROOT};
 use ps5_registry::{Image, disk, find_layer, partition, write_partition};
+use psboot_bootc_layout::Bootc;
+use psboot_core::bls::Layout;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::FileExt;
@@ -106,14 +108,7 @@ pub fn image_root(dir: &Path) -> Res<PathBuf> {
     if !dir.join("ostree").is_dir() {
         return Ok(dir.to_path_buf());
     }
-    fs::read_dir(dir.join("ostree/deploy"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|os| fs::read_dir(os.path().join("deploy")).into_iter().flatten().flatten())
-        .map(|d| d.path())
-        .find(|p| p.is_dir())
-        .ok_or_else(|| "no deployment in the new root".into())
+    Bootc.trees(dir).into_iter().find(|p| p.is_dir()).ok_or_else(|| "no deployment in the new root".into())
 }
 
 /// The psboot.efi the image ships, in the deployment under dir.
@@ -156,4 +151,41 @@ fn fix_entries(dir: &Path, label: &str) -> Res {
         return Err(format!("no boot entries in {}", dir.display()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// image_root as it was before psboot-bootc-layout listed the deployments.
+    fn old_image_root(dir: &Path) -> Option<PathBuf> {
+        if !dir.join("ostree").is_dir() {
+            return Some(dir.to_path_buf());
+        }
+        fs::read_dir(dir.join("ostree/deploy"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|os| fs::read_dir(os.path().join("deploy")).into_iter().flatten().flatten())
+            .map(|d| d.path())
+            .find(|p| p.is_dir())
+    }
+
+    #[test]
+    fn image_root_as_before() {
+        let t = std::env::temp_dir().join(format!("ps5-install-image-root-{}", std::process::id()));
+        let same = |want: Option<PathBuf>| {
+            assert_eq!(image_root(&t).ok(), old_image_root(&t));
+            assert_eq!(image_root(&t).ok(), want);
+        };
+        fs::create_dir_all(&t).unwrap();
+        same(Some(t.clone()));
+        fs::create_dir_all(t.join("ostree/deploy/default/deploy")).unwrap();
+        same(None);
+        fs::write(t.join("ostree/deploy/default/deploy/ab.0.origin"), "").unwrap();
+        same(None);
+        fs::create_dir_all(t.join("ostree/deploy/default/deploy/ab.0")).unwrap();
+        same(Some(t.join("ostree/deploy/default/deploy/ab.0")));
+        fs::remove_dir_all(&t).unwrap();
+    }
 }
