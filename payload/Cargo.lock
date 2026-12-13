@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#20e83e5fdec7991965ce2aa11e8855276e8fe589"
+source = "git+https://github.com/psboot-dev/psboot#4a380f7f4de76fcde450c49a96396889a6ea0fd1"
 
 [[package]]
 name = "psboot-payload"
