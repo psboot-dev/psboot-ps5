@@ -36,8 +36,9 @@ fi
 
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
 # publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
-# psbootctl and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>,
-# PSBOOTCTL=<file> and PSBOOT_ROOTFS=<file> take others (a local psboot's).
+# psbootctl, the https plugin's program (stage-1 has it, for "Install Linux…"'s catalog) and, for rootfs.tar,
+# psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>, PSBOOTCTL=<file>,
+# PSBOOT_HTTPS=<file> and PSBOOT_ROOTFS=<file> take others (a local psboot's).
 # U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
 # UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
 # downloads and builds between runs.
@@ -64,6 +65,7 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
 take psboot-build "${PSBOOT_BUILD:-}" psboot-build-x86_64
 take psboot-stub.efi "${PSBOOT_STUB:-}" psboot-stub-x86_64.efi
 take psbootctl "${PSBOOTCTL:-}" psbootctl-x86_64
+take psboot-https.so "${PSBOOT_HTTPS:-}" psboot-https-x86_64.so
 rootfs=""
 if [ -n "${INSTALL:-}" ] && [ -n "${mods:-}" ] && [ -e "$mods/vmlinuz" ]; then
     rootfs=1

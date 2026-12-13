@@ -42,9 +42,9 @@ deployment, which gets no tries again.
 
 Beside `initrd.img`: `psboot-ps5`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` beside them.
-psboot-build, psboot-stub, `psbootctl` and `psboot-rootfs.tar` come from psboot's CI, `ghcr.io/<owner>/psboot:<commit>`
-for the commit the lock files pin (`podman artifact pull`); `PSBOOT_BUILD=`, `PSBOOT_STUB=`, `PSBOOTCTL=` and
-`PSBOOT_ROOTFS=<file>` take others, such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
+psboot-build, psboot-stub, `psbootctl`, the https plugin's program and `psboot-rootfs.tar` come from psboot's CI,
+`ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin (`podman artifact pull`); `PSBOOT_BUILD=`,
+`PSBOOT_STUB=`, `PSBOOTCTL=`, `PSBOOT_HTTPS=` and `PSBOOT_ROOTFS=<file>` take others, such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
 
 The psboot-ps5 command's `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `psboot-ps5 dump-display <file>`.

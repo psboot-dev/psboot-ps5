@@ -57,7 +57,8 @@ build_test psboot-ps5
 PSBOOT_BUILD=/shim/psboot-build
 
 # What goes in besides busybox, psboot-ps5 (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
-# with which psboot gives the OS UEFI (psboot.uefi=0: not), and its keymaps.
+# with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps and its https plugin, by which
+# "Install Linux…" has the catalog.
 R="$(mktemp -d)"
 mkdir -p "$R/modules"
 pack() { # <root> <out>
@@ -65,8 +66,9 @@ pack() { # <root> <out>
     mkdir -p "$sets/base"
     : > "$sets/base/set"
     cp -a "$1" "$sets/base/files"
-    SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
-        UBOOT_SHIM=/shim/uboot-shim "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | grep -v "^base\|: 0 modules"
+    SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap,https PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
+        UBOOT_SHIM=/shim/uboot-shim PSBOOT_HTTPS=/shim/psboot-https.so \
+        "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | grep -v "^base\|: 0 modules"
     mv "$o/stage1.initrd" "$2"
     rm -rf "$sets" "$o" "$tree"
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
