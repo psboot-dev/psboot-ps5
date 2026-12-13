@@ -38,7 +38,7 @@ jobs:
     with:
       # What the payload is built from: a pull request without them skips the build, and a push that has none new is
       # already on Pages.
-      paths: payload/*|crates/*|Cargo.toml|.github/workflows/loader.yml
+      paths: payload/*|crates/*|Cargo.toml|.github/workflows/loader.yml|web/*
 
   build:
     needs: changes
@@ -69,7 +69,11 @@ jobs:
           sha="$LOADER_REF"
           # --long: v2.6-0-g<sha> on a tag, so the commit count always comes before the hash.
           version="$(git -C loader describe --tags --long --always "$LOADER_REF")-psboot.$GITHUB_RUN_NUMBER"
-          IFS='|' read -ra paths <<<"$PATHS"
+          IFS='|' read -ra globs <<<"$PATHS"
+          # The payload's version follows its own sources, not the site's page (web/).
+          paths=()
+          for p in "${globs[@]}"; do [ "$p" = 'web/*' ] || paths+=("$p"); done
+          psha="$(git -C self log -1 --format=%H -- web)"
           rsha="$(git -C self log -1 --format=%H -- "${paths[@]}")"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
@@ -78,6 +82,7 @@ jobs:
             echo "sha=$sha"
             echo "version=$version"
             echo "rsha=$rsha"
+            echo "psha=$psha"
             echo "rversion=$rversion"
             echo "rdate=$rdate"
           } >> "$GITHUB_OUTPUT"
@@ -90,7 +95,7 @@ jobs:
           echo "site=$site" >> "$GITHUB_OUTPUT"
           deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
-             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK" ]; then
+             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + (.page_commit // "") + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $psha $SDK" ]; then
             echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
@@ -118,6 +123,7 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
           SITE: ${{ steps.v.outputs.site }}
           RSHA: ${{ steps.v.outputs.rsha }}
+          PSHA: ${{ steps.v.outputs.psha }}
           RVERSION: ${{ steps.v.outputs.rversion }}
           RDATE: ${{ steps.v.outputs.rdate }}
         run: |
@@ -129,6 +135,9 @@ jobs:
           PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_CATALOG="$CATALOG" PSBOOT_SITE="$SITE" \
             PSBOOT_BOOT_TAG="$boot_tag" self/payload/build.sh
           mkdir site
+          # The site's page: how to get started.
+          cp self/web/index.html site/index.html
+          cp self/payload/icon.png site/icon.png
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
           rversioned="psboot_${RVERSION//+/_}.elf"
@@ -180,12 +189,12 @@ jobs:
             icons_url: "icons.json"
           }' > site/payloads.json
           jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
-                --arg rc "$RSHA" --arg rv "$RVERSION" \
+                --arg rc "$RSHA" --arg rv "$RVERSION" --arg pc "$PSHA" \
                 --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
                 '{loader_commit: $c, version: $v, sdk: $s, run: $run, license: "GPL-3.0",
                   source: ("ps5-linux-loader_" + $v + "-source.tar.gz"),
                   sdk_source: ("ps5-payload-sdk_" + $s + "-source.tar.gz"),
-                  payload_commit: $rc, payload_version: $rv,
+                  payload_commit: $rc, payload_version: $rv, page_commit: $pc,
                   payload_source: ("psboot_" + ($rv | sub("\\+"; "_")) + "-source.tar.gz")}' > site/build-info.json
           cat site/payloads.json
 
