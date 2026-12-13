@@ -26,7 +26,7 @@ pub struct State {
     pub images: String,
     /// Served as /ps5-linux-loader.elf.
     pub loader: Vec<u8>,
-    /// OCI images by repository, tag and digest, before any other name's manifest.
+    /// OCI images by repository, tag and digest, before any other name's manifest; a tag names the first that has it.
     pub oci: Vec<Oci>,
     /// Blobs asked for by digest.
     pub blobs_asked: Vec<String>,
@@ -154,10 +154,10 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
             (_, Some((repo, r))) => (repo, "b", r),
             _ => return None,
         };
-        let i = s.oci.iter().find(|i| i.repo == repo && (kind == "b" || i.tag == r || i.digest == r))?;
+        let mut ours = s.oci.iter().filter(|i| i.repo == repo);
         match kind {
-            "m" => Some((true, i.manifest.clone())),
-            _ => Some((false, i.blobs.iter().find(|b| b.0 == r)?.1.clone())),
+            "m" => Some((true, ours.find(|i| i.tag == r || i.digest == r)?.manifest.clone())),
+            _ => Some((false, ours.flat_map(|i| &i.blobs).find(|b| b.0 == r)?.1.clone())),
         }
     });
     if let Some((manifest, body)) = oci.filter(|_| auth) {

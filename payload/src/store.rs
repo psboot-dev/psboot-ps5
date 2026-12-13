@@ -3,7 +3,7 @@
 use crate::config::USB_STORES;
 use crate::data_dir_boot::has_boot_files;
 use crate::{images, log, sys, toast};
-use psboot_images::store::{CATALOG, FileSystem};
+use psboot_images::store::{DIR, FileSystem};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -22,10 +22,12 @@ fn boot(d: &Path) -> bool {
     has_boot_files(d) || has_boot_files(&d.join("PS5/Linux"))
 }
 
-/// The USB drives' folders: `{dir, boot, store}`, whether it has psboot's boot files and an image store.
+/// The USB drives' folders: `{dir, boot, store}`, whether it has psboot's boot files and an image store (a layout
+/// in psboot/images).
 pub fn folders() -> Vec<Value> {
     let there = USB_STORES.iter().map(|d| (d, sys(d))).filter(|(_, p)| p.is_dir());
-    there.map(|(d, p)| json!({ "dir": d, "boot": boot(&p), "store": p.join(CATALOG).is_file() })).collect()
+    let store = |p: &Path| !ps5_registry::store::layouts(&p.join(DIR)).is_empty();
+    there.map(|(d, p)| json!({ "dir": d, "boot": boot(&p), "store": store(&p) })).collect()
 }
 
 /// The folder of a USB drive to store on.

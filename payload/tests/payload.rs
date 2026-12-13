@@ -990,17 +990,21 @@ fn an_image_store_on_a_usb_drive() {
         assert_eq!(payload.send("store", json!({"image": "bazzite", "to": to}).to_string().as_bytes()), 400, "{to}");
     }
 
-    eprintln!("=== the image and the runtime by their digests, then the catalog ===");
+    eprintln!("=== the image and the runtime by their digests, the catalog beside the image ===");
     assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
     let top = ps5.p("fs/mnt/usb1");
-    assert_eq!(fs::read_to_string(top.join("psboot/images/catalog.json")).unwrap(), c.to_string());
-    let s = ps5_registry::store::Store::open(&top).unwrap().unwrap();
+    let s = ps5_registry::store::Store::open(&top).unwrap();
     for (o, name) in [(&image, "bazzite-latest"), (&runtime, "runtime")] {
         let dir = s.holding(&o.digest).unwrap();
         assert_eq!(dir.file_name().unwrap().to_str().unwrap(), format!("{name}-{}", &o.digest[7..19]));
         ps5_registry::store::check(&dir, &o.digest).unwrap();
     }
-    assert_eq!(s.digest(&ghcr("bazzite:latest")), Ok(image.digest.clone()));
+    let (found, bad) = s.image(&ghcr("bazzite:latest"));
+    let (dir, stored) = found.unwrap();
+    let runtime_ref = ghcr(&format!("install-runtime@{}", runtime.digest));
+    assert_eq!((stored.digest, stored.runtime, bad.len()), (image.digest.clone(), Some(runtime_ref), 0));
+    assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), c.to_string());
+    assert!(!top.join("psboot/images/catalog.json").exists());
     assert!(payload.log().contains("/mnt/usb1: taken for FAT"));
     assert_eq!(payload.json("status")["usb_folders"][1]["store"], true);
     let asked = ps5.reg.with(|s| std::mem::take(&mut s.blobs_asked).len());

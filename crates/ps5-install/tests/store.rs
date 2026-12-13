@@ -1,6 +1,7 @@
 //! `ps5-install store` against the stand-in registry, into a directory standing in for a mounted partition: the
-//! layouts the lookup takes, nothing fetched twice, a file FAT cannot hold refused before any download, a newer
-//! catalog. Then, as root (`cargo test -- --include-ignored`), on an ext4 loop disk standing in for a USB drive: an
+//! layouts the lookup takes, nothing fetched twice, two images by two catalogs, the same image again by a newer one
+//! (what it shares moved, the earlier copy and a runtime no catalog names removed), a file FAT cannot hold refused
+//! before any download. Then, as root (`cargo test -- --include-ignored`), on an ext4 loop disk standing in for a USB drive: an
 //! install from it with no registry to reach, a bad copy refused, a blank drive with a store not erased.
 
 use ps5_install::store::pick;
@@ -12,6 +13,7 @@ use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 const IMAGE: &str = "ghcr.io/test/ps5-test:latest";
+const OTHER: &str = "ghcr.io/test/ps5-other:latest";
 
 fn output(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
     let o = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
@@ -22,10 +24,18 @@ fn output(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
 
 /// The catalog's ps5 list: the test image at `image`'s digest (none: not pushed yet), the runtime at `runtime`'s.
 fn catalog(image: Option<&Oci>, runtime: &Oci) -> String {
+    catalog_of(image, None, runtime)
+}
+
+/// With OTHER at `other`'s digest too.
+fn catalog_of(image: Option<&Oci>, other: Option<&Oci>, runtime: &Oci) -> String {
     let digest = image.map_or("null".into(), |i| format!("\"{}\"", i.digest));
+    let other = other.map_or(String::new(), |o| {
+        format!(r#",{{"name":"other","base":"x","image":"{OTHER}","tag":"latest","digest":"{}"}}"#, o.digest)
+    });
     format!(
         r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/test/ps5-install-runtime@{}",
-          "images":[{{"name":"test","base":"x","image":"{IMAGE}","tag":"latest","aliases":["1"],"digest":{digest}}}]}}}}}}"#,
+          "images":[{{"name":"test","base":"x","image":"{IMAGE}","tag":"latest","aliases":["1"],"digest":{digest}}}{other}]}}}}}}"#,
         runtime.digest
     )
 }
@@ -36,11 +46,22 @@ fn layer(n: usize) -> Vec<u8> {
 
 /// The image and the runtime the stand-in serves, its catalog naming them.
 fn serve(reg: &Registry, image: &Oci, runtime: &Oci) {
+    serve_all(reg, &[image, runtime], catalog(Some(image), runtime));
+}
+
+fn serve_all(reg: &Registry, oci: &[&Oci], catalog: String) {
     reg.with(|s| {
-        s.oci = vec![image.clone(), runtime.clone()];
-        s.images = catalog(Some(image), runtime);
+        s.oci = oci.iter().map(|&o| o.clone()).collect();
+        s.images = catalog;
         s.blobs_asked.clear();
     });
+}
+
+/// The blobs asked for since the last call, sorted.
+fn blobs_asked(reg: &Registry) -> Vec<String> {
+    let mut v = reg.with(|s| std::mem::take(&mut s.blobs_asked));
+    v.sort();
+    v
 }
 
 #[test]
@@ -62,16 +83,17 @@ fn store_into_a_directory() {
         output(&w, &e, &["store", image, "--to", "usb"])
     };
 
-    eprintln!("=== the image and the runtime by their digests, then the catalog ===");
+    eprintln!("=== the image and the runtime by their digests, the catalog beside the image ===");
     let (ok, out) = store("vfat", "test");
     assert!(ok, "{out}");
     let top = w.p("usb");
     let images = top.join("psboot/images");
-    assert_eq!(fs::read_to_string(images.join("catalog.json")).unwrap(), catalog(Some(&image), &runtime));
-    let names: Vec<String> = st::layouts(&images).into_iter().map(|l| l.0).collect();
+    let names: Vec<String> = st::layouts(&images).into_iter().map(|l| l.name).collect();
     assert_eq!(names, [format!("runtime-{}", &runtime.digest[7..19]), format!("test-latest-{}", &image.digest[7..19])]);
-    // As skopeo copy --preserve-digests docker://<image>@<digest> oci:<dir> writes them.
     let dir = images.join(&names[1]);
+    assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), catalog(Some(&image), &runtime));
+    assert!(!images.join(&names[0]).join("catalog.json").exists() && !images.join("catalog.json").exists());
+    // As skopeo copy --preserve-digests docker://<image>@<digest> oci:<dir> writes them.
     assert_eq!(fs::read_to_string(dir.join("oci-layout")).unwrap(), r#"{"imageLayoutVersion":"1.0.0"}"#);
     assert_eq!(
         fs::read_to_string(dir.join("index.json")).unwrap(),
@@ -88,7 +110,7 @@ fn store_into_a_directory() {
     let asked = reg.with(|s| std::mem::take(&mut s.blobs_asked).len());
     assert_eq!(asked, image.blobs.len() + runtime.blobs.len());
     // What the lookup takes.
-    let s = Store::open(&top).unwrap().unwrap();
+    let s = Store::open(&top).unwrap();
     for i in [IMAGE, "ghcr.io/test/ps5-test:1"] {
         let p = pick(&[("/dev/sdb1", &s)], i, None);
         assert_eq!(p.image.as_ref().map(|i| i.1.clone()), Some(dir.clone()), "{i}");
@@ -119,44 +141,101 @@ fn store_into_a_directory() {
     fs::write(dir.join(format!("blobs/sha256/{}", &kept[7..])), b"cut short").unwrap();
     let (ok, out) = store("vfat", IMAGE);
     assert!(ok, "{out}");
-    let mut asked = reg.with(|s| std::mem::take(&mut s.blobs_asked));
-    asked.sort();
     let mut want = vec![gone.clone(), kept.clone()];
     want.sort();
-    assert_eq!(asked, want);
+    assert_eq!(blobs_asked(&reg), want);
     st::check(&dir, &image.digest).unwrap();
 
-    eprintln!("=== a newer catalog: the new manifest beside the old one, which is left as it is ===");
-    let newer = Oci::new("test/ps5-test", "latest", &[layer(MIB)]);
-    serve(&reg, &newer, &runtime);
+    eprintln!("=== a layout without its catalog, as skopeo copies one: the catalog put beside it ===");
+    fs::remove_file(dir.join("catalog.json")).unwrap();
+    let (ok, out) = store("vfat", IMAGE);
+    assert!(ok && out.contains("without a catalog; the catalog put beside it"), "{out}");
+    assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), catalog(Some(&image), &runtime));
+    assert!(blobs_asked(&reg).is_empty());
+
+    eprintln!("=== a second image by a later catalog: both found, each by its own ===");
+    let other = Oci::new("test/ps5-other", "latest", &[layer(MIB)]);
+    let later = catalog_of(Some(&image), Some(&other), &runtime);
+    serve_all(&reg, &[&image, &other, &runtime], later.clone());
+    let (ok, out) = store("vfat", OTHER);
+    assert!(ok, "{out}");
+    let other_dir = images.join(format!("other-latest-{}", &other.digest[7..19]));
+    assert_eq!(fs::read_to_string(other_dir.join("catalog.json")).unwrap(), later);
+    assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), catalog(Some(&image), &runtime));
+    let s = Store::open(&top).unwrap();
+    assert_eq!(pick(&[("/dev/sdb1", &s)], IMAGE, None).image.map(|i| i.1), Some(dir.clone()));
+    assert_eq!(pick(&[("/dev/sdb1", &s)], OTHER, None).image.map(|i| i.1), Some(other_dir.clone()));
+
+    eprintln!("=== the same image again by a newer catalog: what it shares moved, the rest downloaded ===");
+    let shared = image.blobs[1].clone();
+    let (newer, rt2) = (
+        Oci::new("test/ps5-test", "latest", &[shared.1.clone(), layer(MIB)]),
+        Oci::new("test/ps5-install-runtime", "2", &[layer(MIB)]),
+    );
+    let newest = catalog_of(Some(&newer), Some(&other), &rt2);
+    serve_all(&reg, &[&newer, &other, &rt2], newest.clone());
+    // A copy of the runtime in a directory of another name, and a directory of someone's.
+    let old_rt = images.join(&names[0]);
+    fs::create_dir_all(images.join("my-runtime/blobs/sha256")).unwrap();
+    for f in ["oci-layout", "index.json"] {
+        fs::copy(old_rt.join(f), images.join("my-runtime").join(f)).unwrap();
+    }
+    fs::create_dir_all(images.join("notes")).unwrap();
     let (ok, out) = store("exfat", IMAGE);
     assert!(ok, "{out}");
-    assert!(out.contains(&format!("psboot/images/{}: the catalog no longer names what it holds", names[1])), "{out}");
-    assert_eq!(fs::read_to_string(images.join("catalog.json")).unwrap(), catalog(Some(&newer), &runtime));
-    assert_eq!(st::layouts(&images).len(), 3);
-    let s = Store::open(&top).unwrap().unwrap();
-    assert_eq!(s.holding(&newer.digest), Some(images.join(format!("test-latest-{}", &newer.digest[7..19]))));
+    let new_dir = images.join(format!("test-latest-{}", &newer.digest[7..19]));
+    st::check(&new_dir, &newer.digest).unwrap();
+    assert!(out.contains("2 files (3 MiB) moved from the earlier copy, not downloaded again"), "{out}");
+    let mut want = vec![newer.blobs[2].0.clone(), rt2.blobs[0].0.clone(), rt2.blobs[1].0.clone()];
+    want.sort();
+    assert_eq!(blobs_asked(&reg), want, "the new layer and the new runtime only");
+    assert!(out.contains(&format!("{}: the earlier copy of {IMAGE}, removed", dir.display())), "{out}");
+    assert!(!dir.exists());
+    // The runtime OTHER's catalog names stays.
+    assert!(old_rt.join("index.json").exists());
+    let s = Store::open(&top).unwrap();
+    assert_eq!(pick(&[("/dev/sdb1", &s)], IMAGE, None).image.map(|i| i.1), Some(new_dir.clone()));
+    assert_eq!(fs::read_to_string(new_dir.join("catalog.json")).unwrap(), newest);
+
+    eprintln!("=== OTHER again: its earlier copy gone, then the runtime no catalog names; other names stay ===");
+    let other2 = Oci::new("test/ps5-other", "latest", &[layer(MIB)]);
+    serve_all(&reg, &[&newer, &other2, &rt2], catalog_of(Some(&newer), Some(&other2), &rt2));
+    let (ok, out) = store("exfat", OTHER);
+    assert!(ok, "{out}");
+    assert!(!other_dir.exists() && !old_rt.exists(), "{out}");
+    assert!(out.contains(&format!("psboot/images/{}: a runtime no stored image's catalog names, removed", names[0])));
+    assert!(images.join("my-runtime/index.json").exists() && images.join("notes").exists());
+    let names: Vec<String> = st::layouts(&images).into_iter().map(|l| l.name).collect();
+    assert_eq!(
+        names,
+        [
+            "my-runtime".to_string(),
+            format!("other-latest-{}", &other2.digest[7..19]),
+            format!("runtime-{}", &rt2.digest[7..19]),
+            format!("test-latest-{}", &newer.digest[7..19]),
+        ]
+    );
 
     eprintln!("=== a blob FAT cannot hold: refused before anything is fetched ===");
     let mut big = Oci::new("test/ps5-test", "latest", &[layer(1000)]);
     let text = String::from_utf8(big.manifest.clone()).unwrap().replace("\"size\":1000", "\"size\":5368709120");
     (big.manifest, big.digest) = (text.clone().into_bytes(), sha256(text.as_bytes()));
-    serve(&reg, &big, &runtime);
+    serve(&reg, &big, &rt2);
     let (ok, out) = store("vfat", IMAGE);
     assert!(!ok && out.contains("5120 MiB, more than a file on Fat holds (4095 MiB)"), "{out}");
     assert!(out.contains("an exFAT or ext4 file system holds it"));
     assert_eq!(reg.with(|s| s.blobs_asked.len()), 0);
-    assert_eq!(fs::read_to_string(images.join("catalog.json")).unwrap(), catalog(Some(&newer), &runtime));
+    assert_eq!(fs::read_to_string(new_dir.join("catalog.json")).unwrap(), newest);
 
     eprintln!("=== an image without a digest, or one the catalog does not name ===");
-    reg.with(|s| s.images = catalog(None, &runtime));
+    reg.with(|s| s.images = catalog(None, &rt2));
     let (ok, out) = store("vfat", IMAGE);
     assert!(!ok && out.contains(&format!("{IMAGE}: the catalog has no digest for it yet")), "{out}");
-    let (ok, out) = store("vfat", "ghcr.io/test/ps5-other:latest");
-    assert!(!ok && out.contains("the catalog does not name ghcr.io/test/ps5-other:latest"), "{out}");
+    let (ok, out) = store("vfat", "ghcr.io/test/ps5-none:latest");
+    assert!(!ok && out.contains("the catalog does not name ghcr.io/test/ps5-none:latest"), "{out}");
     let (ok, out) = store("ntfs", IMAGE);
     assert!(!ok && out.contains("PS5_INSTALL_STORE_FS=ntfs"), "{out}");
-    assert_eq!(fs::read_to_string(images.join("catalog.json")).unwrap(), catalog(Some(&newer), &runtime));
+    assert_eq!(fs::read_to_string(new_dir.join("catalog.json")).unwrap(), newest);
 }
 
 /// An install whose method checks that its --source is a read-only layout. It makes the root in a file of its own:

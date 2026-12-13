@@ -1,6 +1,6 @@
-//! The image store (`psboot/images/`, psboot_images::store) on a mounted file system: what one holds, a layout's
-//! blobs checked before use, and an image and the catalog's runtime stored by their digests for an install without
-//! the network.
+//! The image store (`psboot/images/`, psboot_images::store) on a mounted file system: its layouts, each with the
+//! catalog its image was stored by, and which is an image's; a layout's blobs checked before use; and an image and
+//! the catalog's runtime stored by their digests for an install without the network.
 use crate::blob::BlobReader;
 use crate::{CANCEL, Reference, log, registry, tick};
 use psboot_images::catalog::{Catalog, List, Offer};
@@ -24,59 +24,151 @@ pub fn ps5_list(catalog: &[u8]) -> Result<List, String> {
     Catalog::parse(catalog)?.platforms.remove(PLATFORM).ok_or_else(|| format!("no {PLATFORM} images"))
 }
 
-/// A store: the top of the file system it is on, its catalog's list and its layouts.
+/// What a layout is an image's as: the manifest digest, and the runtime the catalog beside it names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stored {
+    pub digest: String,
+    pub runtime: Option<String>,
+}
+
+/// A layout as read: its directory's name, its index.json and the catalog.json beside it, if any (a runtime's has
+/// none, nor has one skopeo wrote).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub name: String,
+    pub index: String,
+    pub catalog: Option<Vec<u8>>,
+}
+
+impl Held {
+    /// Whether it holds the manifest `digest`.
+    pub fn holds(&self, digest: &str) -> bool {
+        layout::holds(&self.index, digest) == Ok(true)
+    }
+
+    /// Its catalog's ps5 list; None without a catalog.
+    fn list(&self) -> Result<Option<List>, String> {
+        let list = self.catalog.as_deref().map(ps5_list).transpose();
+        list.map_err(|e| format!("{DIR}/{}/{CATALOG}: {e}", self.name))
+    }
+
+    /// Whether it is `image`'s, and as what. It is when `image` names a
+    /// digest itself that it holds, or when its catalog gives `image` (by its reference or an alias) a digest it
+    /// holds. A catalog that cannot be read makes it no image's.
+    pub fn stored_as(&self, image: &str) -> Result<Option<Stored>, String> {
+        let list = self.list()?;
+        let digest = match image.split_once('@') {
+            Some((_, d)) => Some(d.to_string()),
+            None => list.as_ref().and_then(|l| l.find(image)).and_then(|o| o.digest),
+        };
+        Ok(digest.filter(|d| self.holds(d)).map(|digest| Stored { digest, runtime: list.and_then(|l| l.runtime) }))
+    }
+
+    /// The digest its catalog gives the reference `image` (not an alias), when it holds that.
+    fn stored_ref(&self, image: &str) -> Option<String> {
+        let list = self.list().ok()??;
+        let d = list.offered().into_iter().find(|o| o.image == image)?.digest?;
+        self.holds(&d).then_some(d)
+    }
+}
+
+/// Of `layouts`, in their order, the first that is `image`'s ([`Held::stored_as`]), and as what; and why each catalog
+/// that cannot be read was passed over.
+pub fn image_of<'a>(layouts: &'a [Held], image: &str) -> (Option<(&'a Held, Stored)>, Vec<String>) {
+    let mut bad = vec![];
+    for l in layouts {
+        match l.stored_as(image) {
+            Ok(Some(s)) => return (Some((l, s)), bad),
+            Ok(None) => {}
+            Err(e) => bad.push(e),
+        }
+    }
+    (None, bad)
+}
+
+/// Whether `layouts` have the image `image` at `digest` already: the first layout that holds it and whose catalog
+/// gives it to `image`, (name, false); else the first that holds it without a catalog (as skopeo copies one), which
+/// gets the catalog, (name, true).
+pub fn held<'a>(layouts: &'a [Held], image: &str, digest: &str) -> Option<(&'a str, bool)> {
+    let stored = |l: &&Held| l.stored_as(image).ok().flatten().is_some_and(|s| s.digest == digest);
+    let bare = |l: &&Held| l.catalog.is_none() && l.holds(digest);
+    let found = layouts.iter().find(stored).map(|l| (l, false));
+    found.or_else(|| layouts.iter().find(bare).map(|l| (l, true))).map(|(l, add)| (l.name.as_str(), add))
+}
+
+/// The earlier copies of the image `image` at `digest`: layouts whose own catalog names that reference with another
+/// digest, which they hold.
+pub fn earlier<'a>(layouts: &'a [Held], image: &str, digest: &str) -> Vec<&'a str> {
+    let other = |l: &&Held| l.stored_ref(image).is_some_and(|d| d != digest);
+    layouts.iter().filter(other).map(|l| l.name.as_str()).collect()
+}
+
+/// Whether a directory is one [`store`] made for a runtime: runtime-<12 hex digits>.
+fn runtime_dir(name: &str) -> bool {
+    name.strip_prefix("runtime-")
+        .is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// The runtime layouts [`store`] made that no layout's catalog names as its runtime any more. None go while a
+/// catalog cannot be read: it may name one.
+pub fn unused_runtimes(layouts: &[Held]) -> Result<Vec<&str>, String> {
+    let mut named = vec![];
+    for l in layouts {
+        if let Some(list) = l.list()? {
+            named.extend(list.runtime_digest().map(String::from));
+        }
+    }
+    let unused = |l: &&Held| {
+        runtime_dir(&l.name)
+            && layout::manifests(&l.index).is_ok_and(|m| !m.is_empty() && m.iter().all(|m| !named.contains(&m.digest)))
+    };
+    Ok(layouts.iter().filter(unused).map(|l| l.name.as_str()).collect())
+}
+
+/// A store: the top of the file system it is on and its layouts, by name.
 pub struct Store {
     pub top: PathBuf,
-    pub list: List,
-    /// (directory, its index.json)
-    pub layouts: Vec<(String, String)>,
+    pub layouts: Vec<Held>,
 }
 
 impl Store {
-    /// The store at the top of a mounted file system; None without psboot/images/catalog.json.
-    pub fn open(top: &Path) -> Result<Option<Store>, String> {
-        let c = top.join(CATALOG);
-        let bytes = match fs::read(&c) {
-            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
-            r => r.map_err(|e| format!("{}: {e}", c.display()))?,
-        };
-        let list = ps5_list(&bytes).map_err(|e| format!("{}: {e}", c.display()))?;
-        Ok(Some(Store { top: top.to_path_buf(), list, layouts: layouts(&top.join(DIR)) }))
+    /// The store at the top of a mounted file system; None when psboot/images holds no layout.
+    pub fn open(top: &Path) -> Option<Store> {
+        let layouts = layouts(&top.join(DIR));
+        (!layouts.is_empty()).then(|| Store { top: top.to_path_buf(), layouts })
     }
 
-    /// The layout that holds the manifest `digest`.
+    fn dir(&self, l: &Held) -> PathBuf {
+        self.top.join(DIR).join(&l.name)
+    }
+
+    /// The first layout that holds the manifest `digest`.
     pub fn holding(&self, digest: &str) -> Option<PathBuf> {
-        let named = self.layouts.iter().map(|(d, i)| (d.as_str(), i.as_str()));
-        layout::find(named, digest).map(|d| self.top.join(DIR).join(d))
+        self.layouts.iter().find(|l| l.holds(digest)).map(|l| self.dir(l))
     }
 
-    /// The manifest digest of `image` by this store's catalog: by its reference or an alias, or the digest it
-    /// names itself.
-    pub fn digest(&self, image: &str) -> Result<String, String> {
-        if let Some((_, d)) = image.split_once('@') {
-            return oci::sha256(d).map(String::from);
-        }
-        match self.list.find(image) {
-            Some(Offer { digest: Some(d), .. }) => Ok(d),
-            Some(_) => Err(format!("its catalog has no digest for {image}")),
-            None => Err(format!("its catalog does not name {image}")),
-        }
+    /// The first layout that is `image`'s ([`image_of`]): its directory and as what; and why each catalog that
+    /// cannot be read was passed over.
+    pub fn image(&self, image: &str) -> (Option<(PathBuf, Stored)>, Vec<String>) {
+        let (found, bad) = image_of(&self.layouts, image);
+        (found.map(|(l, s)| (self.dir(l), s)), bad)
     }
 }
 
-/// Each directory of `images` with an oci-layout of version 1 and an index.json, by name: (name, index.json).
-pub fn layouts(images: &Path) -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = fs::read_dir(images)
+/// Each directory of `images` with an oci-layout of version 1 and an index.json, by name, with its catalog.json.
+pub fn layouts(images: &Path) -> Vec<Held> {
+    let mut v: Vec<Held> = fs::read_dir(images)
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let d = e.path();
             layout::layout(&fs::read_to_string(d.join(OCI_LAYOUT)).ok()?).ok()?;
-            Some((e.file_name().into_string().ok()?, fs::read_to_string(d.join(INDEX_JSON)).ok()?))
+            let index = fs::read_to_string(d.join(INDEX_JSON)).ok()?;
+            Some(Held { name: e.file_name().into_string().ok()?, index, catalog: fs::read(d.join(CATALOG)).ok() })
         })
         .collect();
-    v.sort();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
     v
 }
 
@@ -91,7 +183,7 @@ fn read_manifest(dir: &Path, digest: &str) -> Result<(Vec<u8>, Plan), String> {
     Ok((b, plan))
 }
 
-fn image_of(manifest: &[u8]) -> Image {
+fn parsed(manifest: &[u8]) -> Image {
     match Manifest::parse(core::str::from_utf8(manifest).unwrap_or_default()) {
         Some(Manifest::Image(i)) => i,
         // Plan::new took it as an image manifest.
@@ -142,7 +234,7 @@ pub fn check(dir: &Path, digest: &str) -> Result<Image, String> {
         let check = Check::new(&b.digest, Some(b.size))?;
         copy_checked(&name, &mut f, &mut io::sink(), check, b.size).map_err(|e| format!("{name}: {e}"))?;
     }
-    Ok(image_of(&manifest))
+    Ok(parsed(&manifest))
 }
 
 /// The first layer's file of a layout [`check`] passed.
@@ -156,12 +248,13 @@ pub fn size(image: &Image) -> u64 {
     image.config.iter().chain(&image.layers).filter_map(|d| d.size).sum()
 }
 
-/// What goes into the store: an image by its digest, in a directory of its own.
-struct Wanted {
+/// What goes into the store: an image by its digest, in a directory of its own, with the catalog for an image.
+struct Wanted<'a> {
     what: &'static str,
     image: String,
     digest: String,
     dir: String,
+    catalog: Option<&'a [u8]>,
 }
 
 /// `bytes` to `path` by way of a file beside it, synced.
@@ -194,24 +287,65 @@ fn download(image: &str, digest: &str, size: u64, path: &Path) -> Result<(), Str
     f.sync_all().and_then(|_| fs::rename(&tmp, path)).map_err(|e| format!("{name}: {e}"))
 }
 
-/// The layout `dir` of `plan`: the blobs, the manifest last of them, then oci-layout and index.json, so that one
-/// cut short holds nothing.
-fn write_layout(dir: &Path, image: &str, plan: &Plan, manifest: &[u8]) -> Result<(), String> {
+/// A blob file of an earlier copy in `from`, of the right size: moved into the new layout rather than downloaded.
+fn earlier_file(from: &[PathBuf], b: &layout::Blob) -> Option<PathBuf> {
+    from.iter().map(|d| d.join(&b.path)).find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == b.size))
+}
+
+/// The layout `dir` of `plan`: the blobs, the manifest last of them, then the catalog, oci-layout and index.json, so
+/// that one cut short holds nothing. A blob in an earlier copy in `from` is moved here first, then checked as one
+/// found here.
+fn write_layout(w: &Wanted, dir: &Path, plan: &Plan, manifest: &[u8], from: &[PathBuf]) -> Result<(), String> {
     let blobs = dir.join("blobs/sha256");
     fs::create_dir_all(&blobs).map_err(|e| format!("{}: {e}", blobs.display()))?;
+    let index = dir.join(INDEX_JSON);
+    match fs::remove_file(&index) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("{}: {e}", index.display())),
+        _ => {}
+    }
+    let (mut moved, mut bytes) = (vec![], 0);
+    for b in plan.blobs.iter().filter(|b| b.digest != plan.digest) {
+        let path = dir.join(&b.path);
+        if path.exists() {
+            continue;
+        }
+        if let Some(src) = earlier_file(from, b) {
+            fs::rename(&src, &path).map_err(|e| format!("{} to {}: {e}", src.display(), path.display()))?;
+            moved.push(b.digest.as_str());
+            bytes += b.size;
+        }
+    }
+    if !moved.is_empty() {
+        let files = if moved.len() == 1 { "1 file".into() } else { format!("{} files", moved.len()) };
+        log(&format!("{files} ({} MiB) moved from the earlier copy, not downloaded again", bytes >> 20));
+    }
     for b in &plan.blobs {
         let path = dir.join(&b.path);
         if b.digest == plan.digest {
             write_file(&path, manifest)?;
         } else if there(&path, &b.digest, b.size) {
-            log(&format!("{}: there already", b.digest));
+            if !moved.contains(&b.digest.as_str()) {
+                log(&format!("{}: there already", b.digest));
+            }
         } else {
             log(&format!("{}: {} MiB", b.digest, b.size.div_ceil(1 << 20)));
-            download(image, &b.digest, b.size, &path)?;
+            download(&w.image, &b.digest, b.size, &path)?;
         }
     }
+    if let Some(c) = w.catalog {
+        write_file(&dir.join(CATALOG), c)?;
+    }
     write_file(&dir.join(OCI_LAYOUT), LAYOUT_VERSION.as_bytes())?;
-    write_file(&dir.join(INDEX_JSON), plan.index_json.as_bytes())
+    write_file(&index, plan.index_json.as_bytes())
+}
+
+/// A layout taken out of the store: index.json first, so that one cut short holds nothing.
+fn remove(dir: &Path) -> Result<(), String> {
+    let r = match fs::remove_file(dir.join(INDEX_JSON)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => fs::remove_dir_all(dir),
+    };
+    r.map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// The offer `image` names: its reference or an alias of it, or the first image of that name.
@@ -220,46 +354,73 @@ fn offer(list: &List, image: &str) -> Option<Offer> {
 }
 
 /// `image` (a reference, an alias of one or a name the catalog's ps5 list has) by the digest `catalog` gives it,
-/// and the runtime the list names by its digest, into the store at `top`, a file system `fs` with `free` bytes
-/// free; then `catalog` as the store's catalog.json. A layout that holds one of them already is left as it is;
-/// layouts the catalog no longer names stay too.
+/// with `catalog` beside it, and the runtime the list names by its digest, into the store at `top`, a file system
+/// `fs` with `free` bytes free. A layout that holds the image as that catalog's already is left as it is (one
+/// without a catalog gets it); earlier copies of the image give their files, then go; so do the runtimes no stored
+/// image's catalog names any more.
 pub fn store(top: &Path, fs: FileSystem, free: Option<u64>, catalog: &[u8], image: &str) -> Result<(), String> {
     let list = ps5_list(catalog)?;
     let o = offer(&list, image).ok_or_else(|| format!("the catalog does not name {image}"))?;
     let digest = o.digest.clone().ok_or_else(|| format!("{}: the catalog has no digest for it yet", o.image))?;
-    let mut wanted = vec![Wanted {
-        what: "image",
-        dir: format!("{}-{}", layout::layout_name(&o.name, &o.tag), &digest[7..19]),
-        image: o.image.clone(),
-        digest,
-    }];
-    match (&list.runtime, list.runtime_digest()) {
-        (Some(r), Some(d)) => wanted.push(Wanted {
-            what: "runtime",
-            dir: format!("runtime-{}", &d[7..19]),
-            image: r.clone(),
-            digest: d.into(),
-        }),
-        _ => return Err("the catalog names no runtime for its ps5 images".into()),
-    }
+    let (Some(runtime), Some(runtime_digest)) = (&list.runtime, list.runtime_digest()) else {
+        return Err("the catalog names no runtime for its ps5 images".into());
+    };
     let images = top.join(DIR);
     let have = layouts(&images);
-    let held = |d: &str| layout::find(have.iter().map(|(n, i)| (n.as_str(), i.as_str())), d).map(String::from);
     let mut todo = vec![];
-    for w in wanted {
-        if let Some(dir) = held(&w.digest) {
-            log(&format!("{} {}: in {DIR}/{dir} already; left as it is", w.what, w.image));
-            continue;
+    match held(&have, &o.image, &digest) {
+        Some((dir, false)) => log(&format!("image {}: in {DIR}/{dir} already; left as it is", o.image)),
+        Some((dir, true)) => {
+            write_file(&images.join(dir).join(CATALOG), catalog)?;
+            log(&format!("image {}: in {DIR}/{dir} already, without a catalog; the catalog put beside it", o.image));
         }
+        None => todo.push(Wanted {
+            what: "image",
+            dir: format!("{}-{}", layout::layout_name(&o.name, &o.tag), &digest[7..19]),
+            image: o.image.clone(),
+            digest: digest.clone(),
+            catalog: Some(catalog),
+        }),
+    }
+    match have.iter().find(|l| l.holds(runtime_digest)) {
+        Some(l) => log(&format!("runtime {runtime}: in {DIR}/{} already; left as it is", l.name)),
+        None => todo.push(Wanted {
+            what: "runtime",
+            dir: format!("runtime-{}", &runtime_digest[7..19]),
+            image: runtime.clone(),
+            digest: runtime_digest.into(),
+            catalog: None,
+        }),
+    }
+    let image_dir = todo.first().filter(|w| w.what == "image").map(|w| w.dir.clone());
+    let from: Vec<PathBuf> = earlier(&have, &o.image, &digest)
+        .into_iter()
+        .filter(|d| Some(*d) != image_dir.as_deref())
+        .map(|d| images.join(d))
+        .collect();
+    let mut plans = vec![];
+    for w in todo {
         let r = Reference::parse(&w.image)?;
         log(&format!("{} {}: {} from {}", w.what, w.image, w.digest, r.registry));
         let manifest = registry::manifest_bytes(&w.image, &w.digest)?;
         let plan = Plan::new(&manifest, &w.digest, None).map_err(|e| format!("{}: {e}", w.image))?;
         plan.fits(fs).map_err(|e| format!("{}: {e}; an exFAT or ext4 file system holds it", w.image))?;
-        todo.push((w, manifest, plan));
+        plans.push((w, manifest, plan));
     }
-    let total: u64 = todo.iter().map(|t| t.2.total()).sum();
-    log(&format!("to store in {}: {} MiB ({fs:?})", images.display(), total.div_ceil(1 << 20)));
+    // What is downloaded: the blobs neither in the layout already (a run cut short) nor in an earlier copy.
+    let new = |w: &Wanted, b: &layout::Blob| {
+        let at = images.join(&w.dir).join(&b.path);
+        let from: &[PathBuf] = if w.what == "image" { &from } else { &[] };
+        !fs::metadata(at).is_ok_and(|m| m.len() == b.size) && earlier_file(from, b).is_none()
+    };
+    let total: u64 = plans
+        .iter()
+        .map(|(w, _, p)| {
+            let small = (LAYOUT_VERSION.len() + p.index_json.len() + w.catalog.map_or(0, <[u8]>::len)) as u64;
+            p.blobs.iter().filter(|b| new(w, b)).map(|b| b.size).sum::<u64>() + small
+        })
+        .sum();
+    log(&format!("to download into {}: {} MiB ({fs:?})", images.display(), total.div_ceil(1 << 20)));
     if let Some(free) = free.filter(|&f| f < total) {
         return Err(format!(
             "{} has {} MiB free, {} MiB are needed",
@@ -268,25 +429,141 @@ pub fn store(top: &Path, fs: FileSystem, free: Option<u64>, catalog: &[u8], imag
             total.div_ceil(1 << 20)
         ));
     }
-    for (w, manifest, plan) in &todo {
+    for (w, manifest, plan) in &plans {
         let dir = images.join(&w.dir);
         log(&format!("{} {}: into {}", w.what, w.image, dir.display()));
-        write_layout(&dir, &w.image, plan, manifest).map_err(|e| format!("{}: {e}", w.image))?;
+        let from: &[PathBuf] = if w.what == "image" { &from } else { &[] };
+        write_layout(w, &dir, plan, manifest, from).map_err(|e| format!("{}: {e}", w.image))?;
     }
-    let path = top.join(CATALOG);
-    if fs::read(&path).ok().as_deref() != Some(catalog) {
-        write_file(&path, catalog)?;
-        log(&format!("{}: the catalog these were stored by", path.display()));
-    }
-    let named: Vec<String> =
-        list.offered().into_iter().filter_map(|o| o.digest).chain(list.runtime_digest().map(String::from)).collect();
-    for (dir, index) in layouts(&images) {
-        let digests = layout::manifests(&index).unwrap_or_default();
-        if !digests.iter().any(|m| named.contains(&m.digest)) {
-            log(&format!(
-                "{DIR}/{dir}: the catalog no longer names what it holds; left as it is (remove it for its room)"
-            ));
+    for dir in &from {
+        match remove(dir) {
+            Ok(()) => log(&format!("{}: the earlier copy of {}, removed", dir.display(), o.image)),
+            Err(e) => log(&format!("the earlier copy of {} stays: {e}", o.image)),
         }
     }
+    let now = layouts(&images);
+    match unused_runtimes(&now) {
+        Ok(unused) => {
+            for d in unused {
+                match remove(&images.join(d)) {
+                    Ok(()) => log(&format!("{DIR}/{d}: a runtime no stored image's catalog names, removed")),
+                    Err(e) => log(&format!("a runtime no stored image's catalog names stays: {e}")),
+                }
+            }
+        }
+        Err(e) => log(&format!("runtimes left as they are: {e}")),
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(c: char) -> String {
+        format!("sha256:{}", c.to_string().repeat(64))
+    }
+
+    const O: &str = "ghcr.io/o/ps5-";
+
+    /// A catalog naming bazzite:stable (alias latest) at `image` and the runtime at `runtime`.
+    fn catalog(image: &str, runtime: &str) -> Vec<u8> {
+        format!(
+            r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/o/ps5-install-runtime@{runtime}",
+              "images":[{{"name":"bazzite","image":"{O}bazzite:stable","tag":"stable","aliases":["latest"],"digest":"{image}"}},
+                        {{"name":"bluefin","image":"{O}bluefin:lts","tag":"lts","digest":"{}"}}]}}}}}}"#,
+            d('b')
+        )
+        .into_bytes()
+    }
+
+    fn held(name: &str, digest: &str, catalog: Option<Vec<u8>>) -> Held {
+        let index = format!(
+            r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"{}","digest":"{digest}","size":1}}]}}"#,
+            oci::MANIFEST
+        );
+        Held { name: name.into(), index, catalog }
+    }
+
+    #[test]
+    fn which_layout_is_an_images() {
+        let bazzite = format!("{O}bazzite:stable");
+        // Stored on two days, each by its own catalog: each is found by its own.
+        let old = held("bazzite-old", &d('1'), Some(catalog(&d('1'), &d('e'))));
+        let new = held("bazzite-new", &d('2'), Some(catalog(&d('2'), &d('f'))));
+        let bluefin = held("bluefin", &d('b'), Some(catalog(&d('1'), &d('e'))));
+        let rt = held("runtime-eeeeeeeeeeee", &d('e'), None);
+        let all = [new.clone(), old.clone(), bluefin.clone(), rt.clone()];
+        let rt_of = |c| Some(format!("ghcr.io/o/ps5-install-runtime@{}", d(c)));
+        let (got, bad) = image_of(&all, &bazzite);
+        assert_eq!(got.map(|(l, s)| (l.name.as_str(), s.digest, s.runtime)), Some(("bazzite-new", d('2'), rt_of('f'))));
+        assert!(bad.is_empty());
+        assert_eq!(image_of(&all, &format!("{O}bazzite:latest")).0.unwrap().0.name, "bazzite-new");
+        assert_eq!(image_of(&all, &format!("{O}bluefin:lts")).0.unwrap().0.name, "bluefin");
+        // By a digest: the layout that holds it, even one without a catalog.
+        let (got, _) = image_of(&all, &format!("{O}bazzite@{}", d('1')));
+        assert_eq!(got.map(|(l, s)| (l.name.as_str(), s.runtime)), Some(("bazzite-old", rt_of('e'))));
+        assert_eq!(
+            image_of(&all, &format!("x@{}", d('e'))).0.map(|(l, s)| (l.name.as_str(), s.runtime)),
+            Some((rt.name.as_str(), None))
+        );
+        // A catalog that gives the image a digest the layout does not hold; one naming another image.
+        assert!(image_of(&[held("x", &d('3'), Some(catalog(&d('1'), &d('e'))))], &bazzite).0.is_none());
+        assert!(image_of(&[bluefin.clone(), rt.clone()], &bazzite).0.is_none());
+        // A catalog that cannot be read: passed over, said why.
+        let broken = held("broken", &d('2'), Some(b"{".to_vec()));
+        let v2 = held("v2", &d('2'), Some(br#"{"version":2}"#.to_vec()));
+        let three = [broken, v2, old.clone()];
+        let (got, bad) = image_of(&three, &bazzite);
+        assert_eq!(got.unwrap().0.name, "bazzite-old");
+        assert_eq!(
+            bad,
+            [
+                "psboot/images/broken/catalog.json: the catalog is not JSON",
+                "psboot/images/v2/catalog.json: catalog version 2, this reads version 3"
+            ]
+        );
+    }
+
+    #[test]
+    fn held_and_earlier_copies() {
+        let bazzite = format!("{O}bazzite:stable");
+        let old = held("bazzite-old", &d('1'), Some(catalog(&d('1'), &d('e'))));
+        let older = held("bazzite-older", &d('0'), Some(catalog(&d('0'), &d('e'))));
+        let new = held("bazzite-new", &d('2'), Some(catalog(&d('2'), &d('f'))));
+        let skopeo = held("mine", &d('2'), None);
+        let bluefin = held("bluefin", &d('b'), Some(catalog(&d('1'), &d('e'))));
+        assert_eq!(super::held(&[skopeo.clone(), new.clone()], &bazzite, &d('2')), Some(("bazzite-new", false)));
+        assert_eq!(super::held(&[skopeo.clone(), old.clone()], &bazzite, &d('2')), Some(("mine", true)));
+        assert_eq!(super::held(&[old.clone(), bluefin.clone()], &bazzite, &d('2')), None);
+        // A layout whose catalog gives another image the digest is not the image's.
+        assert_eq!(
+            super::held(std::slice::from_ref(&bluefin), &format!("{O}bluefin:lts"), &d('b')),
+            Some(("bluefin", false))
+        );
+        assert_eq!(super::held(std::slice::from_ref(&bluefin), &bazzite, &d('b')), None);
+        let all = [new.clone(), old.clone(), older.clone(), skopeo.clone(), bluefin.clone()];
+        assert_eq!(earlier(&all, &bazzite, &d('2')), ["bazzite-old", "bazzite-older"]);
+        assert_eq!(earlier(&all, &bazzite, &d('1')), ["bazzite-new", "bazzite-older"]);
+        // By its reference only, not an alias; another image's layout is never one.
+        assert!(earlier(&all, &format!("{O}bazzite:latest"), &d('2')).is_empty());
+        assert!(earlier(&all, &format!("{O}bluefin:lts"), &d('9')).iter().all(|n| *n == "bluefin"));
+    }
+
+    #[test]
+    fn runtimes_no_catalog_names() {
+        let e = "runtime-eeeeeeeeeeee";
+        let image = held("bazzite", &d('1'), Some(catalog(&d('1'), &d('e'))));
+        let layouts = [
+            image.clone(),
+            held(e, &d('e'), None),
+            held("runtime-ffffffffffff", &d('f'), None),
+            held("my-runtime", &d('f'), None),
+            held("runtime-f", &d('f'), None),
+        ];
+        assert_eq!(unused_runtimes(&layouts), Ok(vec!["runtime-ffffffffffff"]));
+        assert_eq!(unused_runtimes(&layouts[1..]), Ok(vec![e, "runtime-ffffffffffff"]));
+        let broken = held("broken", &d('2'), Some(b"{".to_vec()));
+        assert!(unused_runtimes(&[broken, held(e, &d('e'), None)]).is_err());
+    }
 }
