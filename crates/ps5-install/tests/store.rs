@@ -2,7 +2,8 @@
 //! layouts the lookup takes, nothing fetched twice, two images by two catalogs, the same image again by a newer one
 //! (what it shares moved, the earlier copy and a runtime no catalog names removed), a file FAT cannot hold refused
 //! before any download. Then, as root (`cargo test -- --include-ignored`), on an ext4 loop disk standing in for a USB drive: an
-//! install from it with no registry to reach, a bad copy refused, a blank drive with a store not erased.
+//! install from it with no registry to reach, a bad copy refused, a blank drive with a store not erased; and a loop disk
+//! named as psboot's "Install Linux…" names a USB drive.
 
 use psboot_install::store::pick;
 use psboot_registry::store::{self as st, Store};
@@ -451,4 +452,56 @@ fn nothing_written_before_the_image_is_found() {
     assert!(out.contains("it is erased once the image and the runtime are found"), "{out}");
     assert!(out.contains("it is in no image store either") && !out.contains("erasing in"), "{out}");
     unchanged();
+}
+
+/// The settings psboot's "Install Linux…" writes for a USB drive, by its kernel name and size, followed with the
+/// network psboot has (`--settings`, `--net`): a loop disk standing in for the drive is found by its name, to be
+/// erased once the image is found, and nothing is written before; another size, or a disk that is no USB drive, is
+/// refused.
+#[test]
+#[ignore = "needs root"]
+fn the_menus_settings_for_a_usb_drive() {
+    let w = Work::new("ps5-install-menu");
+    let size: u64 = (5 << 30) + (3 << 20);
+    sized(&w.p("usb.img"), size);
+    let file = fs::OpenOptions::new().write(true).open(w.p("usb.img")).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &layer(4096), 500 << 20).unwrap();
+    cmd(&w.0, "cp", &["--sparse=always", "usb.img", "usb.img.was"]);
+    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "usb.img"]).trim().to_string());
+    let name = usb.0.trim_start_matches("/dev/").to_string();
+    let auto = |bytes: u64, usb_drives: &str| {
+        let conf =
+            format!("image={IMAGE}\nfilesystem=ext4\nbackend=ostree\ntarget=usb\ndrive={name}\ndrive_size={bytes}\n");
+        fs::write(w.p("menu.conf"), conf).unwrap();
+        let mut c = Command::new("unshare");
+        c.args(["--net", BIN, "auto", "LABEL=ps5root", "--settings", "menu.conf", "--net", "lo"]).current_dir(&w.0);
+        c.envs([
+            ("PSBOOT_REGISTRY", "http://127.0.0.1:1"),
+            ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/ps5-install-runtime:1"),
+            ("PSBOOT_INSTALL_USB", usb_drives),
+        ]);
+        let o = c.output().unwrap();
+        let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+        eprint!("{out}");
+        cmd(&w.0, "cmp", &["usb.img", "usb.img.was"]);
+        (o.status.code(), out)
+    };
+
+    eprintln!("=== the drive by its name and size: to be erased, nothing written before the image is found ===");
+    let (code, out) = auto(size, &name);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains(&format!("the USB drive the menu named: {}", usb.0)), "{out}");
+    assert!(out.contains("is erased and partitioned once the image and the runtime are found"), "{out}");
+    assert!(out.contains("it is in no image store either") && !out.contains("partitioning"), "{out}");
+
+    eprintln!("=== another size: another drive ===");
+    let (code, out) = auto(size + 512, &name);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains(&format!("{name} has {size} bytes, not {}: another drive than the one chosen", size + 512)));
+
+    eprintln!("=== not a USB drive ===");
+    let (code, out) = auto(size, "");
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains(&format!("{name} is not a USB drive of {size} bytes")), "{out}");
 }

@@ -241,12 +241,16 @@ fn kernel_parts(disk: &str, sector: u64, table: &[Entry], data: bool) -> Res {
     Ok(())
 }
 
+fn sector_of(disk: &str) -> u64 {
+    sysfs(disk, "queue/logical_block_size").and_then(|s| s.parse().ok()).unwrap_or(512u64)
+}
+
 /// The USB drive of `size` bytes, with a GPT of a FAT named ps5boot and a root named ps5root: as it is when it
 /// has them, else one that [`partition`] erases and partitions so, with a data partition of `data` bytes at its end
 /// unless that is 0. Writes nothing.
 fn by_size(size: u64, data: u64) -> Res<Drive> {
     let disk = chosen(size)?;
-    let sector = sysfs(&disk, "queue/logical_block_size").and_then(|s| s.parse().ok()).unwrap_or(512u64);
+    let sector = sector_of(&disk);
     let table = gpt::table(Path::new(&disk), sector);
     if let (Some(root), Some(fat)) = (in_table(&table, USB_ROOT), in_table(&table, USB_FAT)) {
         log(&format!("{disk} has a {USB_FAT} and a {USB_ROOT} partition already"));
@@ -260,6 +264,23 @@ fn by_size(size: u64, data: u64) -> Res<Drive> {
         return Ok(Drive { part, fat, data: None, blank: None, disk });
     }
     log(&format!("the USB drive the payload named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
+    to_erase(disk, size, sector, data)
+}
+
+/// The USB drive a menu named by its kernel name and size (the settings' drive=), which [`partition`] erases and
+/// partitions whatever is on it, with a data partition of `data` bytes at its end unless that is 0. Writes nothing.
+fn by_name(name: &str, size: u64, data: u64) -> Res<Drive> {
+    let (sys, also) = (&config().sys_block, &config().usb);
+    if !usb_disks(sys, also).contains(&(name.to_string(), size)) {
+        return Err(format!("{name} is not a USB drive of {size} bytes; not changing it"));
+    }
+    let disk = format!("/dev/{name}");
+    log(&format!("the USB drive the menu named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
+    to_erase(disk, size, sector_of(name), data)
+}
+
+/// `disk`, to be erased and partitioned: not one with an image store, nor one too small.
+fn to_erase(disk: String, size: u64, sector: u64, data: u64) -> Res<Drive> {
     if let Some(p) = psboot_install::store::on_disk(&disk) {
         return Err(format!(
             "{disk} holds an image store on {p} (psboot/images): erasing the drive would lose it; not changing it. \
@@ -335,16 +356,23 @@ fn ready(s: &Drive) -> Res {
 }
 
 /// The USB drive the payload emptied, found by `find`: by its root's partition name, or, with a size, the drive the
-/// payload named, with a data partition of `data` bytes when `prepare` partitions it.
+/// payload named, or by its kernel name too, the drive a menu named; with a data partition of `data` bytes when
+/// `prepare` partitions it.
 pub struct Usb {
     size: Option<u64>,
+    name: Option<String>,
     data: u64,
     drive: Option<Drive>,
 }
 
 impl Usb {
     pub fn new(size: Option<u64>, data: u64) -> Usb {
-        Usb { size, data, drive: None }
+        Usb { size, name: None, data, drive: None }
+    }
+
+    /// The drive `name` of `size` bytes, erased whatever is on it.
+    pub fn named(name: &str, size: u64, data: u64) -> Usb {
+        Usb { size: Some(size), name: Some(name.into()), data, drive: None }
     }
 
     fn drive(&self) -> Res<&Drive> {
@@ -358,9 +386,10 @@ impl Target for Usb {
     }
 
     fn find(&mut self, _image: &str, _root: &Root) -> Res {
-        let s = match self.size {
-            Some(size) => by_size(size, self.data)?,
-            None => find()?,
+        let s = match (&self.name, self.size) {
+            (Some(name), Some(size)) => by_name(name, size, self.data)?,
+            (_, Some(size)) => by_size(size, self.data)?,
+            _ => find()?,
         };
         if s.blank.is_none() {
             ready(&s)?;

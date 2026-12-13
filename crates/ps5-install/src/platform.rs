@@ -8,7 +8,7 @@ use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME};
 use psboot_images::settings::{self, get};
 use psboot_install::Res;
 use psboot_install::platform::{Drive, Names, Platform};
-use psboot_install::target::Target;
+use psboot_install::target::{self, Target};
 use std::fs;
 use std::path::Path;
 
@@ -37,13 +37,26 @@ impl Platform for Ps5 {
     }
 
     /// The M.2 SSD, or with target=usb the USB drive, with usb_size=<bytes> the one of that size, partitioned when
-    /// it is not yet. Never a default: the M.2 SSD is erased when it has no Linux yet.
+    /// it is not yet; with drive= and drive_size= (a menu's) that drive, the M.2 SSD or a USB drive erased and
+    /// partitioned. Never a default: the M.2 SSD is erased when it has no Linux yet.
     fn target(&self, conf: &str) -> Res<Box<dyn Target>> {
+        let named = target::named(conf)?;
         match get(conf, settings::TARGET) {
-            Some("m2") => Ok(Box::new(M2::new(Fat::None))),
+            Some("m2") => {
+                if let Some(d) = named.filter(|d| crate::m2::disk_path().as_ref() != Ok(d)) {
+                    return Err(format!("{d} is not the M.2 SSD; not changing it"));
+                }
+                Ok(Box::new(M2::new(Fat::None)))
+            }
             Some("usb") => {
-                let size = settings::usb_size(conf)?;
-                Ok(Box::new(Usb::new(size, settings::usb_data_gib(conf)? << 30)))
+                let (size, data) = (settings::usb_size(conf)?, settings::usb_data_gib(conf)? << 30);
+                match settings::drive(conf)? {
+                    Some((_, bytes)) if size.is_some_and(|s| s != bytes) => {
+                        Err(format!("{}= and {}= name two sizes", settings::USB_SIZE, settings::DRIVE_SIZE))
+                    }
+                    Some((name, bytes)) => Ok(Box::new(Usb::named(name, bytes, data))),
+                    None => Ok(Box::new(Usb::new(size, data))),
+                }
             }
             t => Err(format!(
                 "the installer settings have target={}, not target=m2 or target=usb; update the payload and get the \
@@ -81,6 +94,7 @@ mod tests {
 
     #[test]
     fn the_target_is_named() {
+        psboot_install::platform::set(&PS5);
         let name = |conf: &str| PS5.target(conf).map(|d| d.name());
         assert_eq!(name("image=x\ntarget=m2\n"), Ok(M2_ROOT));
         assert_eq!(name("image=x\ntarget=usb\n"), Ok(USB_ROOT));
@@ -88,6 +102,11 @@ mod tests {
         assert_eq!(name("target=usb\nusb_size=32G\n"), Err("usb_size=32G: not a size in bytes".into()));
         assert_eq!(name("target=usb\nusb_size=1\nusb_data_gib=64\n"), Ok(USB_ROOT));
         assert_eq!(name("target=usb\nusb_data_gib=6.5\n"), Err("usb_data_gib=6.5: not a number".into()));
+        assert_eq!(name("target=usb\ndrive=sda\n"), Err("drive=sda without drive_size=".into()));
+        assert_eq!(name("target=usb\ndrive=../x\ndrive_size=1\n"), Err("drive ../x: a disk's name, as sda".into()));
+        assert!(
+            name("target=usb\ndrive=psboot-none\ndrive_size=1\n").is_err_and(|e| e.starts_with("no disk psboot-none"))
+        );
         for conf in ["image=x\n", "image=x\ntarget=\n", "image=x\ntarget=M2\n", "target=sda\n"] {
             assert!(name(conf).is_err_and(|e| e.contains("update the payload")), "{conf}");
         }

@@ -34,6 +34,8 @@ Options:
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
   --to DRIVE                    store: where the image store is
   --catalog URL                 store: the catalog to read (default: the image list's)
+  --settings FILE               auto: the settings to follow (default: the loader's, at the initramfs' root)
+  --net IFACE                   auto: the network is up on IFACE already (a loader's menu): no Wi-Fi or DHCP
   Images and runtimes in image stores on other drives are installed from there.
   Roots come from the image list's runtime.
   -h, --help                    show this";
@@ -52,6 +54,8 @@ struct Args {
     disk: Option<String>,
     to: Option<String>,
     catalog: Option<String>,
+    settings: Option<String>,
+    net: Option<String>,
     words: Vec<String>,
 }
 
@@ -81,6 +85,8 @@ impl Args {
                 "--disk" => a.disk = Some(value()?),
                 "--to" => a.to = Some(value()?),
                 "--catalog" => a.catalog = Some(value()?),
+                "--settings" => a.settings = Some(value()?),
+                "--net" => a.net = Some(value()?),
                 "--" => {
                     a.words.extend(argv);
                     break;
@@ -117,6 +123,8 @@ fn main() {
     }
     let mut c = config::Config::from_env();
     c.disk = a.disk.clone().or(c.disk);
+    c.settings = a.settings.clone().map_or(c.settings, Into::into);
+    c.net = a.net.clone().or(c.net);
     config::set(c);
     let (yes, dry, label) = (a.yes, a.dry, a.label.as_deref().unwrap_or(M2_ROOT));
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -197,6 +205,8 @@ mod tests {
             (vec!["install".into(), "img".into()], Some("x"), "btrfs", true)
         );
         assert_eq!(p(&["--", "-x"]).unwrap().words, ["-x"]);
+        let a = p(&["auto", "LABEL=ps5root", "--settings", "/run/x.conf", "--net=eth0"]).unwrap();
+        assert_eq!((a.settings.as_deref(), a.net.as_deref()), (Some("/run/x.conf"), Some("eth0")));
         assert_eq!(p(&["-y", "method", "migrate", "--finish"]).unwrap().words, ["method", "migrate", "--finish"]);
         assert_eq!(p(&["install", "--frobnicate"]).err().as_deref(), Some("unknown option --frobnicate"));
         assert_eq!(p(&["install", "--label"]).err().as_deref(), Some("--label needs a value"));
