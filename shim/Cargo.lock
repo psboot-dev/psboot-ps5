@@ -12,4 +12,4 @@ dependencies = [
 [[package]]
 name = "uboot-shim"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#4a380f7f4de76fcde450c49a96396889a6ea0fd1"
+source = "git+https://github.com/psboot-dev/psboot#a5085ca112c3a04e5b7a1e067cc4868890e83eda"
