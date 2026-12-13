@@ -12,7 +12,7 @@ installer and the payload that starts it all. Images come from an image list, su
 | `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's root, the disk image, stage-1's `auto`; a library an image list's installer builds on |
 | `crates/ps5-registry` | pulls disk images, boot files and runtimes from an OCI registry |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
-| `kernel/` | psboot's kernel: ps5-linux-patches with `kernel/patches` and `kernel/psboot.config` |
+| `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches`), which an image list's PS5 kernel starts from too; psboot's kernel is it with `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 | `rootfs/` | the units and udev rules an OS image needs for stage-1, `ps5boot` and `ps5-install`, in `rootfs.tar` |
@@ -28,7 +28,7 @@ CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commi
 `bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
 installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install`, `psbootctl`,
 `ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them) and `rootfs.tar`.
-An image list's OS kernel is its own; psboot's needs nothing from it.
+An image list's OS kernel is its own build of the same source; psboot's needs nothing from it.
 
 An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in
 `/usr/libexec/ps5/`, `ps5-install` and `psbootctl` in `/usr/bin/`, `rootfs/`, and psboot's units for `psbootctl`

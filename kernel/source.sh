@@ -1,0 +1,56 @@
+#!/bin/bash
+# Usage: kernel/source.sh <dir>
+# The PS5 kernel source, which psboot's kernel (kernel/build.sh) and an image list's PS5 kernels start from:
+# <dir>/linux is Linux at linux.rev with ps5-linux-patches (ps5-linux-patches.rev) and kernel/patches applied, the
+# patches' .config its .config; beside it <dir>/patches and <dir>/ps5-linux-image (the kernel-builder, at
+# ps5-linux-image.rev, whose build_image.sh must name the same patches). A tag that no longer names the commit
+# beside it fails. PATCHES_REF=<ref>: other patches for the same Linux. UPSTREAM_REF, UPSTREAM_REPO, PATCHES_REPO,
+# LINUX_REPO.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+W="$(mkdir -p "$1" && cd "$1" && pwd)"
+
+UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/ps5-linux/ps5-linux-image.git}"
+[ -n "${UPSTREAM_REF:-}" ] || read -r UPSTREAM_REF < "$HERE/ps5-linux-image.rev"
+PATCHES_REPO="${PATCHES_REPO:-https://github.com/ps5-linux/ps5-linux-patches.git}"
+LINUX_REPO="${LINUX_REPO:-https://github.com/gregkh/linux.git}"
+
+fetch() { # <url> <ref> <dir>
+    rm -rf "$3"
+    git init -q "$3"
+    git -C "$3" fetch -q --depth 1 "$1" "$2"
+    git -C "$3" -c advice.detachedHead=false checkout -q FETCH_HEAD
+}
+# clone_rev <url> <rev file> <dir>: the file's tag ("<tag> <commit>"), checked against the commit next to it.
+clone_rev() {
+    local tag commit
+    read -r tag commit < "$2"
+    rm -rf "$3"
+    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$1" "$3"
+    [ "$(git -C "$3" rev-parse HEAD)" = "$commit" ] || { echo "$1 $tag is not $commit" >&2; exit 1; }
+}
+
+echo "=== ps5-linux-image $UPSTREAM_REF ==="
+fetch "$UPSTREAM_REPO" "$UPSTREAM_REF" "$W/ps5-linux-image"
+read -r PATCHES_TAG _ < "$HERE/ps5-linux-patches.rev"
+echo "=== ps5-linux-patches ${PATCHES_REF:-$PATCHES_TAG} ==="
+if [ -n "${PATCHES_REF:-}" ]; then
+    fetch "$PATCHES_REPO" "$PATCHES_REF" "$W/patches"
+else
+    upstream="$(sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p' "$W/ps5-linux-image/build_image.sh")"
+    [ "$upstream" = "$PATCHES_TAG" ] ||
+        { echo "ps5-linux-image $UPSTREAM_REF builds $upstream, ps5-linux-patches.rev is $PATCHES_TAG" >&2; exit 1; }
+    clone_rev "$PATCHES_REPO" "$HERE/ps5-linux-patches.rev" "$W/patches"
+fi
+read -r LINUX_TAG _ < "$HERE/linux.rev"
+want="v$(sed -nE 's/^# Linux\/[^ ]+ ([0-9]+\.[0-9]+(\.[0-9]+)?) .*/\1/p' "$W/patches/.config" | head -1)"
+[ "$want" = "$LINUX_TAG" ] || { echo "the patches are for linux $want, linux.rev is $LINUX_TAG" >&2; exit 1; }
+
+echo "=== linux $LINUX_TAG ==="
+clone_rev "$LINUX_REPO" "$HERE/linux.rev" "$W/linux"
+for p in "$W"/patches/*.patch "$HERE"/patches/*.patch; do
+    echo "applying $(basename "$p")"
+    git -C "$W/linux" apply --exclude=Makefile "$p"
+done
+cp "$W/patches/.config" "$W/linux/.config"
