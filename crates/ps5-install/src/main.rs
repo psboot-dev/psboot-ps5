@@ -20,7 +20,7 @@ Usage:
   ps5-install install [IMAGE]    install IMAGE (default: the image this install follows) and boot from the SSD
   ps5-install method ARGS...     the image list's own commands, in its runtime (see the list's README);
                                  --target m2|usb in ARGS names the drive
-  ps5-install store IMAGE --to DRIVE
+  ps5-install store IMAGE --to DRIVE [--live]
                                  store IMAGE and the installer runtime, by the catalog's digests, in the image
                                  store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the directory
                                  one is mounted on, for an install without the network
@@ -34,6 +34,8 @@ Options:
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
   --to DRIVE                    store: where the image store is
   --catalog URL                 store: the catalog to read (default: the image list's)
+  --live                        store: and IMAGE's live files beside it, for psboot's Try Linux… to boot it
+                                from the drive without installing it
   --settings FILE               auto: the settings to follow (default: the loader's, at the initramfs' root)
   --net IFACE                   auto: the network is up on IFACE already (a loader's menu): no Wi-Fi or DHCP
   Images and runtimes in image stores on other drives are installed from there.
@@ -56,6 +58,7 @@ struct Args {
     catalog: Option<String>,
     settings: Option<String>,
     net: Option<String>,
+    live: bool,
     words: Vec<String>,
 }
 
@@ -78,6 +81,7 @@ impl Args {
             match name {
                 "-y" | "--yes" => a.yes = switch()?,
                 "--dry-run" => a.dry = switch()?,
+                "--live" => a.live = switch()?,
                 "-h" | "--help" => a.help = switch()?,
                 "--filesystem" => a.fs = value()?,
                 "--label" => a.label = Some(value()?),
@@ -136,7 +140,7 @@ fn main() {
         }
         // Root only for a partition, which it mounts.
         ["store", image] => match &a.to {
-            Some(to) => store::command(image, to, a.catalog.as_deref()),
+            Some(to) => store::command(image, to, a.catalog.as_deref(), a.live),
             None => usage_error("store needs --to DRIVE"),
         },
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
@@ -211,5 +215,7 @@ mod tests {
         assert_eq!(p(&["install", "--frobnicate"]).err().as_deref(), Some("unknown option --frobnicate"));
         assert_eq!(p(&["install", "--label"]).err().as_deref(), Some("--label needs a value"));
         assert_eq!(p(&["install", "--yes=1"]).err().as_deref(), Some("--yes takes no value"));
+        let a = p(&["store", "img", "--to", "/dev/sdb1", "--live"]).unwrap();
+        assert_eq!((a.words, a.to.as_deref(), a.live), (vec!["store".into(), "img".into()], Some("/dev/sdb1"), true));
     }
 }
