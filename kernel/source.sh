@@ -23,11 +23,12 @@ fetch() { # <url> <ref> <dir>
     git -C "$3" -c advice.detachedHead=false checkout -q FETCH_HEAD
 }
 # clone_rev <url> <rev file> <dir>: the file's tag ("<tag> <commit>"), checked against the commit next to it.
+# Fetched, not cloned with --branch, which warns that an annotated tag is not a commit. The tag stays: Linux's
+# setlocalversion adds a + to the release of a tree that is not at its version's tag.
 clone_rev() {
     local tag commit
     read -r tag commit < "$2"
-    rm -rf "$3"
-    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$1" "$3"
+    fetch "$1" "refs/tags/$tag:refs/tags/$tag" "$3"
     [ "$(git -C "$3" rev-parse HEAD)" = "$commit" ] || { echo "$1 $tag is not $commit" >&2; exit 1; }
 }
 
