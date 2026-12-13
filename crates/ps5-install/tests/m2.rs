@@ -1,6 +1,8 @@
 //! ps5-install on files: init's GPT against the PS5 kernel's checks, a
-//! blank drive refused; install from the stand-in registry, with and without
-//! a FAT. Mounts, so: sudo, `cargo test -- --include-ignored`.
+//! blank drive refused; install through a stand-in runtime from the
+//! stand-in registry, with and without a FAT; a blank USB drive picked by its
+//! size, partitioned and installed. Mounts, so: sudo,
+//! `cargo test -- --include-ignored`.
 
 use ps5_platform::DEFAULT_CMDLINE;
 use ps5_platform::gpt::{self, crc32, le};
@@ -109,28 +111,18 @@ fn m2() {
     );
     assert_eq!((t[1].n, t[1].kind.as_str(), t[1].name.as_str()), (2, ps5_platform::gpt::ESP, "ps5esp-m2"));
 
-    eprintln!("=== install ===");
-    // Like disk/make-disk.sh: p2 "ps5boot" 1..4 MiB, p1 "ps5root" from 4 MiB with a BLS entry.
-    sized(&p("disk.img"), 69 << 20);
-    pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
-    fs::create_dir_all(p("tree/boot/loader.0/entries")).unwrap();
-    std::os::unix::fs::symlink("loader.0", p("tree/boot/loader")).unwrap();
-    fs::write(
-        p("tree/boot/loader.0/entries/ostree-1.conf"),
-        "title Test\nversion 1\noptions root=LABEL=ps5root rw console=tty0 ostree=/ostree/boot.1/default/x/0\n",
-    )
-    .unwrap();
+    eprintln!("=== install: ext4 on ostree too through the runtime's method ===");
+    // The image: a tree with its psboot, for the FAT partition, which the stand-in method copies into the root.
     let data = random(20 * MIB);
-    fs::write(p("tree/data"), &data).unwrap();
-    // The image's psboot, for the FAT partition.
     fs::create_dir_all(p("tree/usr/lib/psboot")).unwrap();
+    fs::write(p("tree/data"), &data).unwrap();
     fs::write(p("tree/usr/lib/psboot/psboot.efi"), "new-psboot\n").unwrap();
     fs::write(p("tree/usr/lib/psboot/uboot-shim"), "new-shim\n").unwrap();
-    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
-    write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
-    let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
-
+    let reg = Registry::start(runtime(&w), None);
     sized(&p("part.img"), 200 << 20);
+    pipe(&w.0, "sfdisk", &["--quiet", "part.img"], b"label: gpt\ntype=linux, name=ps5root-m2\n");
+    let dev = Loop::new(&w, "part.img");
+    let part = dev.part(1);
     fs::create_dir_all(p("efi")).unwrap();
     // A FAT from before UEFI: the kernel and stage-1.
     fs::write(p("efi/bzImage"), "old-kernel\n").unwrap();
@@ -138,23 +130,22 @@ fn m2() {
     fs::write(p("efi/cmdline.txt"), "root=LABEL=ps5root rw psboot.root=LABEL=other console=tty0\r\n").unwrap();
     let image = "ghcr.io/test/ps5-test:latest";
     let r = reg.url.as_str();
-    let env = |part, efi| vec![("PS5_REGISTRY", r), ("PS5_INSTALL_PART", part), ("PS5_INSTALL_EFI", efi)];
-    let full = env("part.img", "efi");
-    assert!(run(&w, &full, &["install", image, "--yes"]));
-    assert!(!reg.with(|s| s.cut), "the download was not cut");
-    assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5root-m2");
-    assert_ne!(blkid(&w, "UUID", "part.img"), blkid(&w, "UUID", "root.ext4"));
-    let sb = cmd(&w.0, "dumpe2fs", &["-h", "part.img"]);
-    let field = |k: &str| -> u64 {
-        sb.lines().find_map(|l| l.strip_prefix(k)).unwrap().trim_start_matches(':').trim().parse().unwrap()
+    let env = |efi| {
+        vec![
+            ("PS5_REGISTRY", r),
+            ("PS5_INSTALL_RUNTIME", RUNTIME),
+            ("PS5_INSTALL_PART", part.as_str()),
+            ("PS5_INSTALL_EFI", efi),
+        ]
     };
-    assert_eq!(field("Block count") * field("Block size"), 200 << 20);
-    let entry = cmd(&w.0, "debugfs", &["-R", "cat /boot/loader/entries/ostree-1.conf", "part.img"]);
-    assert!(
-        entry.lines().any(|l| l == "options root=LABEL=ps5root-m2 rw console=tty0 ostree=/ostree/boot.1/default/x/0"),
-        "{entry}"
-    );
-    assert!(pipe(&w.0, "debugfs", &["-R", "cat /data", "part.img"], b"") == data);
+    let (ok, out) = output(&w, &env("efi"), &["install", image, "--yes"]);
+    assert!(ok);
+    let args =
+        format!("method: install --image {image} --part {part} --filesystem ext4 --backend ostree --label ps5root-m2");
+    assert!(out.lines().any(|l| l == args), "{args}");
+    assert!(!reg.with(|s| s.cut), "the download was not cut");
+    assert_eq!(blkid(&w, "LABEL", &part), "ps5root-m2");
+    assert!(pipe(&w.0, "debugfs", &["-R", "cat /data", &part], b"") == data);
     assert_eq!(fs::read_to_string(p("efi/psboot/uboot-shim")).unwrap(), "new-shim\n");
     assert_eq!(fs::read_to_string(p("efi/bzImage")).unwrap(), "old-kernel\n", "left as it was");
     assert_eq!(fs::read_to_string(p("efi").join(UKI)).unwrap(), "new-psboot\n");
@@ -163,34 +154,66 @@ fn m2() {
         fs::read_to_string(p("efi/cmdline.txt")).unwrap(),
         "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2\n"
     );
+    assert!(!Path::new("/run/ps5-install-runtime").exists());
 
     eprintln!("=== install for stage-1's installer: no FAT partition ===");
-    sized(&p("part.img"), 200 << 20);
     let efi = |w: &Work| ["psboot/uboot-shim", UKI, "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
     let before = efi(&w);
-    reg.with(|s| s.cut = true);
-    assert!(run(&w, &env("part.img", "none"), &["install", image, "--yes", "--label", "ps5games"]));
-    assert_eq!(blkid(&w, "LABEL", "part.img"), "ps5games");
-    let entry = cmd(&w.0, "debugfs", &["-R", "cat /boot/loader/entries/ostree-1.conf", "part.img"]);
-    assert!(entry.contains("options root=LABEL=ps5games rw"), "{entry}");
+    assert!(run(&w, &env("none"), &["install", image, "--yes", "--label", "ps5games"]));
+    assert_eq!(blkid(&w, "LABEL", &part), "ps5games");
     assert!(efi(&w) == before);
-    assert!(!run(&w, &env("part.img", "none"), &["install", image, "--yes", "--label", "a b"]));
+    assert!(!run(&w, &env("none"), &["install", image, "--yes", "--label", "a b"]));
 
-    eprintln!("=== install refuses an image that does not fit ===");
-    sized(&p("small.img"), 32 << 20);
-    assert!(!run(&w, &env("small.img", "efi"), &["install", image, "--yes"]));
-
-    eprintln!("=== a download that does not match leaves no file system ===");
+    eprintln!("=== a runtime that does not match its digest: nothing run, the root as it was ===");
     let digest = reg.with(|s| std::mem::replace(&mut s.digest, format!("sha256:{}", "0".repeat(64))));
-    assert!(!run(&w, &env("part.img", "none"), &["install", image, "--yes"]));
-    assert_eq!(blkid(&w, "TYPE", "part.img"), "");
+    assert!(!run(&w, &env("none"), &["install", image, "--yes"]));
+    assert_eq!(blkid(&w, "LABEL", &part), "ps5games");
     reg.with(|s| s.digest = digest);
 
     eprintln!("=== dry run ===");
-    assert!(run(&w, &[("PS5_REGISTRY", r), ("PS5_INSTALL_PART", "/nonexistent")], &["install", image, "--dry-run"]));
+    let dry = [("PS5_REGISTRY", r), ("PS5_INSTALL_RUNTIME", RUNTIME), ("PS5_INSTALL_PART", "/nonexistent")];
+    assert!(run(&w, &dry, &["install", image, "--dry-run"]));
+    assert!(!run(&w, &dry[..1], &["install", image, "--dry-run"]), "no runtime");
 }
 
+const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
+const RUNTIME: &str = "ghcr.io/test/ps5-install-runtime:1";
+
+/// A runtime whose method makes ext4 on the root of the tree in the test's tree/, mounted on /target, as the image
+/// list's method installs an image.
+fn runtime(w: &Work) -> Vec<u8> {
+    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 1; exit 0; }\necho \"method: $*\"\n\
+                  while [ $# -gt 0 ]; do [ \"$1\" = --part ] && part=\"$2\"; shift; done\n\
+                  mke2fs -q -F -t ext4 -d /tree \"$part\" && mkdir -p /target /run/ps5-install &&\n\
+                  mount \"$part\" /target && echo /target > /run/ps5-install/tree\n";
+    standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"))
+}
+
+fn output(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
+    let o = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    eprint!("{out}");
+    (o.status.success(), out)
+}
+
+/// A loop device of a file, its partitions too.
 struct Loop(String);
+
+impl Loop {
+    fn new(w: &Work, file: &str) -> Loop {
+        Loop(cmd(&w.0, "losetup", &["-P", "--show", "-f", file]).trim().to_string())
+    }
+
+    /// Partition n, which the kernel is told of where it cannot read the table (a kernel without EFI partitions).
+    fn part(&self, n: u32) -> String {
+        let p = format!("{}p{n}", self.0);
+        if !until(3, || Path::new(&p).exists()) {
+            let _ = Command::new("partx").args(["-a", &self.0]).status();
+        }
+        assert!(until(10, || Path::new(&p).exists()), "no {p}");
+        p
+    }
+}
 
 impl Drop for Loop {
     fn drop(&mut self) {
@@ -198,47 +221,83 @@ impl Drop for Loop {
     }
 }
 
+/// The blank USB drive the payload names by its size: partitioned, installed through the runtime's method, its
+/// FAT with the image's psboot. Not one of another size, nor one of two of that size; a finished install is left
+/// alone. Then the payload's mark on its root: installed again, found by the partition's name.
 #[test]
 #[ignore = "needs root"]
 fn usb() {
     let w = Work::new("ps5-usb-test");
     let p = |rel: &str| w.p(rel);
-
-    eprintln!("=== a disk image with a deployment, written to a bigger USB drive ===");
-    sized(&p("disk.img"), 69 << 20);
-    pipe(&w.0, "sfdisk", &["--quiet", "disk.img"], b"label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n");
     let dep = "tree/ostree/deploy/default/deploy/x.0/usr/lib";
     fs::create_dir_all(p(&format!("{dep}/psboot"))).unwrap();
+    fs::create_dir_all(p("tree/ostree/deploy/default/deploy/x.0/etc")).unwrap();
     fs::write(p(&format!("{dep}/psboot/psboot.efi")), "image-psboot\n").unwrap();
     fs::write(p(&format!("{dep}/psboot/uboot-shim")), "image-shim\n").unwrap();
-    fs::create_dir_all(p("tree/boot/loader/entries")).unwrap();
-    fs::write(p("tree/boot/loader/entries/ostree-1.conf"), "title Test\noptions root=LABEL=ps5root rw\n").unwrap();
-    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "-L", "ps5root", "-d", "tree", "root.ext4", "64M"]);
-    write_at(&p("disk.img"), 4 << 20, &fs::read(p("root.ext4")).unwrap());
-    let reg = Registry::start(pipe(&w.0, "zstd", &["-q", "-T0", "-c"], &fs::read(p("disk.img")).unwrap()), None);
+    let reg = Registry::start(runtime(&w), None);
+    let size: u64 = (6 << 30) + (7 << 20);
+    sized(&p("usb.img"), size);
+    sized(&p("other.img"), size);
+    let (usb, other) = (Loop::new(&w, "usb.img"), Loop::new(&w, "other.img"));
+    let name = |l: &Loop| l.0.trim_start_matches("/dev/").to_string();
+    let blank = |file: &str| {
+        let f = File::open(p(file)).unwrap();
+        let mut b = vec![0; 2 * MIB];
+        [0, 500 << 20, size - 2 * MIB as u64].iter().all(|&at| {
+            f.read_exact_at(&mut b, at).unwrap();
+            b.iter().all(|&c| c == 0)
+        })
+    };
+    let conf = |size: u64| {
+        let c = format!(
+            "image=ghcr.io/test/ps5-test:latest\ntarget=usb\nusb_size={size}\nlabel=ps5usb\nruntime={RUNTIME}\n"
+        );
+        fs::write(p("install.conf"), c).unwrap();
+    };
+    let r = reg.url.as_str();
+    let auto = |usb_disks: &str, root: &str| {
+        let env = [
+            ("PS5_REGISTRY", r),
+            ("PS5_INSTALL_CONF", "install.conf"),
+            ("PS5_INSTALL_NET", "lo"),
+            ("PS5_INSTALL_USB", usb_disks),
+        ];
+        let done = output(&w, &env, &["auto", root]);
+        let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
+        done
+    };
 
-    fs::copy(p("disk.img"), p("usb.img")).unwrap();
-    File::options().write(true).open(p("usb.img")).unwrap().set_len(300 << 20).unwrap();
-    cmd(&w.0, "mkfs.vfat", &["-n", "BOOT", "-C", "fat.img", "3072"]);
-    write_at(&p("usb.img"), 1 << 20, &fs::read(p("fat.img")).unwrap());
-    // What the payload does before handing over to Linux.
-    let mut emptied = ps5_platform::root::PENDING.to_vec();
-    emptied.resize(MIB, 0);
-    write_at(&p("usb.img"), 4 << 20, &emptied);
-    let dev = Loop(cmd(&w.0, "losetup", &["-P", "--show", "-f", "usb.img"]).trim().to_string());
-    let (root, fat) = (format!("{}p1", dev.0), format!("{}p2", dev.0));
-    assert!(until(10, || Path::new(&root).exists()));
+    eprintln!("=== no USB drive of the size named, and two of it: refused, nothing written ===");
+    conf(size + 512);
+    let (ok, out) = auto(&name(&usb), "LABEL=ps5usb");
+    assert!(!ok && out.contains(&format!("no USB drive of {} bytes", size + 512)), "{out}");
+    conf(size);
+    let (ok, out) = auto(&format!("{},{}", name(&usb), name(&other)), "LABEL=ps5usb");
+    assert!(!ok && out.contains(&format!("2 USB drives of {size} bytes")), "{out}");
+    assert!(blank("usb.img") && blank("other.img"));
 
-    fs::write(p("install.conf"), "image=ghcr.io/test/ps5-test:latest\ntarget=usb\nlabel=ps5usb\n").unwrap();
-    let env = [("PS5_REGISTRY", reg.url.as_str()), ("PS5_INSTALL_CONF", "install.conf"), ("PS5_INSTALL_NET", "lo")];
-    let installed = run(&w, &env, &["auto", "LABEL=ps5usb"]);
-    let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
-    assert!(installed);
+    eprintln!("=== the blank USB drive: partitioned and installed ===");
+    let (ok, out) = auto(&name(&usb), "LABEL=ps5usb");
+    assert!(ok, "{out}");
+    assert!(out.contains("method: install --image ghcr.io/test/ps5-test:latest --part "), "{out}");
+    assert!(blank("other.img"));
+    let (root, fat) = (usb.part(1), usb.part(2));
+    cmd(&w.0, "sfdisk", &["--verify", &usb.0]);
+    let dump = cmd(&w.0, "sfdisk", &["--dump", &usb.0]);
+    assert!(
+        dump.lines().any(|l| l.starts_with(&format!("{root} : start=     1024000,")) && l.contains("name=\"ps5root\"")),
+        "{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| l.starts_with(&format!("{fat} : start=        2048, size=     1021952,"))
+            && l.contains("name=\"ps5boot\"")),
+        "{dump}"
+    );
     assert_eq!((blkid(&w, "TYPE", &root), blkid(&w, "LABEL", &root)), ("ext4".into(), "ps5usb".into()));
-    cmd(&w.0, "sfdisk", &["--verify", &dev.0]);
-    let size: u64 =
+    assert_eq!(blkid(&w, "TYPE", &fat), "vfat");
+    let sectors: u64 =
         fs::read_to_string(format!("/sys/class/block/{}/size", &root[5..])).unwrap().trim().parse().unwrap();
-    assert!(size * 512 > 290 << 20, "p1 is {size} sectors");
+    assert!(sectors * 512 > size - (502 << 20), "the root takes the rest of the drive: {sectors} sectors");
     let fat_file = |f: &str| cmd(&w.0, "mtype", &["-i", &fat, &format!("::{f}")]);
     assert_eq!(fat_file("psboot/uboot-shim"), "image-shim\n");
     assert_eq!(fat_file(UKI), "image-psboot\n");
@@ -246,18 +305,28 @@ fn usb() {
     assert_eq!(fat_file("cmdline.txt"), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=ps5usb\n"));
 
     eprintln!("=== a finished install is left alone ===");
-    assert!(!run(&w, &env, &["auto", "LABEL=ps5usb"]));
-    assert!(!run(&w, &env, &["auto", "LABEL=ps5root"]));
+    let (ok, out) = auto(&name(&usb), "LABEL=ps5usb");
+    assert!(!ok && out.contains("has a ext4 file system labelled 'ps5usb'; not touching it"), "{out}");
+    assert!(!auto(&name(&usb), "LABEL=ps5root").0);
+
+    eprintln!("=== the payload's mark on the root: found by its name, installed again ===");
+    let mut emptied = ps5_platform::root::PENDING.to_vec();
+    emptied.resize(MIB, 0);
+    write_at(Path::new(&root), 0, &emptied);
+    fs::write(p("install.conf"), format!("image=ghcr.io/test/ps5-test:latest\ntarget=usb\nruntime={RUNTIME}\n"))
+        .unwrap();
+    let (ok, out) = auto("", "LABEL=ps5root");
+    assert!(ok, "{out}");
+    assert_eq!(blkid(&w, "LABEL", &root), "ps5root");
 }
 
-const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
-
 #[test]
-fn pinned_disk_image() {
+fn pinned_image() {
     let w = Work::new("ps5-install-pinned");
     let reg = Registry::start(random(MIB), None);
-    let env = [("PS5_REGISTRY", reg.url.as_str()), ("PS5_INSTALL_PART", "/nonexistent")];
-    let dry = |digest: &str| run(&w, &env, &["install", &format!("ghcr.io/o/ps5-x-disk:latest@{digest}"), "--dry-run"]);
+    let env =
+        [("PS5_REGISTRY", reg.url.as_str()), ("PS5_INSTALL_RUNTIME", RUNTIME), ("PS5_INSTALL_PART", "/nonexistent")];
+    let dry = |digest: &str| run(&w, &env, &["install", &format!("ghcr.io/o/ps5-x:latest@{digest}"), "--dry-run"]);
     assert!(dry(&reg.with(|s| sha256(&s.manifest()))));
     assert!(!dry(&format!("sha256:{}", "1".repeat(64))), "a manifest that is not the digest's");
 }

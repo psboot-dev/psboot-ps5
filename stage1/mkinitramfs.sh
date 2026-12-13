@@ -148,13 +148,11 @@ install -m 0755 /shim/psbootctl "$(dirname "$1")/"
 install -m 0644 /src/stage1/ps5-modprobe.conf "$(dirname "$1")/"
 
 [ -n "${2:-}" ] || exit 0
-# The installer: stage-1 with ps5-install, e2fsprogs and its modules.
+# The installer: stage-1 with ps5-install, mkfs.vfat for the FAT of a USB drive it partitions, and its modules.
 build ps5-install
-apk add --no-cache e2fsprogs e2fsprogs-extra >/dev/null
-for b in e2fsck tune2fs resize2fs; do
-    p="$(command -v "$b")" || { echo "no $b" >&2; exit 1; }
-    copy_bin "$R" "$p"
-done
+apk add --no-cache dosfstools >/dev/null
+p="$(command -v mkfs.vfat)" || { echo "no mkfs.vfat" >&2; exit 1; }
+copy_bin "$R" "$p"
 mkdir -p "$R/usr/bin"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "$T/ps5-install" "$d/"

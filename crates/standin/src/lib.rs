@@ -1,6 +1,6 @@
-//! For the ps5-install and payload tests: a stand-in ghcr.io
-//! and helpers. The registry's first blob download stops a third of the
-//! way, as ghcr.io's blob host does.
+//! For the ps5-install and payload tests: a stand-in ghcr.io, a stand-in
+//! installer runtime and helpers. The registry's first blob download stops
+//! a third of the way, as ghcr.io's blob host does.
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -38,7 +38,7 @@ pub fn sha256(b: &[u8]) -> String {
 }
 
 impl Registry {
-    /// The disk image `blob` under any name, psboot-ps5's layers from the files in `boot`.
+    /// `blob` as the one layer of any name, psboot-ps5's layers from the files in `boot`.
     pub fn start(blob: Vec<u8>, boot: Option<PathBuf>) -> Registry {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -120,29 +120,12 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         json!({"token": "t"}).to_string().into_bytes()
     } else if !auth && !path.starts_with("/storage") {
         let name = path.strip_prefix("/v2/").and_then(|p| p.rsplit_once("/manifests/").or(p.rsplit_once("/blobs/")));
-        let name =
-            name.map(|n| n.0).or(path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")).map(|n| n.0));
+        let name = name.map(|n| n.0);
         let challenge = format!(
             "WWW-Authenticate: Bearer realm=\"{url}/token\",service=\"standin\",scope=\"repository:{}:pull\"\r\n",
             name.unwrap_or("")
         );
         return head(&mut c, "401 Unauthorized", 0, &challenge).map(drop);
-    } else if let Some((name, query)) = path.strip_prefix("/v2/").and_then(|p| p.split_once("/tags/list")) {
-        // Two to a page, as ?n=2&last=… in the Link header.
-        let all = match name {
-            n if n.contains("/ps5-fedora-") => vec!["43", "latest", "44"],
-            n if n.contains("/ps5-bluefin") => vec!["latest", "lts", "stable"],
-            _ => vec!["latest"],
-        };
-        let from = query.split_once("last=").and_then(|(_, l)| all.iter().position(|t| *t == l)).map_or(0, |i| i + 1);
-        let page = &all[from..all.len().min(from + 2)];
-        let link = match page.last() {
-            Some(l) if from + 2 < all.len() => format!("Link: </v2/{name}/tags/list?n=2&last={l}>; rel=\"next\"\r\n"),
-            _ => String::new(),
-        };
-        drop(s);
-        let body = json!({ "name": name, "tags": page }).to_string();
-        return head(&mut c, "200 OK", body.len(), &link)?.write_all(body.as_bytes());
     } else if path.contains("/psboot-ps5/manifests/") {
         s.manifests.push(path.clone());
         let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())
@@ -181,6 +164,37 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
     };
     drop(s);
     head(&mut c, "200 OK", body.len(), "")?.write_all(&body)
+}
+
+/// An installer runtime as the registry has one, a zstd tar: /bin/sh, `progs` (found on the PATH) in /usr/bin, the
+/// libraries they and `libs_of` load, `method` as its method and the directory `tree` of `w` as /tree.
+pub fn runtime(w: &Work, name: &str, method: &str, progs: &[&str], libs_of: &[&str], tree: Option<&str>) -> Vec<u8> {
+    let rt = w.p(name);
+    let found = |p: &str| cmd(&w.0, "sh", &["-c", &format!("command -v {p}")]).trim().to_string();
+    let progs: Vec<(String, String)> = progs.iter().map(|p| (found(p), format!("usr/bin/{p}"))).collect();
+    let all = progs.iter().map(|(from, _)| from.as_str()).chain(["/bin/sh"]).chain(libs_of.iter().copied());
+    for prog in all {
+        let ldd = cmd(&w.0, "ldd", &[prog]);
+        for lib in ldd.split_whitespace().filter(|p| p.starts_with('/')) {
+            let to = rt.join(lib.trim_start_matches('/'));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(lib, &to).unwrap();
+        }
+    }
+    for (from, to) in progs.iter().map(|(f, t)| (f.as_str(), t.as_str())).chain([("/bin/sh", "bin/sh")]) {
+        fs::create_dir_all(rt.join(to).parent().unwrap()).unwrap();
+        fs::copy(from, rt.join(to)).unwrap();
+    }
+    let m = rt.join("usr/libexec/ps5-install/method");
+    fs::create_dir_all(m.parent().unwrap()).unwrap();
+    fs::write(&m, method).unwrap();
+    fs::set_permissions(&m, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    if let Some(t) = tree {
+        cmd(&w.0, "cp", &["-a", t, &rt.join("tree").to_string_lossy()]);
+    }
+    let tar = w.p(&format!("{name}.tar"));
+    cmd(&w.0, "tar", &["-C", &rt.to_string_lossy(), "-cf", &tar.to_string_lossy(), "."]);
+    pipe(&w.0, "zstd", &["-q", "-c", &tar.to_string_lossy()], b"")
 }
 
 /// A scratch directory, removed afterwards unless KEEP is set.

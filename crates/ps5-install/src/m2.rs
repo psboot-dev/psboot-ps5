@@ -4,9 +4,8 @@ use crate::config::{Fat, config};
 use crate::root::{Root, image_psboot};
 use crate::target::{Target, fs_on, unfinished};
 use crate::{BLKRRPART, Dev, Res, confirm, log, mounted, open, set_root_arg, shipped_boot_files, sysfs, wait_for};
-use ps5_platform::filesystem::EXT4;
 use ps5_platform::gpt::{self, Entry, Layout};
-use ps5_platform::root::{M2_ESP, M2_ROOT, USB_ROOT};
+use ps5_platform::root::{M2_ESP, M2_ROOT};
 use ps5_platform::{cmdline, dev_name, is_ps5, part_path};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -214,7 +213,7 @@ impl Target for M2 {
             return Ok(());
         }
         match fs_on(&part) {
-            (t, l) if unfinished(t, &l) || (t == EXT4.name && l == USB_ROOT) => {
+            (t, l) if unfinished(t, &l) => {
                 log(&format!("{part} holds an install that did not finish; installing again"))
             }
             (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),

@@ -5,13 +5,11 @@ use crate::config::config;
 use crate::m2::{self, disk_path, layout, open_disk, part};
 use crate::root::image_psboot;
 use crate::runtime::{METHOD, TREE, inside_code, with_runtime};
-use crate::{Res, log, ok, shipped_boot_files, wait_for, with_mounted};
+use crate::{Res, log, shipped_boot_files, with_mounted};
+use ps5_platform::dev_name;
 use ps5_platform::gpt;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT};
-use ps5_platform::{dev_name, part_path};
 use std::fs::{self, File};
-use std::io;
-use std::os::fd::AsRawFd;
 use std::path::Path;
 
 /// What `--target` stands for: the method's arguments, and the USB drive's FAT, whose psboot goes back after the
@@ -153,75 +151,10 @@ pub fn platform(step: &[String]) -> Res {
     }
 }
 
-const BLKPG: libc::Ioctl = 0x1269;
-const BLKPG_ADD_PARTITION: i32 = 1;
-const BLKPG_DEL_PARTITION: i32 = 2;
-const BLKPG_RESIZE_PARTITION: i32 = 3;
-
-#[repr(C)]
-struct BlkpgPart {
-    start: i64,
-    length: i64,
-    pno: i32,
-    devname: [u8; 64],
-    volname: [u8; 64],
-}
-
-#[repr(C)]
-struct BlkpgArg {
-    op: i32,
-    flags: i32,
-    datalen: i32,
-    data: *mut BlkpgPart,
-}
-
-/// The kernel's partitions n, first..=last (LBA), as the table now says. The
-/// PS5 kernel re-reads the SSD's table when the writer closes it; others
-/// (a test's loop disk) cannot read it, so BLKPG tells them.
+/// The M.2 SSD's partitions n, first..=last (LBA), as its table now says: the PS5 kernel re-reads the table when
+/// the writer closes the SSD, others (a test's loop disk) cannot read it.
 fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
-    let disk = disk_path()?;
-    ok("udevadm", &["settle", "--timeout=10"]);
-    let name = dev_name(&disk).ok_or_else(|| format!("{disk}: no such device"))?;
-    let now = |n: u32| -> Option<(u64, u64)> {
-        let p = part_path(&format!("/sys/class/block/{name}"), n);
-        let v = |f: &str| fs::read_to_string(format!("{p}/{f}")).ok()?.trim().parse::<u64>().ok();
-        Some((v("start")?, v("size")?))
-    };
-    let f = File::open(&disk).map_err(|e| format!("{disk}: {e}"))?;
-    for &(n, first, last) in parts {
-        let want = (first, last - first + 1);
-        let have = now(n);
-        if have == Some(want) {
-            continue;
-        }
-        let mut p = BlkpgPart {
-            start: (first * 512) as i64,
-            length: (want.1 * 512) as i64,
-            pno: n as i32,
-            devname: [0; 64],
-            volname: [0; 64],
-        };
-        let mut call = |op: i32| {
-            let a = BlkpgArg { op, flags: 0, datalen: size_of::<BlkpgPart>() as i32, data: &mut p };
-            unsafe { libc::ioctl(f.as_raw_fd(), BLKPG, &a) }
-        };
-        let r = match have {
-            Some((s, _)) if s == first => call(BLKPG_RESIZE_PARTITION),
-            Some(_) => {
-                call(BLKPG_DEL_PARTITION);
-                call(BLKPG_ADD_PARTITION)
-            }
-            None => call(BLKPG_ADD_PARTITION),
-        };
-        let path = part(n)?;
-        if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&path).exists()) {
-            return Err(format!(
-                "the kernel did not take partition {n} as LBA {first}..{last}: {}; boot again and run convert again",
-                io::Error::last_os_error()
-            ));
-        }
-    }
-    Ok(())
+    crate::blkpg::kernel_parts(&disk_path()?, 512, parts).map_err(|e| format!("{e}; boot again and run convert again"))
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
-//! The installer stage-1 runs (README): the M.2 SSD, or with target=usb
-//! the USB drive. Exit 2: no network, stage-1 reboots.
+//! The installer stage-1 runs (README): the M.2 SSD, or with target=usb the USB drive, with usb_size=<bytes> the
+//! one of that size, partitioned when it is not yet. Exit 2: no network, stage-1 reboots.
 use crate::config::{Fat, config};
 use crate::m2::M2;
 use crate::net::{ADDR, network, write_private};
@@ -9,7 +9,7 @@ use crate::usb::Usb;
 use crate::{Res, log, me};
 use ps5_platform::conf::{get, on};
 use ps5_platform::root::CONNECTION;
-use ps5_registry::{disk, find_layer};
+use ps5_registry::find_layer;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -109,9 +109,7 @@ pub fn run(root: &str) -> Res {
         }
     }
     if dry {
-        let found = disk(image)
-            .and_then(|d| find_layer(&d))
-            .and_then(|_| if r.via_runtime() { find_runtime(&r) } else { Ok(()) });
+        let found = find_layer(image).and_then(|_| find_runtime(&r));
         if let Err(e) = found {
             offline(&format!("dryrun: could not look {image} up on ghcr.io: {e}"));
         }
@@ -127,7 +125,11 @@ pub fn run(root: &str) -> Res {
 fn destination(conf: &str) -> Res<Box<dyn Target>> {
     match get(conf, "target") {
         Some("m2") => Ok(Box::new(M2::new(Fat::None))),
-        Some("usb") => Ok(Box::new(Usb::default())),
+        Some("usb") => {
+            let size =
+                get(conf, "usb_size").map(|s| s.parse().map_err(|_| format!("usb_size={s}: not a size in bytes")));
+            Ok(Box::new(Usb::new(size.transpose()?)))
+        }
         t => Err(format!(
             "the installer settings have target={}, not target=m2 or target=usb; update the payload and get the \
              installer again",
@@ -390,6 +392,8 @@ mod tests {
         let name = |conf: &str| destination(conf).map(|d| d.name());
         assert_eq!(name("image=x\ntarget=m2\n"), Ok(M2_ROOT));
         assert_eq!(name("image=x\ntarget=usb\n"), Ok(USB_ROOT));
+        assert_eq!(name("image=x\ntarget=usb\nusb_size=32017047552\n"), Ok(USB_ROOT));
+        assert_eq!(name("target=usb\nusb_size=32G\n"), Err("usb_size=32G: not a size in bytes".into()));
         for conf in ["image=x\n", "image=x\ntarget=\n", "image=x\ntarget=M2\n", "target=sda\n"] {
             assert!(name(conf).is_err_and(|e| e.contains("update the payload")), "{conf}");
         }

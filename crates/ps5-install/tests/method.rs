@@ -3,33 +3,14 @@
 //! Chroots, so: sudo, `cargo test -- --include-ignored`.
 
 use standin::*;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 
-/// A runtime with /bin/sh, the libraries it and ps5-install (the platform's copy) load, and method.
+/// A runtime with method, and ps5-install's libraries for the platform's copy.
 fn runtime(w: &Work, name: &str, method: &str) -> Vec<u8> {
-    let rt = w.p(name);
-    for prog in ["/bin/sh", BIN] {
-        let ldd = cmd(&w.0, "ldd", &[prog]);
-        let libs = ldd.split_whitespace().filter(|p| p.starts_with('/')).map(String::from);
-        for f in libs.chain(["/bin/sh".to_string()]).filter(|f| f != BIN) {
-            let to = rt.join(f.trim_start_matches('/'));
-            fs::create_dir_all(to.parent().unwrap()).unwrap();
-            fs::copy(&f, &to).unwrap();
-        }
-    }
-    let m = rt.join("usr/libexec/ps5-install/method");
-    fs::create_dir_all(m.parent().unwrap()).unwrap();
-    fs::write(&m, method).unwrap();
-    fs::set_permissions(&m, fs::Permissions::from_mode(0o755)).unwrap();
-    let tar =
-        cmd(&w.0, "tar", &["-C", &rt.to_string_lossy(), "-cf", &w.p(&format!("{name}.tar")).to_string_lossy(), "."]);
-    assert!(tar.is_empty());
-    pipe(&w.0, "zstd", &["-q", "-c", &format!("{name}.tar")], b"")
+    standin::runtime(w, name, method, &[], &[BIN], None)
 }
 
 fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {

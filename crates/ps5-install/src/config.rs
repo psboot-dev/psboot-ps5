@@ -29,12 +29,14 @@ pub struct Config {
     pub part: Option<String>,
     /// Where the boot files go.
     pub fat: Fat,
-    /// The image list's runtime, for roots the disk image does not make.
+    /// The image list's runtime, which makes the root.
     pub runtime: Option<String>,
     /// More arguments for the runtime's method, after `--`.
     pub method_args: Vec<String>,
     /// `init` without the ESP, as older versions did (the migration test).
     pub init_esp: bool,
+    /// Disks that count as USB drives besides those on a USB bus (a test's loop disks).
+    pub usb: Vec<String>,
 }
 
 /// The disk ps5-install works on, as it names it to its copy in the runtime (runtime::PLATFORM).
@@ -66,6 +68,7 @@ impl Config {
                 .or(option_env!("PS5_INSTALL_RUNTIME").filter(|r| !r.is_empty()).map(String::from)),
             method_args: v("METHOD_ARGS").map(|a| a.split_whitespace().map(String::from).collect()).unwrap_or_default(),
             init_esp: v("ESP").is_none_or(|e| e != "0"),
+            usb: v("USB").map(|u| u.split(',').map(String::from).collect()).unwrap_or_default(),
         }
     }
 }

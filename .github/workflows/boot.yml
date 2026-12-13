@@ -121,9 +121,13 @@ jobs:
         run: sudo bash tests/stage1-test.sh out/initrd.img out/test/psboot-ps5
       - name: What the installer carries runs
         env:
-          # An image whose disk image is on a registry, for the installer's dry run.
+          # An image and the runtime that installs it, on a registry, for the installer's dry run.
           TEST_IMAGE: ${{ vars.TEST_IMAGE }}
-        run: sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "${TEST_IMAGE:-ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-bazzite:latest}"
+          TEST_RUNTIME: ${{ vars.TEST_RUNTIME }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "${TEST_IMAGE:-ghcr.io/$owner/ps5-bazzite:latest}" \
+            "${TEST_RUNTIME:-ghcr.io/$owner/ps5-install-runtime:latest}"
 
   boot-ok:
     if: ${{ !cancelled() }}

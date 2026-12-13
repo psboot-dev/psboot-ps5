@@ -1,6 +1,7 @@
-//! Installs a Linux image on the PS5's M.2 SSD, or, run by stage-1, on a USB drive: the targets, the disk image,
-//! the runtime that makes other roots, and the boot files. An image list's own installer builds on it.
+//! Installs a Linux image on the PS5's M.2 SSD, or, run by stage-1, on a USB drive: the targets, the runtime that
+//! makes the root, and the boot files. An image list's own installer builds on it.
 pub mod auto;
+pub mod blkpg;
 pub mod config;
 pub mod m2;
 pub mod method;

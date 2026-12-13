@@ -1,5 +1,5 @@
-//! Roots the disk image does not make (another file system, or bootc's composefs backend): the image list's
-//! runtime, unpacked into RAM, makes them with its [`METHOD`], by the method contract ([`CONTRACT`], in the README).
+//! Every root: the image list's runtime, unpacked into RAM, makes it with its [`METHOD`], by the method contract
+//! ([`CONTRACT`], in the README).
 use crate::config::{METHOD_DISK, config};
 use crate::root::Root;
 use crate::{Res, log, me, out, run};

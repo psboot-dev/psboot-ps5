@@ -1,14 +1,32 @@
-//! Reinstalling the USB drive from its own stage-1, for roots PS5 OS cannot make.
+//! The USB drive, from stage-1: the one whose root the payload emptied, found by the root's partition name, or the
+//! one the payload named by its size, which is partitioned here when it does not have the layout yet.
 use crate::auto::cancel_point;
 use crate::config::config;
+use crate::m2::guid;
 use crate::root::{Root, image_psboot};
 use crate::target::{Target, fs_on, pending, unfinished};
-use crate::{BLKRRPART, Dev, Res, log, open, set_root_arg, sysfs, wait_for, with_mounted};
-use ps5_platform::gpt;
-use ps5_platform::root::{USB_FAT, USB_ROOT};
-use std::fs;
+use crate::{BLKRRPART, Dev, Res, log, open, run, set_root_arg, sysfs, wait_for, with_mounted};
+use ps5_platform::gpt::{self, Entry, Layout};
+use ps5_platform::part_path;
+use ps5_platform::probe::probe;
+use ps5_platform::root::{PENDING, USB_FAT, USB_ROOT};
+use std::fs::{self, File};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+const MIB: u64 = 1 << 20;
+/// A USB drive's layout: the FAT from 1 MiB to 500 MiB, the root after it to the end of the drive.
+const FAT_START: u64 = MIB;
+const ROOT_START: u64 = 500 * MIB;
+/// The least room for the root.
+const ROOT_MIN: u64 = 4 << 30;
+/// How long the drive takes to show up, and how long the USB drives stay as they are before one is picked.
+const DRIVE_WAIT: u32 = 20;
+const SETTLED: Duration = Duration::from_secs(3);
+/// How long a partition takes to show up.
+const DEVICE_WAIT: u32 = 10;
 
 struct Drive {
     disk: String,
@@ -53,51 +71,191 @@ fn find() -> Res<Drive> {
     Ok(Drive { disk, part, fat })
 }
 
-/// Grows the partition to the end of the drive, as ps5-grow-root does on first boot.
-fn grow(s: &Drive) -> Res {
-    let d = open(&s.disk, "", true)?;
-    let ss = sysfs(&s.disk, "queue/logical_block_size").and_then(|v| v.parse().ok()).unwrap_or(512u64);
-    // A table that is broken stays so: writing it again would make it pass for good.
-    let (mut l, mut parts) = gpt::read_layout(&d.f, 1, ss)
-        .ok_or_else(|| format!("{}: no GPT whose checksums are right; not changing it", s.disk))?;
-    let root =
-        parts.iter().position(|p| p.name == USB_ROOT).ok_or_else(|| format!("{}: no {USB_ROOT} entry", s.disk))?;
-    let (first, last) = (parts[root].first_lba, parts[root].last_lba);
-    let alt = d.size / ss - 1;
-    let last_usable = alt - (l.entries as u64 * 128).div_ceil(ss) - 1;
-    let align = (1 << 20) / ss;
-    let end = (last_usable + 1) / align * align - 1;
-    if parts.iter().any(|p| p.first_lba > first) || end <= last {
-        return Ok(());
+/// The whole disks on a USB bus, and those `also` names, with their sizes in bytes: never the M.2 SSD (nvme), nor a
+/// disk built in.
+fn usb_disks(sys: &Path, also: &[String]) -> Vec<(String, u64)> {
+    let on_usb = |dir: &Path| {
+        let usb = |c: std::path::Component| {
+            c.as_os_str().to_str().and_then(|c| c.strip_prefix("usb")).is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        fs::canonicalize(dir).is_ok_and(|d| d.components().any(usb))
+    };
+    let mut v: Vec<(String, u64)> = fs::read_dir(sys)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| !e.path().join("partition").exists())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("nvme") || !(on_usb(&e.path()) || also.contains(&name)) {
+                return None;
+            }
+            let sectors = fs::read_to_string(e.path().join("size")).ok()?.trim().parse::<u64>().ok()?;
+            Some((name, sectors * 512))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// The one disk of `size` bytes, as /dev/<name>: none or two are refused.
+fn pick(disks: &[(String, u64)], size: u64) -> Res<String> {
+    let of_size: Vec<&str> = disks.iter().filter(|d| d.1 == size).map(|d| d.0.as_str()).collect();
+    match of_size[..] {
+        [one] => Ok(format!("/dev/{one}")),
+        [] => {
+            let seen: Vec<String> = disks.iter().map(|(n, s)| format!("{n} ({s} bytes)")).collect();
+            let seen = if seen.is_empty() { "none".into() } else { seen.join(", ") };
+            Err(format!("no USB drive of {size} bytes, the one the payload named; USB drives here: {seen}"))
+        }
+        _ => Err(format!(
+            "{} USB drives of {size} bytes ({}): unplug all but the one to erase and install again from the payload",
+            of_size.len(),
+            of_size.join(", ")
+        )),
     }
-    log(&format!("{}: {USB_ROOT} grows to the end of the drive ({} MiB)", s.disk, ((end - first + 1) * ss) >> 20));
-    parts[root].last_lba = end;
-    (l.backup, l.last_usable) = (alt, last_usable);
-    gpt::write(&d.f, &l, &parts).map_err(|e| format!("{}: {e}", s.disk))?;
-    if !d.block {
-        return Ok(());
+}
+
+/// The USB drive of `size` bytes, once the USB drives have stayed as they are for a moment: a second one of that
+/// size may still be coming.
+fn chosen(size: u64) -> Res<String> {
+    let (sys, also) = (&config().sys_block, &config().usb);
+    let (mut seen, mut since) = (vec![], Instant::now());
+    wait_for(DRIVE_WAIT, || {
+        let now = usb_disks(sys, also);
+        if now != seen {
+            (seen, since) = (now, Instant::now());
+        }
+        seen.iter().any(|d| d.1 == size) && since.elapsed() >= SETTLED
+    });
+    pick(&seen, size)
+}
+
+/// What is on disk, for the log before it is erased: its maker's names and its partitions.
+fn describe(disk: &str) -> String {
+    let mut words: Vec<String> =
+        ["device/vendor", "device/model"].iter().filter_map(|f| sysfs(disk, f)).filter(|w| !w.is_empty()).collect();
+    let name = disk.trim_start_matches("/dev/");
+    let mut parts: Vec<String> = fs::read_dir(config().sys_block.join(name))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("partition").exists())
+        .map(|e| {
+            let p = e.file_name().to_string_lossy().into_owned();
+            let (t, l) = fs_on(&format!("/dev/{p}"));
+            if l.is_empty() { format!("{p} ({t})") } else { format!("{p} ({t} '{l}')") }
+        })
+        .collect();
+    parts.sort();
+    words.push(if parts.is_empty() { "no partitions".into() } else { format!("partitions {}", parts.join(", ")) });
+    words.join(", ")
+}
+
+/// The table [`write_layout`] writes on a disk of `bytes` with sectors of `sector` bytes.
+fn layout(bytes: u64, sector: u64) -> Res<(Layout, Vec<Entry>)> {
+    let l = Layout::new(sector, 0, bytes / sector - 1, 128, &guid()?);
+    let mib = MIB / sector;
+    let (root_first, root_last) = (ROOT_START / sector, (l.last_usable + 1) / mib * mib - 1);
+    if root_last < root_first || (root_last + 1 - root_first) * sector < ROOT_MIN {
+        return Err(format!("{} MiB is too small: the root needs {} GiB after the FAT", bytes >> 20, ROOT_MIN >> 30));
     }
+    let part = |n, kind: &str, first_lba, last_lba, name: &str| -> Res<Entry> {
+        Ok(Entry { n, kind: kind.into(), uuid: guid()?, name: name.into(), first_lba, last_lba, attrs: 0 })
+    };
+    let parts = vec![
+        part(1, gpt::ROOT_X86_64, root_first, root_last, USB_ROOT)?,
+        part(2, gpt::ESP, FAT_START / sector, root_first - 1, USB_FAT)?,
+    ];
+    Ok((l, parts))
+}
+
+/// Our layout on the whole disk `f`: the root's first MiB as the payload leaves it and no file system's signature
+/// before the FAT or at its start, then the table. Returns the partitions.
+fn write_layout(f: &File, bytes: u64, sector: u64) -> Res<Vec<Entry>> {
+    let (l, parts) = layout(bytes, sector)?;
+    let w = |b: &[u8], at: u64| f.write_all_at(b, at).map_err(|e| format!("write at {at}: {e}"));
+    w(&vec![0; sector as usize], 0)?;
+    let gap = l.first_usable * sector;
+    w(&vec![0; (FAT_START - gap) as usize], gap)?;
+    w(&vec![0; MIB as usize], FAT_START)?;
+    let mut pending = PENDING.to_vec();
+    pending.resize(MIB as usize, 0);
+    w(&pending, ROOT_START)?;
+    gpt::write(f, &l, &parts).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?;
+    Ok(parts)
+}
+
+/// The kernel's partitions of d as its table now says.
+fn reread(d: &Dev, disk: &str) -> Res {
     // udev may still be probing a partition the writes changed: EBUSY a moment.
     let mut failed = None;
     wait_for(5, || {
         failed = (unsafe { libc::ioctl(d.f.as_raw_fd(), BLKRRPART) } != 0).then(std::io::Error::last_os_error);
         failed.as_ref().is_none_or(|e| e.raw_os_error() != Some(libc::EBUSY))
     });
-    if let Some(e) = failed {
-        return Err(format!("{}: the kernel did not re-read the partition table: {e}", s.disk));
+    match failed {
+        Some(e) => Err(format!("{disk}: the kernel did not re-read the partition table: {e}")),
+        None => Ok(()),
     }
-    drop(d);
-    wait_for(10, || Path::new(&s.part).exists());
-    Ok(())
 }
 
-/// A USB drive the payload emptied, or one an earlier run left unlabelled; found by `prepare`.
-#[derive(Default)]
-pub struct Usb(Option<Drive>);
+/// The USB drive of `size` bytes, with a GPT of a FAT named ps5boot and a root named ps5root: as it is when it
+/// has them, else partitioned so, erasing it.
+fn by_size(size: u64) -> Res<Drive> {
+    let disk = chosen(size)?;
+    let sector = sysfs(&disk, "queue/logical_block_size").and_then(|s| s.parse().ok()).unwrap_or(512u64);
+    let mut table = gpt::table(Path::new(&disk), sector);
+    let named = |t: &[Entry], name: &str| t.iter().find(|e| e.name == name).map(|e| (e.n, e.first_lba, e.last_lba));
+    if named(&table, USB_ROOT).is_some() && named(&table, USB_FAT).is_some() {
+        log(&format!("{disk} has a {USB_FAT} and a {USB_ROOT} partition already"));
+    } else {
+        log(&format!("the USB drive the payload named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
+        log(&format!("partitioning {disk}, erasing all of it: a FAT named {USB_FAT}, the rest the root, {USB_ROOT}"));
+        cancel_point()?;
+        let d = open(&disk, "was the USB drive unplugged?", true)?;
+        if d.size != size {
+            return Err(format!("{disk} has {} bytes now, not {size}; not changing it", d.size));
+        }
+        table = write_layout(&d.f, size, sector).map_err(|e| format!("{disk}: {e}"))?;
+        if d.block {
+            reread(&d, &disk)?;
+        }
+    }
+    let (Some(root), Some(fat)) = (named(&table, USB_ROOT), named(&table, USB_FAT)) else {
+        return Err(format!("{disk}: no {USB_ROOT} and {USB_FAT} partition"));
+    };
+    if ps5_platform::root::is_block(Path::new(&disk)) {
+        crate::blkpg::kernel_parts(&disk, sector, &[root, fat])?;
+    }
+    Ok(Drive { part: part_path(&disk, root.0), fat: part_path(&disk, fat.0), disk })
+}
+
+/// The FAT the boot files go to: made on a drive partitioned here, or partitioned by an earlier run that stopped
+/// before it.
+fn fat_on(fat: &str) -> Res {
+    if probe(Path::new(fat)).is_some_and(|f| f.kind == "vfat") {
+        return Ok(());
+    }
+    log(&format!("{fat}: a FAT file system for the boot files"));
+    run("mkfs.vfat", &["-F", "32", "-n", "boot", fat], 0)
+}
+
+/// The USB drive the payload emptied, found by `prepare`: by its root's partition name, or, with a size, the drive
+/// the payload named.
+pub struct Usb {
+    size: Option<u64>,
+    drive: Option<Drive>,
+}
 
 impl Usb {
+    pub fn new(size: Option<u64>) -> Usb {
+        Usb { size, drive: None }
+    }
+
     fn drive(&self) -> Res<&Drive> {
-        self.0.as_ref().ok_or_else(|| "no USB drive found yet".into())
+        self.drive.as_ref().ok_or_else(|| "no USB drive found yet".into())
     }
 }
 
@@ -107,7 +265,13 @@ impl Target for Usb {
     }
 
     fn prepare(&mut self, _image: &str, _root: &Root) -> Res {
-        let s = find()?;
+        let s = match self.size {
+            Some(size) => by_size(size)?,
+            None => find()?,
+        };
+        if !wait_for(DEVICE_WAIT, || Path::new(&s.part).exists() && Path::new(&s.fat).exists()) {
+            return Err(format!("{} has no {} and {} yet", s.disk, s.part, s.fat));
+        }
         let (t, l) = fs_on(&s.part);
         if t == "?" && !pending(&s.part) {
             return Err(format!(
@@ -120,8 +284,10 @@ impl Target for Usb {
         }
         log(&format!("installing to {}", s.part));
         cancel_point()?;
-        grow(&s)?;
-        self.0 = Some(s);
+        if self.size.is_some() {
+            fat_on(&s.fat)?;
+        }
+        self.drive = Some(s);
         Ok(())
     }
 
@@ -149,88 +315,100 @@ impl Target for Usb {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::os::unix::fs::FileExt;
-    use std::process::{Command, Stdio};
+    use std::os::unix::fs::symlink;
+    use std::process::Command;
 
-    fn sfdisk(img: &Path, args: &[&str], input: &str) -> String {
-        let mut c =
-            Command::new("sfdisk").args(args).arg(img).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        c.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        let o = c.wait_with_output().unwrap();
-        assert!(o.status.success());
+    /// A sysfs with block devices: (name, its device's path under devices/, size in sectors, a partition).
+    fn sysfs_with(dir: &Path, devs: &[(&str, &str, u64, bool)]) -> std::path::PathBuf {
+        let block = dir.join("class/block");
+        fs::create_dir_all(&block).unwrap();
+        for (name, at, sectors, partition) in devs {
+            let d = dir.join("devices").join(at).join(name);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("size"), format!("{sectors}\n")).unwrap();
+            if *partition {
+                fs::write(d.join("partition"), "1\n").unwrap();
+            }
+            symlink(&d, block.join(name)).unwrap();
+        }
+        block
+    }
+
+    #[test]
+    fn the_drive_of_that_size_or_none() {
+        let t = std::env::temp_dir().join(format!("ps5-install-usb-disks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&t);
+        let usb = "pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block";
+        let sys = sysfs_with(
+            &t,
+            &[
+                ("sda", usb, 60_062_500, false),
+                ("sda1", &format!("{usb}/sda"), 1_000, true),
+                ("sdb", "pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block", 60_062_500, false),
+                ("nvme0n1", "pci0000:00/0000:00:1d.0/usb3/nvme/nvme0", 60_062_500, false),
+                ("loop3", "virtual/block", 4_000_000, false),
+                ("sdc", &usb.replace("2-1", "2-2"), 120_000_000, false),
+            ],
+        );
+        let size = 60_062_500 * 512;
+        // A disk on SATA, the M.2 SSD (even one that looks as if it were on a USB bus) and a partition are not USB
+        // drives.
+        let disks = usb_disks(&sys, &[]);
+        assert_eq!(disks, [("sda".to_string(), size), ("sdc".to_string(), 120_000_000 * 512)]);
+        assert_eq!(pick(&disks, size).as_deref(), Ok("/dev/sda"));
+        let none = pick(&disks, size + 512).unwrap_err();
+        assert!(none.starts_with(&format!("no USB drive of {}", size + 512)) && none.contains("sda ("), "{none}");
+        assert!(pick(&[], size).unwrap_err().ends_with("USB drives here: none"));
+        let also = ["loop3".to_string(), "nvme0n1".to_string(), "sdb".to_string()];
+        let two = usb_disks(&sys, &also);
+        assert_eq!(two.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(), ["loop3", "sda", "sdb", "sdc"]);
+        let refused = pick(&two, size).unwrap_err();
+        assert!(refused.starts_with(&format!("2 USB drives of {size} bytes (sda, sdb)")), "{refused}");
+        assert_eq!(pick(&two, 4_000_000 * 512).as_deref(), Ok("/dev/loop3"));
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    fn sfdisk(img: &Path, args: &[&str]) -> String {
+        let o = Command::new("sfdisk").args(args).arg(img).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8(o.stdout).unwrap()
     }
 
+    /// The FAT from 1 MiB, the root from 500 MiB to the end of the drive; nothing left of the file systems before
+    /// it.
     #[test]
     #[ignore = "needs sfdisk"]
-    fn grows_to_the_end() {
-        let img = std::env::temp_dir().join(format!("ps5-grow-{}.img", std::process::id()));
-        fs::File::create(&img).unwrap().set_len(69 << 20).unwrap();
-        sfdisk(
-            &img,
-            &["--quiet"],
-            "label: gpt\nstart=8192, size=131072, type=linux, name=ps5root\nstart=2048, size=6144, type=uefi, name=ps5boot\n",
+    fn as_make_disk_laid_it_out() {
+        let img = std::env::temp_dir().join(format!("ps5-usb-layout-{}.img", std::process::id()));
+        let size = (6 << 30) + 12345 * 512;
+        let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
+        f.set_len(size).unwrap();
+        // An old MBR and a FAT where the new FAT starts, and data in the new root.
+        f.write_all_at(&[0x55, 0xaa], 510).unwrap();
+        f.write_all_at(b"MSWIN4.1", FAT_START + 3).unwrap();
+        f.write_all_at(&[0xee; 4096], ROOT_START).unwrap();
+        assert!(layout(ROOT_START + (4 << 30) - MIB, 512).unwrap_err().contains("too small"));
+        write_layout(&f, size, 512).unwrap();
+        sfdisk(&img, &["--verify"]);
+        let dump = sfdisk(&img, &["--dump"]);
+        let _ = fs::remove_file(&img);
+        let line = |name: &str| dump.lines().find(|l| l.contains(&format!("name=\"{name}\""))).unwrap().to_string();
+        let mib = MIB / 512;
+        let root = line(USB_ROOT);
+        assert!(
+            root.contains("1 : start=     1024000, size=    11571200, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"),
+            "{root}"
         );
-        fs::File::options().write(true).open(&img).unwrap().set_len(300 << 20).unwrap();
-        let s = Drive { disk: img.to_string_lossy().into(), part: String::new(), fat: String::new() };
-        let f = fs::File::options().read(true).write(true).open(&img).unwrap();
-        let mut name = [0u8; 2];
-        f.read_exact_at(&mut name, 2 * 512 + 56).unwrap();
-        f.write_all_at(b"q\0", 2 * 512 + 56).unwrap();
-        let before = fs::read(&img).unwrap();
-        assert!(grow(&s).unwrap_err().contains("checksums"));
-        assert!(fs::read(&img).unwrap() == before, "a broken table is not signed again");
-        f.write_all_at(&name, 2 * 512 + 56).unwrap();
-        grow(&s).unwrap();
-        sfdisk(&img, &["--verify"], "");
-        let dump = sfdisk(&img, &["--dump"], "");
-        let _ = fs::remove_file(&img);
-        // 300 MiB less 1 MiB for the backup GPT, from 4 MiB.
-        assert!(dump.contains("start=        8192, size=      604160,"), "{dump}");
-        assert!(dump.contains("last-lba: 614366"), "{dump}");
-    }
-
-    /// The drive's table grown is, byte for byte, what the writer before psboot's made of it (the CRC32s are that
-    /// one's), but for the old backup's header, which that one left where the drive used to end.
-    #[test]
-    fn grown_as_it_was_before() {
-        use ps5_platform::gpt::{Entry, Layout, crc32};
-        let img = std::env::temp_dir().join(format!("ps5-grow-table-{}.img", std::process::id()));
-        let f = fs::File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
-        f.set_len(69 << 20).unwrap();
-        let part = |n: u32, kind: &str, first_lba, last_lba, name: &str, attrs| Entry {
-            n,
-            kind: kind.into(),
-            uuid: format!("01234567-89ab-4def-8123-4567890000{n:02x}"),
-            name: name.into(),
-            first_lba,
-            last_lba,
-            attrs,
-        };
-        let was = (69 << 20) / 512 - 1;
-        let l = Layout::new(512, 0, was, 128, "01234567-89ab-4def-8123-456789000000");
-        let root = part(1, gpt::LINUX_DATA, 8192, 139263, USB_ROOT, 1 << 60);
-        let fat = part(2, gpt::ESP, 2048, 8191, USB_FAT, 0);
-        gpt::write(&f, &l, &[root.clone(), fat.clone()]).unwrap();
-        f.set_len(300 << 20).unwrap();
-        let s = Drive { disk: img.to_string_lossy().into(), part: String::new(), fat: String::new() };
-        let read = |lba: u64, n: u64| {
-            let mut b = vec![0; (n * 512) as usize];
-            f.read_exact_at(&mut b, lba * 512).unwrap();
-            b
-        };
-        let alt = (300 << 20) / 512 - 1;
-        // The protective MBR, the primary header, its entries, the backup's entries, its header.
-        let crcs = || [(0, 1), (1, 1), (2, 32), (alt - 32, 32), (alt, 1)].map(|(at, n)| crc32(&read(at, n)));
-        for _ in 0..2 {
-            grow(&s).unwrap();
-            assert_eq!(crcs(), [0x20a8bab8, 0x36d77d28, 0x0a0acec8, 0x0a0acec8, 0xc76f5080]);
-        }
-        assert!(read(was, 1).iter().all(|&b| b == 0));
-        let grown = Layout { backup: alt, last_usable: 614366, ..l };
-        let parts = vec![Entry { last_lba: 612351, ..root }, fat];
-        assert_eq!(gpt::read_layout(&f, 1, 512), Some((grown, parts)));
-        let _ = fs::remove_file(&img);
+        let fat = line(USB_FAT);
+        assert!(
+            fat.contains("2 : start=        2048, size=     1021952, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B"),
+            "{fat}"
+        );
+        assert_eq!((1_024_000 + 11_571_200) % mib, 0);
+        let mut b = vec![0; MIB as usize];
+        f.read_exact_at(&mut b, FAT_START).unwrap();
+        assert!(b.iter().all(|&c| c == 0), "the old FAT's signature is gone");
+        f.read_exact_at(&mut b, ROOT_START).unwrap();
+        assert!(b.starts_with(PENDING) && b[PENDING.len()..].iter().all(|&c| c == 0));
     }
 }

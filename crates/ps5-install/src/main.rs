@@ -3,7 +3,7 @@ use ps5_install::root::{self, Root};
 use ps5_install::runtime::PLATFORM;
 use ps5_install::{Res, auto, config, log, m2, me, method, net, target};
 use ps5_platform::root::M2_ROOT;
-use ps5_registry::{disk, find_layer};
+use ps5_registry::size;
 use std::path::Path;
 use std::process::{Command, exit};
 
@@ -19,11 +19,11 @@ Usage:
 Options:
   -y, --yes                     do not ask
   --disk DEV                    the SSD (on a PS5, /dev/nvme0n1)
-  --dry-run                     install: only look IMAGE up in its registry
+  --dry-run                     install: only look IMAGE and the runtime up in their registries
   --filesystem ext4|btrfs|xfs   install: the root's file system (default ext4)
   --label NAME                  install: the root's label (default ps5root-m2)
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
-  Roots but ext4 on ostree come from the image list's runtime.
+  Roots come from the image list's runtime.
   -h, --help                    show this";
 
 /// sysexits.h's EX_USAGE. Not 2, which `auto` exits with for stage-1 to reboot.
@@ -137,12 +137,8 @@ fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
         None => followed_image()?,
     };
     if dry {
-        let blob = find_layer(&disk(&image)?)?;
-        log(&format!("{image}: {} MiB disk image; dry run, nothing written", blob.size >> 20));
-        if root.via_runtime() {
-            root::find_runtime(root)?;
-        }
-        return Ok(());
+        log(&format!("{image}: {} MiB to download; dry run, nothing written", size(&image)? >> 20));
+        return root::find_runtime(root);
     }
     target::install(&mut m2::M2::new(config::config().fat.clone()), &image, yes, root)
 }
