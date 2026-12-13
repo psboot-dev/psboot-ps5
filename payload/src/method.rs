@@ -1,6 +1,6 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
 use crate::loader::{self, Source};
-use crate::{Job, data_dir_boot, disk, images};
+use crate::{Job, data_dir_boot, disk, images, store};
 use ps5_platform::arg;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -120,5 +120,26 @@ impl InstallMethod for Linux {
 
     fn run(self) -> Result<(), String> {
         loader::start(&self.args(), self.from)
+    }
+}
+
+/// The picked image and the catalog's runtime into the image store on a USB drive PS5 OS has mounted at `to`
+/// (/mnt/usbN): the installer finds them there and installs without the network.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Store {
+    image: String,
+    to: String,
+}
+
+impl InstallMethod for Store {
+    const JOB: Job = Job::Store;
+
+    fn check(&self) -> Result<(), String> {
+        store::folder(&self.to).map(drop)
+    }
+
+    fn run(self) -> Result<(), String> {
+        store::run(&images::normalize(&self.image), &self.to)
     }
 }

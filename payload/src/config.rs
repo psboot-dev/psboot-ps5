@@ -41,6 +41,8 @@ pub const USB_DIRS: [&str; 8] = [
     "/mnt/usb2/PS5/Linux/",
     "/mnt/usb3/PS5/Linux/",
 ];
+/// The tops of the USB drives PS5 OS mounts, where an image store goes.
+pub const USB_STORES: [&str; 4] = ["/mnt/usb0", "/mnt/usb1", "/mnt/usb2", "/mnt/usb3"];
 /// The files of this repository's psboot-ps5 artifact: U-Boot, the UKI and the installer's initramfs.
 pub const ART_SHIM: &str = "uboot-shim";
 pub const ART_UKI: &str = "psboot.efi";

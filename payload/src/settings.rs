@@ -142,6 +142,7 @@ pub struct Settings {
     backend: Option<String>,
     label: Option<String>,
     data_dir: Option<String>,
+    usb_data_gib: Option<String>,
     lan_token: Option<bool>,
 }
 
@@ -152,7 +153,7 @@ impl Settings {
     }
 
     /// Each key with its value as the file has it.
-    fn values(&self) -> [(&'static str, Option<String>); 9] {
+    fn values(&self) -> [(&'static str, Option<String>); 10] {
         let trim = |v: &Option<String>| v.as_deref().map(|v| v.trim().to_string());
         [
             ("image", self.image.as_deref().map(crate::images::normalize)),
@@ -163,6 +164,7 @@ impl Settings {
             ("backend", trim(&self.backend)),
             ("label", trim(&self.label)),
             ("data_dir", trim(&self.data_dir)),
+            ("usb_data_gib", trim(&self.usb_data_gib)),
             // On unless turned off.
             ("lan_token", self.lan_token.map(|on| if on { "" } else { "0" }.to_string())),
         ]
@@ -199,6 +201,9 @@ pub fn save(settings: &Settings) -> Result<(), String> {
         }
         if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {
             return Err(format!("folder {v}: under /data/, letters, digits, -, _, . or /"));
+        }
+        if key == "usb_data_gib" && !v.is_empty() && !v.parse::<u32>().is_ok_and(|g| g > 0) {
+            return Err(format!("data partition {v}: a whole number of GiB"));
         }
         remove(&mut lines, key);
         if !v.is_empty() {

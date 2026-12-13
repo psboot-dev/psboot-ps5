@@ -16,6 +16,7 @@ mod method;
 mod ps5os;
 mod qr;
 mod settings;
+mod store;
 
 use config::{LOG_BYTES, PORT, RETRY_WAIT, ROUTE_PROBE, TRIES, WORKERS};
 use ps5_registry as registry;
@@ -98,6 +99,7 @@ enum Job {
     DataDirBoot,
     BootFiles,
     Linux,
+    Store,
 }
 
 impl std::fmt::Display for Job {
@@ -107,6 +109,7 @@ impl std::fmt::Display for Job {
             Job::DataDirBoot => "data-dir-boot",
             Job::BootFiles => "boot-files",
             Job::Linux => "linux",
+            Job::Store => "store",
         })
     }
 }

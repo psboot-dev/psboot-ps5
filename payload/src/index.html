@@ -96,6 +96,11 @@
     <div class="dim note" id="m2-info"></div>
     <button id="data-dir-boot" onclick="dataDirBoot()"></button>
   </div>
+  <div id="store-box">
+    <label>USB drive for an offline install <select id="store-to" onchange="buttons()"></select></label>
+    <div class="dim note" id="store-info"></div>
+    <button id="store" onclick="storeImage()">Download to the USB drive for an offline install</button>
+  </div>
 </section>
 
 <details>
@@ -109,6 +114,12 @@
       <label>Root label <input id="label" placeholder="ps5root-m2" autocomplete="off"></label>
       <div class="dim note" id="wifi-info"></div>
       <button onclick="saveInstaller()">Save</button>
+    </section>
+    <section>
+      <h2>USB drive erased whole</h2>
+      <label>Data partition (GiB) <input id="usb-data" inputmode="numeric" placeholder="none" autocomplete="off"></label>
+      <div class="dim note">At the end of the drive, exFAT, named psbootdata: room for an image store or files. A USB drive that has Linux already keeps its partitions.</div>
+      <button onclick="saveUsbData()">Save</button>
     </section>
     <section>
       <h2>bootc backend</h2>
@@ -185,7 +196,7 @@
   }
   function has(f) { return s.data_dir_files.indexOf(f) >= 0; }
 
-  var names = { linux: 'Starting Linux', reinstall: 'Installing on the USB drive', 'data-dir-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
+  var names = { linux: 'Starting Linux', store: 'Downloading to the USB drive', reinstall: 'Installing on the USB drive', 'data-dir-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
   function run(name, args) {
     showJob(name, null);
     return post('/api/' + name, args).then(function (j) { if (j.error) showJob(null, null); status(); return j; });
@@ -220,6 +231,7 @@
     $('reinstall').disabled = !!job || !s.usb && !v('drive');
     $('data-dir-boot').disabled = !!job;
     $('boot-files').disabled = !!job;
+    $('store').disabled = !!job || !v('store-to');
   }
 
   function plan() {
@@ -284,6 +296,7 @@
     $('c-install').className = 'choice' + (m == 'install' ? ' on' : '');
     $('c-keep').className = 'choice' + (m == 'keep' ? ' on' : '');
     $('image-box').hidden = $('fs-box').hidden = target == 'm2' && m == 'keep';
+    $('store-box').hidden = $('image-box').hidden;
     texts();
   }
   function texts() {
@@ -326,6 +339,23 @@
     if (d && !image) return alert('Pick an image.');
     if (confirm(ask)) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, drive: drive, erase_ok: true });
   }
+  // USB drives PS5 OS has mounted, but not the one with Linux, whose FAT partition the installer writes.
+  function storeFolders() { return (s.usb_folders || []).filter(function (f) { return !f.boot; }); }
+  function fillStores() {
+    var sel = $('store-to'), was = sel.value;
+    sel.innerHTML = '';
+    storeFolders().forEach(function (f) { sel.add(new Option(f.dir + (f.store ? ': has an image store' : ''), f.dir)); });
+    sel.value = was;
+    if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+    $('store-info').textContent = storeFolders().length
+      ? 'Stores the image and the installer runtime in psboot/images on it, checked by their digests; files up to 4 GiB, as on FAT (psboot cannot tell FAT from exFAT here). Plug it in when Linux starts: the installer finds them there and needs no network. The image store is trusted as much as the USB drive: digests are checked, there are no signatures.'
+      : 'No USB drive for an offline install: plug in a FAT or exFAT USB drive other than the one with Linux.';
+  }
+  function storeImage() {
+    var image = imageValue();
+    if (!image) return alert('Pick an image.');
+    if (confirm('Download ' + short(image) + ' and the installer runtime to the USB drive in ' + v('store-to') + '? Nothing on it is erased.')) run('store', { image: image, to: v('store-to') });
+  }
   function dataDirBoot() {
     if (mode == 'keep') return run('data-dir-boot', { install: false });
     var image = imageValue();
@@ -340,6 +370,9 @@
   function saveInstaller() {
     var ssid = v('wifi-ssid'), psk = v('wifi-psk');
     post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : ''), label: v('label').trim() }).then(function () { $('wifi-psk').value = ''; status(); });
+  }
+  function saveUsbData() {
+    post('/api/settings', { usb_data_gib: v('usb-data').trim() }).then(function () { status(); });
   }
   function saveBackend() {
     post('/api/settings', { backend: v('backend') }).then(function () { status(); });
@@ -395,6 +428,7 @@
       $('backend').value = i.backend || 'ostree';
       $('label').value = i.label || '';
       $('boot-ref').value = i.boot || '';
+      $('usb-data').value = i.usb_data_gib || '';
       $('data-dir').value = s.data_dir == '/data/ps5-linux/' ? '' : s.data_dir;
       if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();
@@ -402,6 +436,7 @@
       pick(s.usb ? 'usb' : 'm2');
     }
     fillDrives();
+    fillStores();
     texts();
     buttons();
   }

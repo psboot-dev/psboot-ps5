@@ -1,0 +1,60 @@
+//! An image store on a USB drive PS5 OS has mounted (psboot_images::store, written by ps5-registry): the picked
+//! image and the catalog's runtime by their digests, for ps5-install to install without the network.
+use crate::config::USB_STORES;
+use crate::data_dir_boot::has_boot_files;
+use crate::{images, log, sys, toast};
+use psboot_images::store::{CATALOG, FileSystem};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+/// The file system of a USB drive's folder. PS5 OS does not say which, so FAT, which holds files up to 4 GiB;
+/// PSBOOT_STORE_FS (tests): fat, exfat or ext4.
+fn file_system() -> FileSystem {
+    match crate::registry::test_hook("PSBOOT_STORE_FS").as_deref() {
+        Some("exfat") => FileSystem::ExFat,
+        Some("ext4") => FileSystem::Ext4,
+        _ => FileSystem::Fat,
+    }
+}
+
+/// psboot's boot files in it or in its PS5/Linux: the FAT partition of the USB drive with Linux.
+fn boot(d: &Path) -> bool {
+    has_boot_files(d) || has_boot_files(&d.join("PS5/Linux"))
+}
+
+/// The USB drives' folders: `{dir, boot, store}`, whether it has psboot's boot files and an image store.
+pub fn folders() -> Vec<Value> {
+    let there = USB_STORES.iter().map(|d| (d, sys(d))).filter(|(_, p)| p.is_dir());
+    there.map(|(d, p)| json!({ "dir": d, "boot": boot(&p), "store": p.join(CATALOG).is_file() })).collect()
+}
+
+/// The folder of a USB drive to store on.
+pub fn folder(to: &str) -> Result<PathBuf, String> {
+    if !USB_STORES.contains(&to) {
+        return Err(format!("{to}: not a USB drive's folder ({})", USB_STORES.join(", ")));
+    }
+    let d = sys(to);
+    if !d.is_dir() {
+        return Err(format!("{to}: no USB drive there"));
+    }
+    if boot(&d) {
+        return Err(format!("{to} has psboot's boot files: the installer writes that USB drive; store on another one"));
+    }
+    Ok(d)
+}
+
+/// `image` and the catalog's runtime into the image store on the USB drive at `to`.
+pub fn run(image: &str, to: &str) -> Result<(), String> {
+    if image.is_empty() {
+        return Err("no image picked".into());
+    }
+    let d = folder(to)?;
+    let c = images::catalog()?;
+    let fs = file_system();
+    if fs == FileSystem::Fat {
+        log(&format!("{to}: taken for FAT, which holds files up to 4 GiB"));
+    }
+    ps5_registry::store::store(&d, fs, None, &c.bytes, image)?;
+    toast(&format!("{image} is on the USB drive in {to}: it installs without the network"));
+    Ok(())
+}

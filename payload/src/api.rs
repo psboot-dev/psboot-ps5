@@ -176,6 +176,7 @@ pub fn handle(mut req: Request) {
         (Method::Post, "/api/data-dir-boot") => install::<method::DataDirBoot>(&mut req),
         (Method::Post, "/api/boot-files") => install::<method::BootFiles>(&mut req),
         (Method::Post, "/api/linux") => install::<method::Linux>(&mut req),
+        (Method::Post, "/api/store") => install::<method::Store>(&mut req),
         (Method::Post, "/api/cancel") => cancel(),
         (Method::Post, "/api/quit") => match running() {
             Some(j) => json_reply(409, json!({ "error": format!("{j} is running") })),
@@ -265,6 +266,7 @@ fn status(from_ps5: bool) -> Value {
             .map(|d| json!({ "dev": d.dev, "bytes": d.size, "mib": d.size >> 20, "linux": d.linux }))
             .collect::<Vec<_>>(),
         "fat": disk::fat_dir(),
+        "usb_folders": crate::store::folders(),
         "data_dir_files": data,
         "data_dir_boot": data_dir_boot::has_boot_files(&settings::data_dir()),
         "data_dir": settings::data_dir_str(),
@@ -279,6 +281,7 @@ fn status(from_ps5: bool) -> Value {
             "filesystem": conf::get(&conf, "filesystem"),
             "backend": conf::get(&conf, "backend"),
             "label": conf::get(&conf, "label"),
+            "usb_data_gib": conf::get(&conf, "usb_data_gib"),
         },
         "usb_root": disk::fat_dir()
             .and_then(|d| std::fs::read_to_string(d.join(ps5_platform::CMDLINE_TXT)).ok())

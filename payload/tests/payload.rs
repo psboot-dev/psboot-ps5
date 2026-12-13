@@ -108,6 +108,8 @@ impl Payload {
 struct Ps5 {
     w: Work,
     reg: Registry,
+    /// The catalog's runtime, by its digest.
+    runtime: String,
 }
 
 impl Ps5 {
@@ -126,8 +128,9 @@ impl Ps5 {
         fs::write(w.p("boot/rootfs.tar"), b"not a boot file").unwrap();
         fs::create_dir_all(w.p("fs/dev")).unwrap();
         let reg = Registry::start(b"no disk image".to_vec(), Some(w.p("boot")));
-        reg.with(|s| s.images = catalog().to_string());
-        Ps5 { w, reg }
+        let runtime = ghcr(&format!("install-runtime@{}", reg.with(|s| sha256(&s.manifest()))));
+        reg.with(|s| s.images = catalog(&runtime).to_string());
+        Ps5 { w, reg, runtime }
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -293,11 +296,11 @@ fn ghcr(name: &str) -> String {
 }
 
 /// The stand-in image list, version 3: four images, and a release list with the releases its registry has.
-fn catalog() -> Value {
+fn catalog(runtime: &str) -> Value {
     let image = |n: &str, t: &str| json!({"name": n, "base": "fedora", "image": ghcr(&format!("{n}:{t}")), "tag": t});
     let release = |t: &str| json!({"tag": t, "image": ghcr(&format!("fedora-kinoite:{t}"))});
     json!({"version": 3, "platforms": {
-        "ps5": {"method": "bootc", "runtime": ghcr("install-runtime:latest"), "images": [
+        "ps5": {"method": "bootc", "runtime": runtime, "images": [
             image("bazzite", "latest"), image("aurora", "latest"), image("bluefin", "stable"), image("bluefin", "lts")],
             "per_release": [{"name": "fedora-kinoite", "base": "fedora", "image": ghcr("fedora-kinoite:latest"),
                 "releases": (["latest", "44", "43"].map(release))}]},
@@ -470,7 +473,7 @@ fn a_usb_drive_without_linux() {
     let want =
         "image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\ntarget=usb\nusb_size=100663296\n";
     assert!(conf.starts_with(want), "{conf}");
-    assert!(has(&conf, &format!("runtime={}", ghcr("install-runtime:latest"))), "{conf}");
+    assert!(has(&conf, &format!("runtime={}", ps5.runtime)), "{conf}");
     assert!(got.kernel == read(&p("boot/uboot-shim")), "U-Boot");
     let uki = read(&p(&dir).join(UKI));
     assert!(got.initrd.ends_with(&uki) && got.initrd.len() > uki.len(), "the archive, then the installer");
@@ -509,9 +512,9 @@ fn install_at_the_next_start() {
     assert!(!payload.job("reinstall", &erase(r#"{"backend":"zfs"}"#)));
     fs::remove_file(p(USB).join(UKI)).unwrap();
 
-    eprintln!("=== the installer gets this list's runtime, the newest ===");
-    assert!(ps5.asked_runtime("latest"));
-    assert!(conf.contains(&format!("runtime={}:latest\n", ghcr("install-runtime"))), "{conf}");
+    eprintln!("=== the installer gets this list's runtime, by its digest ===");
+    assert!(ps5.asked_runtime(ps5.runtime.rsplit_once('@').unwrap().1));
+    assert!(conf.contains(&format!("runtime={}\n", ps5.runtime)), "{conf}");
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");
     ps5.put_root(&btrfs);
@@ -946,7 +949,7 @@ fn the_images_to_pick_from() {
     let payload = ps5.serve(&[]);
     assert!(until(30, || payload.json("images")["pending"].is_null()));
     let e = payload.json("images")["error"].as_str().unwrap().to_string();
-    assert!(e.ends_with("/images.json: catalog version null, this payload reads version 3"), "{e}");
+    assert!(e.ends_with("/images.json: catalog version none, this reads version 3"), "{e}");
 }
 
 #[test]
@@ -959,4 +962,71 @@ fn boot_files_from_ghcr() {
     fs::write(ps5.p("fs/data/psboot.conf"), format!("image=ghcr.io/x/y\nboot={boot}\n")).unwrap();
     assert!(payload.job("data-dir-boot", INSTALL));
     assert_eq!(&read(&ps5.p(DATA).join(SHIM))[0x202..0x206], b"HdrS");
+}
+
+#[test]
+fn an_image_store_on_a_usb_drive() {
+    let ps5 = Ps5::new("psboot-store");
+    let image = Oci::new("test/ps5-bazzite", "latest", &[random(2 * MIB), random(5000)]);
+    let runtime = Oci::new("test/ps5-install-runtime", "1", &[random(MIB)]);
+    let mut c = catalog(&ghcr(&format!("install-runtime@{}", runtime.digest)));
+    c["platforms"]["ps5"]["images"][0]["digest"] = json!(image.digest);
+    ps5.reg.with(|s| {
+        s.oci = vec![image.clone(), runtime.clone()];
+        s.images = c.to_string();
+    });
+    for d in ["usb0", "usb1"] {
+        fs::create_dir_all(ps5.p(&format!("fs/mnt/{d}"))).unwrap();
+    }
+    fs::copy(ps5.p("in/uboot-shim"), ps5.p("fs/mnt/usb0/bzImage")).unwrap();
+    let payload = ps5.serve(&[]);
+    assert_eq!(
+        payload.json("status")["usb_folders"],
+        json!([{"dir": "/mnt/usb0", "boot": true, "store": false}, {"dir": "/mnt/usb1", "boot": false, "store": false}])
+    );
+
+    eprintln!("=== not the USB drive with Linux, nor a folder that is not a USB drive's ===");
+    for to in ["/mnt/usb0", "/mnt/usb2", "/data", "/mnt/usb1/.."] {
+        assert_eq!(payload.send("store", json!({"image": "bazzite", "to": to}).to_string().as_bytes()), 400, "{to}");
+    }
+
+    eprintln!("=== the image and the runtime by their digests, then the catalog ===");
+    assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
+    let top = ps5.p("fs/mnt/usb1");
+    assert_eq!(fs::read_to_string(top.join("psboot/images/catalog.json")).unwrap(), c.to_string());
+    let s = ps5_registry::store::Store::open(&top).unwrap().unwrap();
+    for (o, name) in [(&image, "bazzite-latest"), (&runtime, "runtime")] {
+        let dir = s.holding(&o.digest).unwrap();
+        assert_eq!(dir.file_name().unwrap().to_str().unwrap(), format!("{name}-{}", &o.digest[7..19]));
+        ps5_registry::store::check(&dir, &o.digest).unwrap();
+    }
+    assert_eq!(s.digest(&ghcr("bazzite:latest")), Ok(image.digest.clone()));
+    assert!(payload.log().contains("/mnt/usb1: taken for FAT"));
+    assert_eq!(payload.json("status")["usb_folders"][1]["store"], true);
+    let asked = ps5.reg.with(|s| std::mem::take(&mut s.blobs_asked).len());
+    assert_eq!(asked, image.blobs.len() + runtime.blobs.len());
+
+    eprintln!("=== again: what is there is left as it is ===");
+    assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
+    assert_eq!(payload.log().matches("already; left as it is").count(), 2);
+    assert_eq!(ps5.reg.with(|s| s.blobs_asked.len()), 0);
+
+    eprintln!("=== an image the catalog has no digest for yet ===");
+    assert!(!payload.job("store", r#"{"image":"bluefin:lts","to":"/mnt/usb1"}"#));
+    assert!(payload.log().contains("the catalog has no digest for it yet"));
+}
+
+#[test]
+fn the_data_partition_setting() {
+    let ps5 = Ps5::new("psboot-usb-data");
+    let payload = ps5.serve(&[]);
+    for bad in ["6.5", "0", "-1", "lots"] {
+        assert_eq!(payload.send("settings", json!({"usb_data_gib": bad}).to_string().as_bytes()), 400, "{bad}");
+    }
+    payload.post("settings", r#"{"image":"bazzite","usb_data_gib":" 64 "}"#);
+    assert_eq!(payload.json("status")["install"]["usb_data_gib"], "64");
+    assert!(payload.job("data-dir-boot", INSTALL));
+    assert!(has(&ps5.installer_conf(DATA), "usb_data_gib=64"));
+    payload.post("settings", r#"{"usb_data_gib":""}"#);
+    assert!(payload.json("status")["install"]["usb_data_gib"].is_null());
 }

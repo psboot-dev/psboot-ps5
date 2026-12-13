@@ -1,10 +1,11 @@
-//! The image list (PSBOOT_CATALOG, an image repository's catalog, version 3, its ps5 list): the images to pick
-//! from, each by its full reference, as the list names them with the tags its registry has; and the runtime its
-//! installer method runs in.
+//! The image list (PSBOOT_CATALOG, an image repository's catalog, version 3, its ps5 list, read by
+//! psboot_images::catalog): the images to pick from, each by its full reference, as the list names them with the
+//! tags its registry has; and the runtime its installer method runs in.
 use crate::config::{IMAGE_CACHE, IMAGE_RETRY, STACK};
 use crate::registry::{self, Reference};
+use psboot_images::catalog::List;
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// The image list: PSBOOT_CATALOG (tests, whose stand-in serves http), else over https only from PSBOOT_CATALOG at
@@ -20,47 +21,44 @@ fn read_catalog() -> Result<(String, Vec<u8>), String> {
     Ok((url, body))
 }
 
-static CATALOG: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+/// The catalog as read, and its ps5 list.
+pub struct Read {
+    pub bytes: Vec<u8>,
+    pub list: List,
+}
 
-/// The catalog's version this payload reads.
-const VERSION: u64 = 3;
-/// The catalog's list for this platform.
-const PLATFORM: &str = "ps5";
+static CATALOG: Mutex<Option<(Instant, Arc<Read>)>> = Mutex::new(None);
+
 /// How the payload installs a list's images: bootc's, through the list's runtime.
 const METHOD: &str = "bootc";
 
 /// The image list, read again after IMAGE_CACHE.
-fn catalog() -> Result<Value, String> {
+pub fn catalog() -> Result<Arc<Read>, String> {
     if let Some((t, v)) = &*CATALOG.lock().unwrap()
         && t.elapsed() < IMAGE_CACHE
     {
         return Ok(v.clone());
     }
-    let (url, body) = read_catalog()?;
-    let all: Value = serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))?;
-    let v = ours(&all).map_err(|e| format!("{url}: {e}"))?;
+    let (url, bytes) = read_catalog()?;
+    let list = ours(&bytes).map_err(|e| format!("{url}: {e}"))?;
+    let v = Arc::new(Read { bytes, list });
     *CATALOG.lock().unwrap() = Some((Instant::now(), v.clone()));
     Ok(v)
 }
 
-/// The catalog's list for this platform, if the payload reads the catalog's version and installs the list's method.
-fn ours(all: &Value) -> Result<Value, String> {
-    if all["version"].as_u64() != Some(VERSION) {
-        return Err(format!("catalog version {}, this payload reads version {VERSION}", all["version"]));
-    }
-    let v = all["platforms"].get(PLATFORM).filter(|v| v.is_object()).ok_or(format!("no {PLATFORM} images"))?;
-    match v["method"].as_str() {
-        Some(METHOD) => Ok(v.clone()),
-        m => Err(format!(
-            "the {PLATFORM} list's method is {}, this payload installs {METHOD} lists",
-            m.unwrap_or("none")
-        )),
+/// The catalog's ps5 list, if the payload reads the catalog's version and installs the list's method.
+fn ours(bytes: &[u8]) -> Result<List, String> {
+    let list = registry::store::ps5_list(bytes)?;
+    match list.method.as_deref() {
+        Some(METHOD) => Ok(list),
+        m => Err(format!("the ps5 list's method is {}, this payload installs {METHOD} lists", m.unwrap_or("none"))),
     }
 }
 
-/// The list's entries, `images` before `per_release`.
-fn entries(list: &Value) -> impl Iterator<Item = &Value> {
-    ["images", "per_release"].iter().flat_map(|k| list[k].as_array().into_iter().flatten())
+/// The list's entries, `images` before `per_release`: (name, image).
+fn entries(list: &List) -> impl Iterator<Item = (&str, &str)> {
+    let images = list.images.iter().map(|i| (i.name.as_str(), i.image.as_str()));
+    images.chain(list.per_release.iter().map(|p| (p.name.as_str(), p.image.as_str())))
 }
 
 /// A reference's registry and repository, without its tag and digest.
@@ -72,13 +70,12 @@ fn repository(r: &Reference) -> String {
 pub fn known() -> Option<String> {
     let c = CATALOG.lock().unwrap();
     let (_, v) = c.as_ref()?;
-    entries(v).find_map(|i| i["image"].as_str()).map(str::to_string)
+    entries(&v.list).map(|(_, i)| i).find(|i| !i.is_empty()).map(str::to_string)
 }
 
 /// The runtime the list's installer method runs in.
 pub fn runtime() -> Result<String, String> {
-    let v = catalog()?;
-    v["runtime"].as_str().map(str::to_string).ok_or_else(|| "the image list names no runtime".into())
+    catalog()?.list.runtime.clone().ok_or_else(|| "the image list names no runtime".into())
 }
 
 /// bazzite, owner/ps5-bazzite or ghcr.io/owner/ps5-bazzite, with or without a tag. A name alone is the list's
@@ -90,69 +87,32 @@ pub fn normalize(r: &str) -> String {
         r.to_string()
     } else if r.contains('/') {
         format!("ghcr.io/{r}")
-    } else if let Ok(list) = catalog() {
-        named(&list, r)
+    } else if let Ok(c) = catalog() {
+        named(&c.list, r)
     } else {
         r.to_string()
     }
 }
 
-fn named(list: &Value, r: &str) -> String {
+fn named(list: &List, r: &str) -> String {
     let (name, rest) = r.split_at(r.find([':', '@']).unwrap_or(r.len()));
-    let image = |i: &Value| i["image"].as_str().and_then(|i| Reference::parse(i).ok());
+    let image = |i: &str| Reference::parse(i).ok();
     let called =
-        |i: &&Value| i["name"] == name || image(i).is_some_and(|i| i.repository.rsplit('/').next() == Some(name));
+        |(n, i): &(&str, &str)| *n == name || image(i).is_some_and(|i| i.repository.rsplit('/').next() == Some(name));
     match entries(list).find(called) {
-        Some(i) if rest.is_empty() => i["image"].as_str().unwrap_or(r).to_string(),
-        Some(i) => image(i).map_or(r.to_string(), |i| format!("{}{rest}", repository(&i))),
+        Some((_, i)) if rest.is_empty() => i.to_string(),
+        Some((_, i)) => image(i).map_or(r.to_string(), |i| format!("{}{rest}", repository(&i))),
         None => r.to_string(),
     }
 }
 
-fn order(t: &str) -> (bool, i64) {
-    (t != "latest", -t.parse::<i64>().unwrap_or(0))
-}
-
-/// The images to offer, `(image, name, tag)`, as the list names them: the `images` entries in their order; then
-/// the releases of a `per_release` name, latest first, then the newest. A name in both is at the tags its `images`
-/// entries name. The list has only releases whose tag its registry has.
-fn offered(list: &Value) -> Vec<(String, String, String)> {
-    let mut out: Vec<(String, String, String)> = vec![];
-    let images = || list["images"].as_array().into_iter().flatten();
-    for i in images() {
-        let (Some(image), Some(n), Some(t)) = (i["image"].as_str(), i["name"].as_str(), i["tag"].as_str()) else {
-            continue;
-        };
-        if !out.iter().any(|o| o.0 == image) {
-            out.push((image.to_string(), n.to_string(), t.to_string()));
-        }
-    }
-    for p in list["per_release"].as_array().into_iter().flatten() {
-        let Some(n) = p["name"].as_str() else { continue };
-        if images().any(|i| i["name"] == n) || out.iter().any(|o| o.1 == n) {
-            continue;
-        }
-        let mut releases: Vec<(String, String, String)> = p["releases"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|r| Some((r["image"].as_str()?.to_string(), n.to_string(), r["tag"].as_str()?.to_string())))
-            .collect();
-        releases.sort_by_key(|r| order(&r.2));
-        out.extend(releases);
-    }
-    out
-}
-
 fn look_up() -> Value {
-    let list = match catalog() {
-        Ok(l) => l,
+    let c = match catalog() {
+        Ok(c) => c,
         Err(e) => return json!({ "error": e }),
     };
-    let found: Vec<Value> = offered(&list)
-        .into_iter()
-        .map(|(image, name, tag)| json!({ "ref": image, "name": name, "tag": tag }))
-        .collect();
+    let found: Vec<Value> =
+        c.list.offered().into_iter().map(|o| json!({ "ref": o.image, "name": o.name, "tag": o.tag })).collect();
     match found.is_empty() {
         true => json!({ "error": "the image list offers no images" }),
         false => json!({ "images": found }),
@@ -191,22 +151,26 @@ mod tests {
 
     const O: &str = "ghcr.io/o/ps5-";
 
+    fn list(ps5: Value) -> List {
+        ours(json!({ "version": 3, "platforms": { "ps5": ps5 } }).to_string().as_bytes()).unwrap()
+    }
+
     #[test]
     fn the_catalogs_version_and_method() {
-        let list = json!({ "method": "bootc", "images": [] });
-        assert_eq!(ours(&json!({ "version": 3, "platforms": { "ps5": list } })), Ok(list.clone()));
-        let refused = |all: Value| ours(&all).unwrap_err();
+        assert_eq!(list(json!({ "method": "bootc", "images": [] })).method.as_deref(), Some("bootc"));
+        let refused = |all: Value| ours(all.to_string().as_bytes()).unwrap_err();
+        let bootc = json!({ "method": "bootc", "images": [] });
         let old = json!({ "ps5": { "prefix": O, "images": [] } });
-        assert_eq!(refused(old), "catalog version null, this payload reads version 3");
+        assert_eq!(refused(old), "catalog version none, this reads version 3");
         assert_eq!(
-            refused(json!({ "version": 2, "platforms": { "ps5": list } })),
-            "catalog version 2, this payload reads version 3"
+            refused(json!({ "version": 2, "platforms": { "ps5": bootc } })),
+            "catalog version 2, this reads version 3"
         );
         assert_eq!(
-            refused(json!({ "version": "3", "platforms": { "ps5": list } })),
-            r#"catalog version "3", this payload reads version 3"#
+            refused(json!({ "version": "3", "platforms": { "ps5": bootc } })),
+            r#"catalog version "3", this reads version 3"#
         );
-        assert_eq!(refused(json!({ "version": 3, "platforms": { "asahi": list } })), "no ps5 images");
+        assert_eq!(refused(json!({ "version": 3, "platforms": { "asahi": bootc } })), "no ps5 images");
         assert_eq!(
             refused(json!({ "version": 3, "platforms": { "ps5": { "method": "rootfs" } } })),
             "the ps5 list's method is rootfs, this payload installs bootc lists"
@@ -215,17 +179,20 @@ mod tests {
             refused(json!({ "version": 3, "platforms": { "ps5": {} } })),
             "the ps5 list's method is none, this payload installs bootc lists"
         );
+        let bad = json!({ "method": "bootc", "images": [{ "name": "a", "image": "r:t", "tag": "t", "digest": "x" }] });
+        assert_eq!(refused(json!({ "version": 3, "platforms": { "ps5": bad } })), "ps5: r:t: x: not a sha256 digest");
     }
 
     #[test]
     fn a_name_alone_is_at_the_lists_tag() {
-        let list = json!({
+        let list = list(json!({
+            "method": "bootc",
             "images": [
-                { "name": "bazzite", "image": format!("{O}bazzite:latest") },
-                { "name": "almalinux", "image": format!("{O}almalinux:10") },
+                { "name": "bazzite", "image": format!("{O}bazzite:latest"), "tag": "latest" },
+                { "name": "almalinux", "image": format!("{O}almalinux:10"), "tag": "10" },
             ],
             "per_release": [{ "name": "fedora-kinoite", "image": format!("{O}fedora-kinoite:latest") }],
-        });
+        }));
         assert_eq!(named(&list, "bazzite"), format!("{O}bazzite:latest"));
         assert_eq!(named(&list, "ps5-almalinux"), format!("{O}almalinux:10"));
         assert_eq!(named(&list, "almalinux:10-kitten"), format!("{O}almalinux:10-kitten"));
@@ -234,14 +201,15 @@ mod tests {
         assert_eq!(named(&list, &format!("almalinux@{d}")), format!("{O}almalinux@{d}"));
         assert_eq!(named(&list, "fedora-kinoite"), format!("{O}fedora-kinoite:latest"));
         assert_eq!(named(&list, "other"), "other");
-        assert_eq!(named(&json!({}), "bazzite"), "bazzite");
+        assert_eq!(named(&List::default(), "bazzite"), "bazzite");
     }
 
     #[test]
     fn the_images_the_list_names() {
         let image = |n: &str, t: &str| json!({ "name": n, "base": "fedora", "image": format!("{O}{n}:{t}"), "tag": t });
         let release = |n: &str, t: &str| json!({ "image": format!("{O}{n}:{t}"), "tag": t });
-        let list = json!({
+        let list = list(json!({
+            "method": "bootc",
             "images": [
                 image("bazzite", "stable"),
                 image("bluefin", "stable"),
@@ -255,12 +223,13 @@ mod tests {
                 { "name": "bluefin", "releases": [release("bluefin", "latest")] },
                 { "name": "fedora-base", "image": format!("{O}fedora-base:latest") },
             ],
-        });
-        let offered: Vec<String> = offered(&list)
+        }));
+        let offered: Vec<String> = list
+            .offered()
             .into_iter()
-            .map(|(i, n, t)| {
-                assert_eq!(i, format!("{O}{n}:{t}"));
-                format!("{n}:{t}")
+            .map(|o| {
+                assert_eq!(o.image, format!("{O}{}:{}", o.name, o.tag));
+                format!("{}:{}", o.name, o.tag)
             })
             .collect();
         let want = ["bazzite:stable", "bluefin:stable", "bluefin:lts"];
