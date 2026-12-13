@@ -10,11 +10,6 @@ pub struct Reference {
     pub digest: Option<String>,
 }
 
-pub(crate) fn is_sha256(d: &str) -> bool {
-    d.strip_prefix("sha256:")
-        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-}
-
 fn valid_component(c: &str) -> bool {
     let b = c.as_bytes();
     let alnum = |x: &u8| x.is_ascii_lowercase() || x.is_ascii_digit();
@@ -35,7 +30,7 @@ impl Reference {
     pub fn parse(s: &str) -> Result<Reference, String> {
         let bad = |why: &str| format!("{s}: {why}");
         let (name, digest) = match s.split_once('@') {
-            Some((n, d)) if is_sha256(d) => (n, Some(d.to_string())),
+            Some((n, d)) if psboot_images::oci::sha256(d).is_ok() => (n, Some(d.to_string())),
             Some(_) => return Err(bad("the digest is not sha256:<64 hex digits>")),
             None => (s, None),
         };

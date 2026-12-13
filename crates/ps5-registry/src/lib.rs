@@ -2,7 +2,8 @@ mod blob;
 mod layer;
 mod reference;
 mod registry;
-pub use layer::checked;
+pub mod store;
+pub use layer::{checked, unzstd};
 pub use reference::Reference;
 pub use registry::*;
 

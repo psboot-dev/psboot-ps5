@@ -29,6 +29,11 @@ impl<R: BufRead> Read for Frames<R> {
     }
 }
 
+/// A zstd stream, one frame after another, from a file.
+pub fn unzstd(f: File) -> io::Result<impl Read> {
+    Frames::new(BufReader::new(f))
+}
+
 /// The blob downloaded to `file` and checked against its digest, then its zstd stream from there: nothing of it
 /// is read before the check.
 pub fn checked(blob: &Blob, file: &Path) -> Result<impl Read, String> {

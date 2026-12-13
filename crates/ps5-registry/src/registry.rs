@@ -1,9 +1,10 @@
 //! An OCI distribution client: anonymous bearer tokens, manifests and image indexes, blobs.
 //! Runtimes are artifacts of one zstd layer, boot files one layer per file.
 use crate::blob::BlobReader;
-use crate::reference::{Reference, is_sha256};
+use crate::reference::Reference;
+use psboot_images::oci::{self, DOCKER_LIST, INDEX};
+use psboot_images::registry::MANIFEST_ACCEPT;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::{Mutex, OnceLock};
@@ -52,11 +53,6 @@ fn read_url(url: &str, https_only: bool) -> Result<Vec<u8>, String> {
         .and_then(|mut r| r.body_mut().with_config().limit(64 << 20).read_to_vec())
         .map_err(|e| format!("{url}: {e}"))
 }
-
-const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
-const INDEX: &str = "application/vnd.oci.image.index.v1+json";
-const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
-const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
 
 /// One repository's API: https://<registry>, or PS5_REGISTRY for every registry (the tests').
 #[derive(Clone, Debug)]
@@ -183,21 +179,24 @@ pub(crate) fn get(repo: &Repo, url: &str, headers: &[(&str, &str)]) -> Result<Re
     }
 }
 
-pub(crate) fn sha256(b: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(b))
+/// A manifest or an index as the registry sent it, checked against reference when that is a digest; and its
+/// Content-Type.
+fn fetch_raw(repo: &Repo, reference: &str) -> Result<(Vec<u8>, String), String> {
+    let url = repo.url(&format!("manifests/{reference}"));
+    let mut r = get(repo, &url, &[("Accept", MANIFEST_ACCEPT)])?;
+    let header = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let header = header.split(';').next().unwrap_or("").trim().to_string();
+    let body = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
+    if oci::sha256(reference).is_ok() && oci::digest(&body) != reference {
+        return Err(format!("{url}: the manifest's digest is {}", oci::digest(&body)));
+    }
+    Ok((body, header))
 }
 
 /// A manifest or an index, and whether it is an index.
 fn fetch_manifest(repo: &Repo, reference: &str) -> Result<(bool, Value), String> {
     let url = repo.url(&format!("manifests/{reference}"));
-    let accept = [MANIFEST, INDEX, DOCKER_MANIFEST, DOCKER_LIST].join(", ");
-    let mut r = get(repo, &url, &[("Accept", &accept)])?;
-    let header = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let header = header.split(';').next().unwrap_or("").trim().to_string();
-    let body = r.body_mut().with_config().limit(4 << 20).read_to_vec().map_err(|e| format!("{url}: {e}"))?;
-    if is_sha256(reference) && sha256(&body) != reference {
-        return Err(format!("{url}: the manifest's digest is {}", sha256(&body)));
-    }
+    let (body, header) = fetch_raw(repo, reference)?;
     let v: Value = serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))?;
     let kind = v["mediaType"].as_str().unwrap_or(&header);
     let index = kind == INDEX || kind == DOCKER_LIST || (v["manifests"].is_array() && v["layers"].is_null());
@@ -215,7 +214,7 @@ pub(crate) fn select(index: &Value) -> Result<String, String> {
         entries.iter().find(|m| m["platform"]["os"] == "linux" && m["platform"]["architecture"] == "amd64")
     };
     let d = pick.ok_or("the index has no linux/amd64 manifest")?["digest"].as_str().unwrap_or("");
-    if !is_sha256(d) {
+    if oci::sha256(d).is_err() {
         return Err(format!("index entry digest {d:?} is not sha256"));
     }
     Ok(d.to_string())
@@ -235,6 +234,20 @@ fn manifest(r: &Reference) -> Result<(Repo, Value), String> {
     Ok((repo, v))
 }
 
+/// The manifest `digest` names in image's repository, byte for byte as the registry has it.
+pub fn manifest_bytes(image: &str, digest: &str) -> Result<Vec<u8>, String> {
+    oci::sha256(digest)?;
+    let r = Reference::parse(image)?;
+    fetch_raw(&Repo::of(&r), digest).map(|(b, _)| b)
+}
+
+/// The blob `digest` of `size` bytes in image's repository.
+pub fn blob(image: &str, digest: &str, size: u64) -> Result<Blob, String> {
+    oci::sha256(digest)?;
+    let repo = Repo::of(&Reference::parse(image)?);
+    Ok(Blob { url: repo.url(&format!("blobs/{digest}")), title: digest.into(), digest: digest.into(), size, repo })
+}
+
 pub struct Blob {
     pub(crate) repo: Repo,
     pub title: String,
@@ -251,7 +264,7 @@ fn layers(image: &str) -> Result<Vec<Blob>, String> {
         let (Some(digest), Some(size)) = (l["digest"].as_str(), l["size"].as_u64()) else {
             return Err(format!("{r}: a layer without a digest or size"));
         };
-        if !is_sha256(digest) {
+        if oci::sha256(digest).is_err() {
             return Err(format!("{r}: layer digest {digest} is not sha256"));
         }
         blobs.push(Blob {

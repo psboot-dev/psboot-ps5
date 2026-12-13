@@ -26,6 +26,39 @@ pub struct State {
     pub images: String,
     /// Served as /ps5-linux-loader.elf.
     pub loader: Vec<u8>,
+    /// OCI images by repository, tag and digest, before any other name's manifest.
+    pub oci: Vec<Oci>,
+    /// Blobs asked for by digest.
+    pub blobs_asked: Vec<String>,
+}
+
+/// An OCI image as podman pushes one: a config, its layers and the manifest naming them.
+#[derive(Clone)]
+pub struct Oci {
+    pub repo: String,
+    pub tag: String,
+    pub manifest: Vec<u8>,
+    pub digest: String,
+    pub blobs: Vec<(String, Vec<u8>)>,
+}
+
+impl Oci {
+    /// repo:tag with a config and `layers`.
+    pub fn new(repo: &str, tag: &str, layers: &[Vec<u8>]) -> Oci {
+        let config =
+            json!({"architecture": "amd64", "os": "linux", "rootfs": {"type": "layers"}}).to_string().into_bytes();
+        let desc = |t: &str, b: &[u8]| json!({"mediaType": t, "digest": sha256(b), "size": b.len()});
+        let manifest = json!({
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": desc("application/vnd.oci.image.config.v1+json", &config),
+            "layers": layers.iter().map(|l| desc("application/vnd.oci.image.layer.v1.tar+zstd", l)).collect::<Vec<_>>(),
+        })
+        .to_string()
+        .into_bytes();
+        let blobs = std::iter::once(&config).chain(layers).map(|b| (sha256(b), b.clone())).collect();
+        Oci { repo: repo.into(), tag: tag.into(), digest: sha256(&manifest), manifest, blobs }
+    }
 }
 
 pub struct Registry {
@@ -51,6 +84,8 @@ impl Registry {
             manifests: vec![],
             images: String::new(),
             loader: vec![],
+            oci: vec![],
+            blobs_asked: vec![],
         };
         let state = Arc::new(Mutex::new(state));
         let (s, u) = (state.clone(), url.clone());
@@ -112,6 +147,28 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         write!(c, "HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n{extra}\r\n").map(|_| c)
     }
     let mut s = state.lock().unwrap();
+    // /v2/<repo>/manifests/<tag or digest>, /v2/<repo>/blobs/<digest> of an OCI image.
+    let oci = path.strip_prefix("/v2/").and_then(|p| {
+        let (repo, kind, r) = match (p.rsplit_once("/manifests/"), p.rsplit_once("/blobs/")) {
+            (Some((repo, r)), _) => (repo, "m", r),
+            (_, Some((repo, r))) => (repo, "b", r),
+            _ => return None,
+        };
+        let i = s.oci.iter().find(|i| i.repo == repo && (kind == "b" || i.tag == r || i.digest == r))?;
+        match kind {
+            "m" => Some((true, i.manifest.clone())),
+            _ => Some((false, i.blobs.iter().find(|b| b.0 == r)?.1.clone())),
+        }
+    });
+    if let Some((manifest, body)) = oci.filter(|_| auth) {
+        if !manifest {
+            s.blobs_asked.push(path.rsplit('/').next().unwrap_or("").into());
+        }
+        drop(s);
+        let kind = if manifest { "Content-Type: application/vnd.oci.image.manifest.v1+json\r\n" } else { "" };
+        let status = if start > 0 { "206 Partial Content" } else { "200 OK" };
+        return head(&mut c, status, body.len() - start, kind)?.write_all(&body[start..]);
+    }
     let body = if path == "/images.json" && !s.images.is_empty() {
         s.images.clone().into_bytes()
     } else if path == "/ps5-linux-loader.elf" && !s.loader.is_empty() {
