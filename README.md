@@ -7,7 +7,7 @@ installer and the payload that starts it all. Images come from an image list, su
 
 | Path | |
 |---|---|
-| `crates/ps5boot` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `ps5boot load`, `bless`, `health` in the OS |
+| `crates/ps5boot` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `ps5boot load` and `blessed` in the OS |
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt`, kernel modules |
 | `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's root, the disk image, stage-1's `auto`; a library an image list's installer builds on |
 | `crates/ps5-registry` | pulls disk images, boot files and runtimes from an OCI registry |
@@ -15,6 +15,7 @@ installer and the payload that starts it all. Images come from an image list, su
 | `kernel/` | psboot's kernel: ps5-linux-patches with `kernel/patches` and `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
+| `rootfs/` | the units and udev rules an OS image needs for stage-1, `ps5boot` and `ps5-install`, in `rootfs.tar` |
 
 ## Build
 
@@ -23,22 +24,27 @@ sudo kernel/build.sh work/kmod
 sudo stage1/build.sh out/initrd.img work/kmod/lib/modules/<version>   # or none
 ```
 
-CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commit, `pr-<n>`): `bzImage`,
-`initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the installer
-after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install`, `psbootctl` and
-`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them).
+CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commit, `pr-<n>` with its head commit):
+`bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
+installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install`, `psbootctl`,
+`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them) and `rootfs.tar`.
 An image list's OS kernel is its own; psboot's needs nothing from it.
 
-An image ships `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in `/usr/libexec/ps5/`,
-`ps5-install` and `psbootctl` in `/usr/bin/`. The installer writes the boot files from there, a warm reboot starts
-the next deployment's, and `psbootctl --graceful update /usr/lib/ps5boot/psboot.efi` at every boot puts a newer
-one on the ESP (or the USB drive's FAT), never an older one, as systemd-boot-update.service does.
+An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in
+`/usr/libexec/ps5/`, `ps5-install` and `psbootctl` in `/usr/bin/`, `rootfs/`, and psboot's units for `psbootctl`
+(`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`). The installer writes the boot files from there, a warm reboot
+starts the next deployment's, and psboot-update.service, its drop-in naming `/usr/lib/ps5boot/psboot.efi`, puts a
+newer one on the ESP (or the USB drive's FAT) at every boot, never an older one, as systemd-boot-update.service
+does. A new deployment's boots are counted when its image has psboot-bless.service: `ps5boot load` gives its entry
+tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` before boot-complete.target,
+`psbootctl bless good` takes the counter off after it, and `ps5boot blessed` (ps5boot-blessed.service) notes the
+deployment, which gets no tries again.
 
 Beside `initrd.img`: `ps5boot`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
-`stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
-psboot-build, psboot-stub and `psbootctl` come from psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit
-the lock files pin (`podman artifact pull`); `PSBOOT_BUILD=`, `PSBOOT_STUB=` and `PSBOOTCTL=<file>` take others,
-such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
+`stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` beside them.
+psboot-build, psboot-stub, `psbootctl` and `psboot-rootfs.tar` come from psboot's CI, `ghcr.io/<owner>/psboot:<commit>`
+for the commit the lock files pin (`podman artifact pull`); `PSBOOT_BUILD=`, `PSBOOT_STUB=`, `PSBOOTCTL=` and
+`PSBOOT_ROOTFS=<file>` take others, such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
 
 `ps5boot`'s `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `ps5boot dump-display <file>`.
