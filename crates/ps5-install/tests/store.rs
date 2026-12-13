@@ -4,8 +4,8 @@
 //! before any download. Then, as root (`cargo test -- --include-ignored`), on an ext4 loop disk standing in for a USB drive: an
 //! install from it with no registry to reach, a bad copy refused, a blank drive with a store not erased.
 
-use ps5_install::store::pick;
-use ps5_registry::store::{self as st, Store};
+use psboot_install::store::pick;
+use psboot_registry::store::{self as st, Store};
 use standin::*;
 use std::fs;
 use std::path::Path;
@@ -75,7 +75,11 @@ fn store_into_a_directory() {
     let url = reg.url.clone();
     let cat = format!("{url}/images.json");
     let env = |fs: &'static str| {
-        [("PS5_REGISTRY", url.clone()), ("PS5_INSTALL_CATALOG", cat.clone()), ("PS5_INSTALL_STORE_FS", fs.into())]
+        [
+            ("PSBOOT_REGISTRY", url.clone()),
+            ("PSBOOT_INSTALL_CATALOG", cat.clone()),
+            ("PSBOOT_INSTALL_STORE_FS", fs.into()),
+        ]
     };
     let store = |fs: &'static str, image: &str| {
         let e = env(fs);
@@ -98,7 +102,7 @@ fn store_into_a_directory() {
     assert_eq!(
         fs::read_to_string(dir.join("index.json")).unwrap(),
         format!(
-            r#"{{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{}","size":{}}}]}}"#,
+            r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"{}","size":{}}}]}}"#,
             image.digest,
             image.manifest.len()
         )
@@ -110,7 +114,7 @@ fn store_into_a_directory() {
     let asked = reg.with(|s| std::mem::take(&mut s.blobs_asked).len());
     assert_eq!(asked, image.blobs.len() + runtime.blobs.len());
     // What the lookup takes.
-    let s = Store::open(&top).unwrap();
+    let s = Store::open(&top, "ps5").unwrap();
     for i in [IMAGE, "ghcr.io/test/ps5-test:1"] {
         let p = pick(&[("/dev/sdb1", &s)], i, None);
         assert_eq!(p.image.as_ref().map(|i| i.1.clone()), Some(dir.clone()), "{i}");
@@ -127,9 +131,9 @@ fn store_into_a_directory() {
     let file = w.p("catalog.json");
     fs::write(&file, catalog(Some(&image), &runtime)).unwrap();
     let e = [
-        ("PS5_REGISTRY", url.as_str()),
-        ("PS5_INSTALL_CATALOG", file.to_str().unwrap()),
-        ("PS5_INSTALL_STORE_FS", "vfat"),
+        ("PSBOOT_REGISTRY", url.as_str()),
+        ("PSBOOT_INSTALL_CATALOG", file.to_str().unwrap()),
+        ("PSBOOT_INSTALL_STORE_FS", "vfat"),
     ];
     let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
     assert!(ok && out.matches("already; left as it is").count() == 2, "the catalog from a file: {out}");
@@ -162,7 +166,7 @@ fn store_into_a_directory() {
     let other_dir = images.join(format!("other-latest-{}", &other.digest[7..19]));
     assert_eq!(fs::read_to_string(other_dir.join("catalog.json")).unwrap(), later);
     assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), catalog(Some(&image), &runtime));
-    let s = Store::open(&top).unwrap();
+    let s = Store::open(&top, "ps5").unwrap();
     assert_eq!(pick(&[("/dev/sdb1", &s)], IMAGE, None).image.map(|i| i.1), Some(dir.clone()));
     assert_eq!(pick(&[("/dev/sdb1", &s)], OTHER, None).image.map(|i| i.1), Some(other_dir.clone()));
 
@@ -193,7 +197,7 @@ fn store_into_a_directory() {
     assert!(!dir.exists());
     // The runtime OTHER's catalog names stays.
     assert!(old_rt.join("index.json").exists());
-    let s = Store::open(&top).unwrap();
+    let s = Store::open(&top, "ps5").unwrap();
     assert_eq!(pick(&[("/dev/sdb1", &s)], IMAGE, None).image.map(|i| i.1), Some(new_dir.clone()));
     assert_eq!(fs::read_to_string(new_dir.join("catalog.json")).unwrap(), newest);
 
@@ -234,18 +238,18 @@ fn store_into_a_directory() {
     let (ok, out) = store("vfat", "ghcr.io/test/ps5-none:latest");
     assert!(!ok && out.contains("the catalog does not name ghcr.io/test/ps5-none:latest"), "{out}");
     let (ok, out) = store("ntfs", IMAGE);
-    assert!(!ok && out.contains("PS5_INSTALL_STORE_FS=ntfs"), "{out}");
+    assert!(!ok && out.contains("PSBOOT_INSTALL_STORE_FS=ntfs"), "{out}");
     assert_eq!(fs::read_to_string(new_dir.join("catalog.json")).unwrap(), newest);
 }
 
 /// An install whose method checks that its --source is a read-only layout. It makes the root in a file of its own:
 /// the partition is the test's root.img, which is no device in the runtime.
 fn runtime(w: &Work) -> Vec<u8> {
-    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 2; exit 0; }\necho \"method: $*\"\n\
-                  [ -f /run/ps5-install/source/index.json ] && ! touch /run/ps5-install/source/x 2>/dev/null &&\n\
+    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 3; exit 0; }\necho \"method: $*\"\n\
+                  [ -f /run/psboot-install/source/index.json ] && ! touch /run/psboot-install/source/x 2>/dev/null &&\n\
                   echo 'method: the layout is there, read-only'\n\
-                  mke2fs -q -F -t ext4 -d /tree /tmp/root.img 16M && mkdir -p /target /run/ps5-install &&\n\
-                  mount /tmp/root.img /target && echo /target > /run/ps5-install/tree\n";
+                  mke2fs -q -F -t ext4 -d /tree /tmp/root.img 16M && mkdir -p /target /run/psboot-install &&\n\
+                  mount /tmp/root.img /target && echo /target > /run/psboot-install/tree\n";
     fs::create_dir_all(w.p("tree")).unwrap();
     fs::write(w.p("tree/data"), "installed\n").unwrap();
     standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount", "touch"], &[], Some("tree"))
@@ -288,7 +292,7 @@ fn install_from_a_store() {
     let cat = format!("{}/images.json", reg.url);
 
     eprintln!("=== stored on the USB drive while the registry is there ===");
-    let env = [("PS5_REGISTRY", reg.url.as_str()), ("PS5_INSTALL_CATALOG", cat.as_str())];
+    let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_CATALOG", cat.as_str())];
     let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(ok, "{out}");
     assert!(!fs::read_to_string("/proc/mounts").unwrap().contains(&usb.0), "unmounted after");
@@ -297,11 +301,11 @@ fn install_from_a_store() {
     sized(&w.p("root.img"), 64 << 20);
     let root = w.p("root.img").to_string_lossy().into_owned();
     let offline = [
-        ("PS5_REGISTRY", "http://127.0.0.1:1"),
-        ("PS5_INSTALL_RUNTIME", "ghcr.io/test/ps5-install-runtime:other"),
-        ("PS5_INSTALL_PART", root.as_str()),
-        ("PS5_INSTALL_EFI", "none"),
-        ("PS5_INSTALL_USB", name.as_str()),
+        ("PSBOOT_REGISTRY", "http://127.0.0.1:1"),
+        ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/ps5-install-runtime:other"),
+        ("PSBOOT_INSTALL_PART", root.as_str()),
+        ("PSBOOT_INSTALL_EFI", "none"),
+        ("PSBOOT_INSTALL_USB", name.as_str()),
     ];
     let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
     assert!(ok, "{out}");
@@ -311,13 +315,13 @@ fn install_from_a_store() {
         out.contains(&format!("installer runtime ghcr.io/test/ps5-install-runtime@{} from the image store", rt.digest))
     );
     assert!(
-        out.contains(&format!("method: install --image {IMAGE} --source oci:/run/ps5-install/source --part {root}"))
+        out.contains(&format!("method: install --image {IMAGE} --source oci:/run/psboot-install/source --part {root}"))
     );
     assert!(out.contains("method: the layout is there, read-only"), "{out}");
     assert!(out.contains(&format!("from the image store on {}: ", usb.0)) || !out.contains("download:"));
     assert!(out.contains("ps5-install: done"), "{out}");
     assert!(!fs::read_to_string("/proc/mounts").unwrap().contains(&usb.0), "the store unmounted after");
-    assert!(!Path::new("/run/ps5-install-runtime").exists());
+    assert!(!Path::new("/run/psboot-install-runtime").exists());
 
     eprintln!("=== a bad copy: refused with the blob's name, nothing written ===");
     sized(&w.p("root.img"), 64 << 20);
@@ -357,7 +361,8 @@ fn install_from_a_store() {
     eprintln!("=== a blank USB drive with a store is not erased ===");
     fs::write(w.p("install.conf"), format!("image={IMAGE}\ntarget=usb\nusb_size={}\nruntime=x\n", 256u64 << 20))
         .unwrap();
-    let auto = [("PS5_INSTALL_CONF", "install.conf"), ("PS5_INSTALL_NET", "lo"), ("PS5_INSTALL_USB", name.as_str())];
+    let auto =
+        [("PSBOOT_INSTALL_CONF", "install.conf"), ("PSBOOT_INSTALL_NET", "lo"), ("PSBOOT_INSTALL_USB", name.as_str())];
     let (ok, out) = output(&w, &auto, &["auto", "LABEL=ps5root"]);
     assert!(!ok && out.contains(&format!("{} holds an image store on {}", usb.0, usb.0)), "{out}");
     assert!(out.contains("erasing the drive would lose it") && !out.contains("partitioning"));
@@ -372,7 +377,7 @@ fn install_from_a_store() {
     assert!(ok, "{out}");
     sized(&w.p("root.img"), 64 << 20);
     let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
-    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 2"), "{out}");
+    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 3"), "{out}");
     assert!(out.contains(&format!("; it is from the image store on {} (psboot/images/runtime-", usb.0)), "{out}");
     assert!(out.contains("store the image again with this ps5-install's catalog"), "{out}");
 }
@@ -410,13 +415,13 @@ fn nothing_written_before_the_image_is_found() {
         let mut c = Command::new("unshare");
         c.args(["--net", BIN, "auto", root]).current_dir(&w.0);
         c.envs([
-            ("PS5_REGISTRY", "http://127.0.0.1:1"),
-            ("PS5_INSTALL_CONF", "install.conf"),
-            ("PS5_INSTALL_USB", name.as_str()),
-            ("PS5_INSTALL_DISK", "m2.img"),
+            ("PSBOOT_REGISTRY", "http://127.0.0.1:1"),
+            ("PSBOOT_INSTALL_CONF", "install.conf"),
+            ("PSBOOT_INSTALL_USB", name.as_str()),
+            ("PSBOOT_INSTALL_DISK", "m2.img"),
         ]);
         if net {
-            c.env("PS5_INSTALL_NET", "lo");
+            c.env("PSBOOT_INSTALL_NET", "lo");
         }
         let o = c.output().unwrap();
         let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();

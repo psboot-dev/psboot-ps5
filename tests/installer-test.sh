@@ -20,7 +20,7 @@ if [ -s "$W/r/modules/installer.list" ] && ! grep -qx exfat "$W/r/modules/instal
     echo "no exfat in /modules/installer.list" >&2
     exit 1
 fi
-# Its ps5-install, built with the environment hooks the test uses (PS5_INSTALL_NET).
+# Its ps5-install, built with the environment hooks the test uses (PSBOOT_INSTALL_NET).
 install -m 0755 "$TEST_BIN" "$W/r/usr/bin/ps5-install"
 check='
     /bin/busybox mkdir -p /usr/bin /usr/sbin /sbin
@@ -30,12 +30,12 @@ check='
     mkfs.exfat -V | grep "^exfatprogs"
     wpa_supplicant -v | head -1
     ps5-install --help | head -1
-    PS5_INSTALL_RUNTIME="$RUNTIME" ps5-install install "$LOOKUP" --dry-run
+    PSBOOT_INSTALL_RUNTIME="$RUNTIME" ps5-install install "$LOOKUP" --dry-run
     # The installer itself, as far as a container goes: its settings,
     # ghcr.io and its log on port 8085.
     printf "image=%s\\nruntime=%s\\ntarget=m2\\ndryrun=1\\n" "$LOOKUP" "$RUNTIME" > /ps5-install.conf
-    PS5_INSTALL_NET=eth0 ps5-install auto LABEL=ps5root-m2
-    for _ in 1 2 3 4 5; do wget -q -O /tmp/page "http://127.0.0.1:8085/?token=$(cat /run/ps5-install.token)" && break; sleep 1; done
+    PSBOOT_INSTALL_NET=eth0 ps5-install auto LABEL=ps5root-m2
+    for _ in 1 2 3 4 5; do wget -q -O /tmp/page "http://127.0.0.1:8085/?token=$(cat /run/psboot-install.token)" && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
 '
 # As a container's root file system, for its /dev, /proc and DNS.

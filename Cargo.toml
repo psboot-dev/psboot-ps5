@@ -18,9 +18,9 @@ psboot-blk = { git = "https://github.com/psboot-dev/psboot" }
 psboot-bootc-layout = { git = "https://github.com/psboot-dev/psboot" }
 psboot-core = { git = "https://github.com/psboot-dev/psboot" }
 psboot-images = { git = "https://github.com/psboot-dev/psboot" }
-psboot-net = { git = "https://github.com/psboot-dev/psboot" }
+psboot-install = { git = "https://github.com/psboot-dev/psboot" }
+psboot-registry = { git = "https://github.com/psboot-dev/psboot" }
 ps5-platform = { path = "crates/ps5-platform" }
-ps5-registry = { path = "crates/ps5-registry" }
 standin = { path = "crates/standin" }
 libc = "0.2"
 serde_json = "1"

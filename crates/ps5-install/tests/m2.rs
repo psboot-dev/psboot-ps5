@@ -87,14 +87,14 @@ fn m2() {
 
     eprintln!("=== init refuses a drive PS5 OS never formatted ===");
     sized(&p("blank.img"), 8 << 30);
-    assert!(!run(&w, &[("PS5_INSTALL_DISK", "blank.img")], &["init", "--yes"]));
+    assert!(!run(&w, &[("PSBOOT_INSTALL_DISK", "blank.img")], &["init", "--yes"]));
 
     eprintln!("=== init ===");
     sized(&p("ssd.img"), 8 << 30);
     let (head, tail) = (random(32 * MIB), random(PS5_TAIL as usize * 512));
     write_at(&p("ssd.img"), 0, &head);
     write_at(&p("ssd.img"), (8 << 30) - tail.len() as u64, &tail);
-    assert!(run(&w, &[("PS5_INSTALL_DISK", "ssd.img")], &["init", "--yes"]));
+    assert!(run(&w, &[("PSBOOT_INSTALL_DISK", "ssd.img")], &["init", "--yes"]));
     let ssd = fs::File::open(p("ssd.img")).unwrap();
     let mut b = vec![0; head.len()];
     ssd.read_exact_at(&mut b, 0).unwrap();
@@ -132,10 +132,10 @@ fn m2() {
     let r = reg.url.as_str();
     let env = |efi| {
         vec![
-            ("PS5_REGISTRY", r),
-            ("PS5_INSTALL_RUNTIME", RUNTIME),
-            ("PS5_INSTALL_PART", part.as_str()),
-            ("PS5_INSTALL_EFI", efi),
+            ("PSBOOT_REGISTRY", r),
+            ("PSBOOT_INSTALL_RUNTIME", RUNTIME),
+            ("PSBOOT_INSTALL_PART", part.as_str()),
+            ("PSBOOT_INSTALL_EFI", efi),
         ]
     };
     let (ok, out) = output(&w, &env("efi"), &["install", image, "--yes"]);
@@ -154,7 +154,7 @@ fn m2() {
         fs::read_to_string(p("efi/cmdline.txt")).unwrap(),
         "root=LABEL=ps5root rw console=tty0 psboot.root=LABEL=ps5root-m2\n"
     );
-    assert!(!Path::new("/run/ps5-install-runtime").exists());
+    assert!(!Path::new("/run/psboot-install-runtime").exists());
 
     eprintln!("=== install for stage-1's installer: no FAT partition ===");
     let efi = |w: &Work| ["psboot/uboot-shim", UKI, "cmdline.txt"].map(|f| fs::read(w.p(&format!("efi/{f}"))).unwrap());
@@ -171,7 +171,7 @@ fn m2() {
     reg.with(|s| s.digest = digest);
 
     eprintln!("=== dry run ===");
-    let dry = [("PS5_REGISTRY", r), ("PS5_INSTALL_RUNTIME", RUNTIME), ("PS5_INSTALL_PART", "/nonexistent")];
+    let dry = [("PSBOOT_REGISTRY", r), ("PSBOOT_INSTALL_RUNTIME", RUNTIME), ("PSBOOT_INSTALL_PART", "/nonexistent")];
     assert!(run(&w, &dry, &["install", image, "--dry-run"]));
     assert!(!run(&w, &dry[..1], &["install", image, "--dry-run"]), "no runtime");
 }
@@ -182,10 +182,10 @@ const RUNTIME: &str = "ghcr.io/test/ps5-install-runtime:1";
 /// A runtime whose method makes ext4 on the root of the tree in the test's tree/, mounted on /target, as the image
 /// list's method installs an image.
 fn runtime(w: &Work) -> Vec<u8> {
-    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 2; exit 0; }\necho \"method: $*\"\n\
+    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 3; exit 0; }\necho \"method: $*\"\n\
                   while [ $# -gt 0 ]; do [ \"$1\" = --part ] && part=\"$2\"; shift; done\n\
-                  mke2fs -q -F -t ext4 -d /tree \"$part\" && mkdir -p /target /run/ps5-install &&\n\
-                  mount \"$part\" /target && echo /target > /run/ps5-install/tree\n";
+                  mke2fs -q -F -t ext4 -d /tree \"$part\" && mkdir -p /target /run/psboot-install &&\n\
+                  mount \"$part\" /target && echo /target > /run/psboot-install/tree\n";
     standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"))
 }
 
@@ -257,10 +257,10 @@ fn usb() {
     let r = reg.url.as_str();
     let auto = |usb_disks: &str, root: &str| {
         let env = [
-            ("PS5_REGISTRY", r),
-            ("PS5_INSTALL_CONF", "install.conf"),
-            ("PS5_INSTALL_NET", "lo"),
-            ("PS5_INSTALL_USB", usb_disks),
+            ("PSBOOT_REGISTRY", r),
+            ("PSBOOT_INSTALL_CONF", "install.conf"),
+            ("PSBOOT_INSTALL_NET", "lo"),
+            ("PSBOOT_INSTALL_USB", usb_disks),
         ];
         let done = output(&w, &env, &["auto", root]);
         let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
@@ -324,8 +324,11 @@ fn usb() {
 fn pinned_image() {
     let w = Work::new("ps5-install-pinned");
     let reg = Registry::start(random(MIB), None);
-    let env =
-        [("PS5_REGISTRY", reg.url.as_str()), ("PS5_INSTALL_RUNTIME", RUNTIME), ("PS5_INSTALL_PART", "/nonexistent")];
+    let env = [
+        ("PSBOOT_REGISTRY", reg.url.as_str()),
+        ("PSBOOT_INSTALL_RUNTIME", RUNTIME),
+        ("PSBOOT_INSTALL_PART", "/nonexistent"),
+    ];
     let dry = |digest: &str| run(&w, &env, &["install", &format!("ghcr.io/o/ps5-x:latest@{digest}"), "--dry-run"]);
     assert!(dry(&reg.with(|s| sha256(&s.manifest()))));
     assert!(!dry(&format!("sha256:{}", "1".repeat(64))), "a manifest that is not the digest's");

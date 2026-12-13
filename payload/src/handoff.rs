@@ -98,7 +98,7 @@ pub fn archive(dir: &Path, from_data_dir: bool) -> Result<Vec<u8>, String> {
     files.extend(viola.unwrap_or_default());
     // Linux on the PS5 has no clock before the network, and the installer's TLS needs one.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    files.push(("ps5-install.time".into(), 0o100644, format!("{now}\n").into_bytes()));
+    files.push((ps5_platform::conf::TIME.into(), 0o100644, format!("{now}\n").into_bytes()));
     files.push(("psboot/connection.json".into(), 0o100600, connection(&devices)));
     let entries = files.iter().map(|(n, m, b)| Entry::new(n, *m, b));
     cpio::write(cpio::with_dirs(entries)).map_err(|e| format!("the archive for Linux: {e}"))

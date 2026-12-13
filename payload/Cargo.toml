@@ -11,8 +11,8 @@ name = "psboot"
 path = "src/main.rs"
 
 [features]
-# The tests' stand-ins, read with ps5-registry's test_hook: PS5_REGISTRY and the PSBOOT_ ones.
-test-hooks = ["ps5-registry/test-hooks"]
+# The tests' stand-ins, read with psboot-registry's test_hook: PSBOOT_REGISTRY and the other PSBOOT_ ones.
+test-hooks = ["psboot-registry/test-hooks"]
 
 # Without these (on a PC) it runs as is, for tests.
 [target.'cfg(target_vendor = "sie")'.dependencies]
@@ -21,9 +21,9 @@ ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
 
 [dependencies]
 ps5-platform = { path = "../crates/ps5-platform" }
-ps5-registry = { path = "../crates/ps5-registry" }
 psboot-formats = { git = "https://github.com/psboot-dev/psboot" }
 psboot-images = { git = "https://github.com/psboot-dev/psboot" }
+psboot-registry = { git = "https://github.com/psboot-dev/psboot" }
 qrcodegen = "1.8.0"
 ruzstd = "0.9.1"
 serde = { version = "1", features = ["derive"] }

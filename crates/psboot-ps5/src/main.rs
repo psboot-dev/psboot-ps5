@@ -146,11 +146,11 @@ impl Plugin for Ps5 {
     }
 
     fn has_modules(&self, group: &str) -> bool {
-        Path::new(ps5_platform::kmod::DIR).join(list(group)).exists()
+        Path::new(psboot_install::kmod::DIR).join(list(group)).exists()
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        if self.has_modules(group) { ps5_platform::kmod::load(&list(group)) } else { vec![] }
+        if self.has_modules(group) { psboot_install::kmod::load(&list(group)) } else { vec![] }
     }
 
     fn home(&self) -> Option<(PathBuf, PathBuf)> {

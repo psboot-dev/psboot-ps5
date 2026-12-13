@@ -1,4 +1,4 @@
-//! An image store on a USB drive PS5 OS has mounted (psboot_images::store, written by ps5-registry): the picked
+//! An image store on a USB drive PS5 OS has mounted (psboot_images::store, written by psboot-registry): the picked
 //! image and the catalog's runtime by their digests, for ps5-install to install without the network.
 use crate::config::USB_STORES;
 use crate::data_dir_boot::has_boot_files;
@@ -26,7 +26,7 @@ fn boot(d: &Path) -> bool {
 /// in psboot/images).
 pub fn folders() -> Vec<Value> {
     let there = USB_STORES.iter().map(|d| (d, sys(d))).filter(|(_, p)| p.is_dir());
-    let store = |p: &Path| !ps5_registry::store::layouts(&p.join(DIR)).is_empty();
+    let store = |p: &Path| !psboot_registry::store::layouts(&p.join(DIR)).is_empty();
     there.map(|(d, p)| json!({ "dir": d, "boot": boot(&p), "store": store(&p) })).collect()
 }
 
@@ -56,7 +56,7 @@ pub fn run(image: &str, to: &str) -> Result<(), String> {
     if fs == FileSystem::Fat {
         log(&format!("{to}: taken for FAT, which holds files up to 4 GiB"));
     }
-    ps5_registry::store::store(&d, fs, None, &c.bytes, image)?;
+    psboot_registry::store::store(&d, crate::images::PLATFORM, fs, None, &c.bytes, image)?;
     toast(&format!("{image} is on the USB drive in {to}: it installs without the network"));
     Ok(())
 }

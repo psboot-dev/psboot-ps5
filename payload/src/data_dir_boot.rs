@@ -2,9 +2,10 @@
 use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI};
 use crate::settings::{self, InstallTarget, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
-use ps5_platform::conf::{INSTALL, get};
+use ps5_platform::conf::INSTALL;
 use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
 use psboot_formats::{cpio, pe};
+use psboot_images::settings::get;
 use std::collections::HashMap;
 use std::path::Path;
 

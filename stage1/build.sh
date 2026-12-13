@@ -2,7 +2,7 @@
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
 # Beside <out.img>: psboot-ps5, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
 # them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. <install.img>: stage-1 with the installer
-# (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
+# (ps5-install, beside it too); PSBOOT_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 # With <install.img> and psboot.efi: rootfs.tar, what an OS image takes from here (stage1/rootfs.sh).
 # In test/ beside them: the tests' psboot-ps5 and ps5-install, built with the test-hooks feature.
 set -euo pipefail
@@ -18,7 +18,7 @@ if [ $# -ge 3 ]; then
     INSTALL="$(abs "$2")"
     shift
     [ "$(dirname "$INSTALL")" = "$(dirname "$OUT")" ] || { echo "both images go into one directory" >&2; exit 1; }
-    args+=(-e "PS5_INSTALL_RUNTIME=${PS5_INSTALL_RUNTIME:-}")
+    args+=(-e "PSBOOT_INSTALL_RUNTIME=${PSBOOT_INSTALL_RUNTIME:-}")
     cmd+=("/out/$(basename "$INSTALL")")
 else
     cmd+=("")

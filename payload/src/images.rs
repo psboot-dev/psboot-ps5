@@ -8,6 +8,9 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+/// The catalog's list of the PS5's images.
+pub const PLATFORM: &str = "ps5";
+
 /// The image list: PSBOOT_CATALOG (tests, whose stand-in serves http), else over https only from PSBOOT_CATALOG at
 /// build time (the repository's CATALOG variable).
 fn read_catalog() -> Result<(String, Vec<u8>), String> {
@@ -48,7 +51,7 @@ pub fn catalog() -> Result<Arc<Read>, String> {
 
 /// The catalog's ps5 list, if the payload reads the catalog's version and installs the list's method.
 fn ours(bytes: &[u8]) -> Result<List, String> {
-    let list = registry::store::ps5_list(bytes)?;
+    let list = psboot_images::catalog::list(bytes, PLATFORM)?;
     match list.method.as_deref() {
         Some(METHOD) => Ok(list),
         m => Err(format!("the ps5 list's method is {}, this payload installs {METHOD} lists", m.unwrap_or("none"))),

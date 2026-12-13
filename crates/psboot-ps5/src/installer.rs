@@ -2,6 +2,7 @@
 use ps5_platform::conf;
 use ps5_platform::root::{INSTALLER, M2_ROOT, USB_ROOT};
 use psboot::{Opts, Plugin, fail, log};
+use psboot_images::settings::{self, get, on};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,15 +53,15 @@ fn find_root(o: &Opts) -> PathBuf {
     let mut install = conf.is_some();
     let wait = o.wait.unwrap_or(if install { WAIT_INSTALLING } else { WAIT });
     if let Some(conf) = &conf {
-        let label = conf::get(conf, "label");
-        if conf::get(conf, "target") == Some("usb") {
+        let label = get(conf, settings::LABEL);
+        if get(conf, settings::TARGET) == Some("usb") {
             (root, fallback) = (format!("LABEL={}", label.unwrap_or(USB_ROOT)), None);
         } else if let Some(l) = label {
             (root, fallback) = (format!("LABEL={l}"), None);
         } else if let Some(f) = fallback.take() {
             root = f;
         }
-        if conf::on(conf, "dryrun") {
+        if on(conf, settings::DRYRUN) {
             if !run(&root) {
                 log!("the dry run failed");
             }

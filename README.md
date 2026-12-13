@@ -8,9 +8,8 @@ installer and the payload that starts it all. Images come from an image list, su
 | Path | |
 |---|---|
 | `crates/psboot-ps5` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `psboot-ps5 load` and `blessed` in the OS |
-| `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt`, kernel modules |
-| `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's (a blank one's by its size), the runtime that makes every root, stage-1's `auto`, image stores (`store`); a library an image list's installer builds on |
-| `crates/ps5-registry` | pulls boot files and runtimes from an OCI registry; reads and fills image stores |
+| `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt` |
+| `crates/ps5-install` | the installer: psboot's psboot-install (the runtime that makes every root, stage-1's `auto`, image stores and `store`) with the PS5's targets, the M.2 SSD's partitions and a USB drive's (a blank one's by its size), and its boot files; a library an image list's installer builds on |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
 | `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches`), which an image list's PS5 kernel starts from too; psboot's kernel is it with `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
@@ -69,7 +68,7 @@ The reboot parameter does the same: `sudo systemctl reboot entry=ID` (`menu=N`, 
 
 Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) comes from the image list's runtime, an OCI
 image that `ps5-install` unpacks into RAM and chroots into to run its method. The runtime comes from the settings
-(`runtime=`), the running image's `/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME` as it was when
+(`runtime=`), the running image's `/usr/lib/ps5-install/runtime`, or `PSBOOT_INSTALL_RUNTIME` as it was when
 `ps5-install` was built.
 
 On a USB drive the root is the partition named `ps5root`, the FAT the one named `ps5boot`. With `usb_size=BYTES` in
@@ -80,21 +79,21 @@ erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the en
 named `psbootdata` (Microsoft basic data), for an image store or files; a drive that has `ps5boot` and `ps5root`
 already is not partitioned again and gets none. A blank drive that holds an image store is not erased.
 
-The method contract, version 2, is what a list's method may rely on:
+The method contract, version 3 (psboot-install's), is what a list's method may rely on:
 
-- The method is `/usr/libexec/ps5-install/method`. `method contract` prints `2`; `ps5-install` refuses a runtime
+- The method is `/usr/libexec/psboot-install/method`. `method contract` prints `3`; `ps5-install` refuses a runtime
   whose method prints another version, or fails. The method refuses to run when `METHOD_CONTRACT` is not its
   version.
 - It runs chrooted into the runtime, as root, with `/dev` (the host's), `/dev/shm`, `/proc`, `/sys`,
   `/sys/fs/cgroup` (cgroup2) and `/tmp` mounted, the host's `/etc/resolv.conf`, and `PATH=/usr/sbin:/usr/bin`,
-  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT=2` and `METHOD_PLATFORM` in its environment. The host
+  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT=3` and `METHOD_PLATFORM` in its environment. The host
   has `/var/lib/containers`, `/var/tmp` and `/run/udev`. Its mounts go when it is done.
 - `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] --filesystem ext4|btrfs|xfs --backend
   ostree|composefs --label LABEL [-- ARGS]` makes the file systems (FAT on ESP), installs IMAGE with ARGS, leaves
-  the root mounted on `/target`, writable, and writes the installed tree's path to `/run/ps5-install/tree`. Its
+  the root mounted on `/target`, writable, and writes the installed tree's path to `/run/psboot-install/tree`. Its
   output is logged; `ps5-install` labels the root last and writes the boot files.
 - `--source oci:DIR` (install, and `convert` through `ps5-install method`): IMAGE's OCI image layout, by the digest
-  the catalog gives it, is at DIR, `/run/ps5-install/source`, which `ps5-install` bind-mounts read-only from an
+  the catalog gives it, is at DIR, `/run/psboot-install/source`, which `ps5-install` bind-mounts read-only from an
   image store. The method installs from it and fetches nothing for the image; the installed root follows IMAGE on
   its registry all the same. For `convert`, IMAGE is its last word when that reads as an image reference (no
   leading `-` or `/`, a `/` in it) and no word is `--source`; `ps5-install` knows nothing else of its options.
@@ -103,7 +102,7 @@ The method contract, version 2, is what a list's method may rely on:
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
   M.2 SSD with `--format-esp` (the ESP holds nothing to keep) and, without an ESP yet, `--shrink-for-esp
   SECTORS`: the method shrinks the root's file system to that, then runs `$METHOD_PLATFORM esp`, which makes the
-  ESP after it. A method that leaves `/run/ps5-install/tree` on the USB drive tells `ps5-install` to put the
+  ESP after it. A method that leaves `/run/psboot-install/tree` on the USB drive tells `ps5-install` to put the
   image's psboot from that tree back on the FAT, which bootctl wrote.
 - `$METHOD_PLATFORM devices DEV` writes udev's database for DEV's disk, which udev cannot read on the M.2 SSD:
   the method runs it before anything reads the database (`bootc install`, lsblk).

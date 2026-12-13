@@ -32,28 +32,28 @@ fn method() {
              \"$METHOD_PLATFORM\" frobnicate || echo 'frobnicate: refused'\nexit 3\n"
         )
     };
-    let reg = Registry::start(runtime(&w, "rt", &script("2")), None);
+    let reg = Registry::start(runtime(&w, "rt", &script("3")), None);
 
     // init as it was before the ESP: the method gets the room the root gives up for one.
     sized(&w.p("ssd.img"), 8 << 30);
     write_at(&w.p("ssd.img"), 0, b"PS5 OS");
     let ssd = w.p("ssd.img").to_string_lossy().into_owned();
     let env = [
-        ("PS5_REGISTRY", reg.url.as_str()),
-        ("PS5_INSTALL_RUNTIME", "ghcr.io/test/runtime:1"),
-        ("PS5_INSTALL_DISK", ssd.as_str()),
+        ("PSBOOT_REGISTRY", reg.url.as_str()),
+        ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/runtime:1"),
+        ("PSBOOT_INSTALL_DISK", ssd.as_str()),
     ];
-    assert!(run(&w, &[env[2], ("PS5_INSTALL_ESP", "0")], &["init", "--yes"]).0);
+    assert!(run(&w, &[env[2], ("PSBOOT_INSTALL_ESP", "0")], &["init", "--yes"]).0);
 
     let (ok, out) = run(&w, &env, &["method", "convert", "--target", "m2", "-y"]);
     assert!(!ok && out.contains("failed (exit status: 3)"), "the method's exit status is ps5-install's failure");
     let want = format!("args: convert --root {ssd}1 --esp {ssd}2 --label ps5root-m2 --format-esp --shrink-for-esp");
     assert!(out.lines().any(|l| l.starts_with(&want) && l.ends_with(" -y")), "{want}");
-    assert!(out.contains("\ncontract: 2\n"));
+    assert!(out.contains("\ncontract: 3\n"));
     assert!(out.contains("\ncommand: sudo ps5-install method convert --target m2\n"));
     assert!(out.contains("\ndevices: done\n") && out.contains("\nfrobnicate: refused\n"));
     assert!(out.contains("platform: unknown step: frobnicate"));
-    assert!(!Path::new("/run/ps5-install-runtime").exists());
+    assert!(!Path::new("/run/psboot-install-runtime").exists());
 
     eprintln!("=== a runtime whose method speaks another contract ===");
     let other = runtime(&w, "rt0", &script("0"));
@@ -62,6 +62,6 @@ fn method() {
         s.blob = other;
     });
     let (ok, out) = run(&w, &env, &["method", "convert", "--target", "m2", "-y"]);
-    assert!(!ok && out.contains("method speaks method contract 0, this ps5-install 2"));
+    assert!(!ok && out.contains("method speaks method contract 0, this ps5-install 3"));
     assert!(!out.contains("args:"), "the method is not run");
 }

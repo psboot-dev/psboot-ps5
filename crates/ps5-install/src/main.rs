@@ -1,10 +1,14 @@
 //! ps5-install: the M.2 SSD's partitions and an install onto them, and stage-1's installer (`auto`).
-use ps5_install::root::{self, Root};
-use ps5_install::runtime::PLATFORM;
-use ps5_install::target::Target;
-use ps5_install::{Res, auto, config, log, m2, me, method, net, store, target};
+use ps5_install::m2;
+use ps5_install::platform::PS5;
+use ps5_platform::gpt::ps5_table;
 use ps5_platform::root::M2_ROOT;
-use ps5_registry::size;
+use psboot_install::platform::{self, Platform, names};
+use psboot_install::root::{self, Root};
+use psboot_install::runtime::PLATFORM;
+use psboot_install::target::Target;
+use psboot_install::{Res, auto, config, log, me, method, net, store, target, udev};
+use psboot_registry::size;
 use std::path::Path;
 use std::process::{Command, exit};
 
@@ -95,11 +99,12 @@ fn usage_error(msg: &str) -> ! {
 }
 
 fn main() {
-    ps5_registry::set_hooks(ps5_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
+    platform::set(&PS5);
+    psboot_registry::set_hooks(psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
     // The copy in the runtime, which the method runs for the PS5's steps.
     if me() == Path::new(PLATFORM) {
         let step: Vec<String> = std::env::args().skip(1).collect();
-        if let Err(e) = method::platform(&step) {
+        if let Err(e) = PS5.step(&step) {
             log(&e);
             exit(1);
         }
@@ -116,7 +121,7 @@ fn main() {
     let (yes, dry, label) = (a.yes, a.dry, a.label.as_deref().unwrap_or(M2_ROOT));
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["udev", name] => {
-            for (k, v) in ps5_platform::udev::props(name) {
+            for (k, v) in udev::props(name, ps5_table) {
                 println!("{k}={v}");
             }
             Ok(())
@@ -153,7 +158,7 @@ fn install(image: Option<&str>, yes: bool, dry: bool, mut root: Root) -> Res {
         Some(i) => i.to_string(),
         None => followed_image()?,
     };
-    let mut m2 = m2::M2::new(config::config().fat.clone());
+    let mut m2 = m2::M2::new(m2::Fat::from_env());
     root.look_in_stores(&image, &m2.parts())?;
     if dry {
         match &root.stored.image {
@@ -163,7 +168,7 @@ fn install(image: Option<&str>, yes: bool, dry: bool, mut root: Root) -> Res {
         return root::find_runtime(&root);
     }
     if let Some((what, e)) = root.look_up_the_rest(&image).first() {
-        return Err(format!("{what}: {e}; it is in no image store either: {}", auto::STORE_HOW));
+        return Err(format!("{what}: {e}; it is in no image store either: {}", names().store_how));
     }
     target::install(&mut m2, &image, yes, &root)
 }

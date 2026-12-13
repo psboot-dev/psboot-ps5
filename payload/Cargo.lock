@@ -335,17 +335,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ps5-registry"
-version = "0.1.0"
-dependencies = [
- "psboot-images",
- "ruzstd",
- "serde_json",
- "sha2 0.10.9",
- "ureq",
-]
-
-[[package]]
 name = "ps5-std-rt"
 version = "0.1.0"
 
@@ -359,17 +348,17 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#e19488fea9f2de9b23f098a858f119a183ac049c"
+source = "git+https://github.com/psboot-dev/psboot#d6d95501a4c2de235c251ec1da0d04f47fc06668"
 
 [[package]]
 name = "psboot-formats"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#e19488fea9f2de9b23f098a858f119a183ac049c"
+source = "git+https://github.com/psboot-dev/psboot#d6d95501a4c2de235c251ec1da0d04f47fc06668"
 
 [[package]]
 name = "psboot-images"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#e19488fea9f2de9b23f098a858f119a183ac049c"
+source = "git+https://github.com/psboot-dev/psboot#d6d95501a4c2de235c251ec1da0d04f47fc06668"
 dependencies = [
  "psboot-json",
  "sha2 0.11.3",
@@ -378,7 +367,7 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#e19488fea9f2de9b23f098a858f119a183ac049c"
+source = "git+https://github.com/psboot-dev/psboot#d6d95501a4c2de235c251ec1da0d04f47fc06668"
 
 [[package]]
 name = "psboot-payload"
@@ -386,10 +375,10 @@ version = "0.2.54"
 dependencies = [
  "ps5",
  "ps5-platform",
- "ps5-registry",
  "ps5-std-rt",
  "psboot-formats",
  "psboot-images",
+ "psboot-registry",
  "qrcodegen",
  "ruzstd",
  "serde",
@@ -397,6 +386,17 @@ dependencies = [
  "sha2 0.10.9",
  "standin",
  "tiny_http",
+ "ureq",
+]
+
+[[package]]
+name = "psboot-registry"
+version = "0.1.0"
+source = "git+https://github.com/psboot-dev/psboot#d6d95501a4c2de235c251ec1da0d04f47fc06668"
+dependencies = [
+ "psboot-images",
+ "ruzstd",
+ "serde_json",
  "ureq",
 ]
 

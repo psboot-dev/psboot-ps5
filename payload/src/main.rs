@@ -19,7 +19,7 @@ mod settings;
 mod store;
 
 use config::{LOG_BYTES, PORT, RETRY_WAIT, ROUTE_PROBE, TRIES, WORKERS};
-use ps5_registry as registry;
+use psboot_registry as registry;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{Read, Write};

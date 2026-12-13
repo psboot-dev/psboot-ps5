@@ -149,8 +149,10 @@ impl Ps5 {
         c.env("PSBOOT_FS", self.p("fs")).env("PSBOOT_PORT", "0");
         c.envs(env.iter().copied()).stdout(out.try_clone().unwrap()).stderr(out);
         match registry {
-            Some(r) => c.env("PS5_REGISTRY", r).env("PSBOOT_SITE", r).env("PSBOOT_CATALOG", format!("{r}/images.json")),
-            None => c.env_remove("PS5_REGISTRY"),
+            Some(r) => {
+                c.env("PSBOOT_REGISTRY", r).env("PSBOOT_SITE", r).env("PSBOOT_CATALOG", format!("{r}/images.json"))
+            }
+            None => c.env_remove("PSBOOT_REGISTRY"),
         };
         let mut p = Payload { child: c.spawn().unwrap(), port: 0, log };
         assert!(until(10, || port_in(&p.log()).map(|port| p.port = port).is_some()), "the payload did not come up");
@@ -993,11 +995,11 @@ fn an_image_store_on_a_usb_drive() {
     eprintln!("=== the image and the runtime by their digests, the catalog beside the image ===");
     assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
     let top = ps5.p("fs/mnt/usb1");
-    let s = ps5_registry::store::Store::open(&top).unwrap();
+    let s = psboot_registry::store::Store::open(&top, "ps5").unwrap();
     for (o, name) in [(&image, "bazzite-latest"), (&runtime, "runtime")] {
         let dir = s.holding(&o.digest).unwrap();
         assert_eq!(dir.file_name().unwrap().to_str().unwrap(), format!("{name}-{}", &o.digest[7..19]));
-        ps5_registry::store::check(&dir, &o.digest).unwrap();
+        psboot_registry::store::check(&dir, &o.digest).unwrap();
     }
     let (found, bad) = s.image(&ghcr("bazzite:latest"));
     let (dir, stored) = found.unwrap();

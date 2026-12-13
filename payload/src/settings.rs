@@ -1,10 +1,9 @@
 //! The settings, /data/psboot.conf: what the page saves and the installer gets.
 use crate::config::{CONF, DATA_DIR};
 use crate::{log, sys};
-use ps5_platform::backend::Backend;
-use ps5_platform::filesystem::Filesystem;
+use ps5_platform::cmdline;
 use ps5_platform::root::M2_ROOT;
-use ps5_platform::{cmdline, conf};
+use psboot_images::settings as conf;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -88,9 +87,7 @@ pub enum InstallTarget {
 
 /// The installer's settings from the payload's, without the Wi-Fi, for `target`.
 pub fn installer(conf: &str, target: InstallTarget) -> String {
-    let ours = |k: &str| NOT_FOR_INSTALLER.contains(&k) || k == "target" || k == "usb_size";
-    let keep = |l: &&str| l.split_once('=').is_none_or(|(k, _)| !ours(k.trim()));
-    let mut text: String = conf.lines().filter(keep).map(|l| format!("{l}\n")).collect();
+    let mut text = conf::without(conf, &[&NOT_FOR_INSTALLER[..], &[conf::TARGET, conf::USB_SIZE]].concat());
     text += &match target {
         InstallTarget::M2 => "target=m2\n".into(),
         InstallTarget::Usb(None) => "target=usb\n".into(),
@@ -187,23 +184,9 @@ pub fn save(settings: &Settings) -> Result<(), String> {
     remove(&mut lines, "wifi_psk");
     for (key, v) in settings.values() {
         let Some(v) = v else { continue };
-        if v.contains(['\n', '\r']) {
-            return Err(format!("{key} has a line break"));
-        }
-        if key == "filesystem" && !v.is_empty() {
-            Filesystem::named(&v)?;
-        }
-        if key == "backend" && !v.is_empty() {
-            v.parse::<Backend>()?;
-        }
-        if key == "label" && (v.len() > 12 || !v.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))) {
-            return Err(format!("label {v}: up to 12 letters, digits, -, _ or ."));
-        }
+        conf::check(key, &v)?;
         if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {
             return Err(format!("folder {v}: under /data/, letters, digits, -, _, . or /"));
-        }
-        if key == "usb_data_gib" && !v.is_empty() && !v.parse::<u32>().is_ok_and(|g| g > 0) {
-            return Err(format!("data partition {v}: a whole number of GiB"));
         }
         remove(&mut lines, key);
         if !v.is_empty() {

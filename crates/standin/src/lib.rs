@@ -242,7 +242,7 @@ pub fn runtime(w: &Work, name: &str, method: &str, progs: &[&str], libs_of: &[&s
         fs::create_dir_all(rt.join(to).parent().unwrap()).unwrap();
         fs::copy(from, rt.join(to)).unwrap();
     }
-    let m = rt.join("usr/libexec/ps5-install/method");
+    let m = rt.join("usr/libexec/psboot-install/method");
     fs::create_dir_all(m.parent().unwrap()).unwrap();
     fs::write(&m, method).unwrap();
     fs::set_permissions(&m, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();

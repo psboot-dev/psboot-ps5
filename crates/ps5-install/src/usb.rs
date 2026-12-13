@@ -1,16 +1,17 @@
 //! The USB drive, from stage-1: the one whose root the payload emptied, found by the root's partition name, or the
 //! one the payload named by its size, which is partitioned here when it does not have the layout yet.
-use crate::auto::cancel_point;
-use crate::config::config;
 use crate::m2::guid;
-use crate::root::{Root, image_psboot};
-use crate::target::{Target, fs_on, pending, unfinished};
-use crate::{BLKRRPART, Dev, Res, log, open, run, set_root_arg, sysfs, wait_for, with_mounted};
+use crate::set_root_arg;
 use ps5_platform::gpt::{self, Entry, Layout};
-use ps5_platform::part_path;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{PENDING, USB_FAT, USB_ROOT};
+use psboot_install::auto::cancel_point;
+use psboot_install::config::config;
+use psboot_install::root::{Root, image_psboot};
+use psboot_install::target::{Target, fs_on, unfinished};
+use psboot_install::{BLKRRPART, Dev, Res, log, open, part_path, run, sysfs, wait_for, with_mounted};
 use std::fs::{self, File};
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
@@ -235,7 +236,7 @@ fn kernel_parts(disk: &str, sector: u64, table: &[Entry], data: bool) -> Res {
     };
     let data = in_table(table, DATA).filter(|_| data);
     if ps5_platform::root::is_block(Path::new(disk)) {
-        crate::blkpg::kernel_parts(disk, sector, &[&[root, fat][..], data.as_slice()].concat())?;
+        psboot_install::blkpg::kernel_parts(disk, sector, &[&[root, fat][..], data.as_slice()].concat())?;
     }
     Ok(())
 }
@@ -259,7 +260,7 @@ fn by_size(size: u64, data: u64) -> Res<Drive> {
         return Ok(Drive { part, fat, data: None, blank: None, disk });
     }
     log(&format!("the USB drive the payload named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
-    if let Some(p) = crate::store::on_disk(&disk) {
+    if let Some(p) = psboot_install::store::on_disk(&disk) {
         return Err(format!(
             "{disk} holds an image store on {p} (psboot/images): erasing the drive would lose it; not changing it. \
              Pick a USB drive without one, or move the store to another drive"
@@ -310,6 +311,12 @@ fn data_on(data: &str) -> Res {
     }
     log(&format!("{data}: an exFAT file system named {DATA}, which installs leave as it is"));
     run("mkfs.exfat", &["-L", DATA, data], 0)
+}
+
+/// The payload's mark on a root it emptied for the installer.
+fn pending(part: &str) -> bool {
+    let mut b = [0; PENDING.len()];
+    File::open(part).and_then(|mut f| f.read_exact(&mut b)).is_ok() && b == PENDING
 }
 
 /// The root is one to install to: one the payload emptied, or an install that did not finish.

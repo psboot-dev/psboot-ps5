@@ -2,11 +2,10 @@
 //! their GPT and size. Never the SSD or the flash: a USB drive without a root is the installer's to partition.
 use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
 use crate::{log, sys};
-use ps5_platform::backend::Backend;
 use ps5_platform::cmdline;
-use ps5_platform::filesystem::{EXT4, Filesystem};
 use ps5_platform::probe::{PROBE, fs_in, probe};
 use ps5_platform::root::{Disks, PENDING, USB_ROOT};
+use psboot_images::settings::{Backend, EXT4, Filesystem};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};

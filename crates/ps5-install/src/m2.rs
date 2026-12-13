@@ -1,17 +1,19 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
-use crate::auto::cancel_point;
-use crate::config::{Fat, config};
-use crate::root::{Root, image_psboot};
-use crate::target::{Target, fs_on, unfinished};
-use crate::{BLKRRPART, Dev, Res, confirm, log, mounted, open, set_root_arg, shipped_boot_files, sysfs, wait_for};
+use crate::{set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout};
-use ps5_platform::root::{M2_ESP, M2_ROOT};
-use ps5_platform::{cmdline, dev_name, is_ps5, part_path};
+use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT};
+use ps5_platform::{cmdline, is_ps5};
+use psboot_install::auto::cancel_point;
+use psboot_install::config::{config, hook};
+use psboot_install::root::{Root, image_psboot};
+use psboot_install::target::{Target, fs_on, unfinished};
+use psboot_install::udev::props;
+use psboot_install::{BLKRRPART, Dev, Res, confirm, dev_name, log, mounted, open, part_path, sysfs, wait_for};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -28,6 +30,28 @@ const ERASE_DELAY: Duration = Duration::from_secs(30);
 const ERASE_NOTICE: Duration = Duration::from_secs(5);
 /// How long a disk or partition takes to show up.
 const DEVICE_WAIT: u32 = 10;
+
+/// Where the boot files go after an M.2 SSD install.
+#[derive(Clone)]
+pub enum Fat {
+    /// The FAT partition, which has to be mounted here.
+    Mounted(PathBuf),
+    /// A directory standing in for it.
+    Dir(PathBuf),
+    /// No FAT partition: stage-1's installer, booted from /data.
+    None,
+}
+
+impl Fat {
+    /// The FAT partition where Linux mounts it, unless PSBOOT_INSTALL_EFI names a directory or `none` (the tests).
+    pub fn from_env() -> Fat {
+        match hook("EFI") {
+            None => Fat::Mounted(Path::new("/").join(EFI_MOUNT)),
+            Some(n) if n == "none" => Fat::None,
+            Some(d) => Fat::Dir(d.into()),
+        }
+    }
+}
 
 /// The M.2 SSD, unless one is named: on a PS5 only, where it is the one NVMe disk.
 pub fn disk_path() -> Res<String> {
@@ -138,7 +162,8 @@ pub fn init(yes: bool) -> Res {
         entry(1, gpt::ROOT_X86_64, guid()?, start, end, M2_ROOT),
         entry(2, gpt::ESP, guid()?, end + 1, esp_end, M2_ESP),
     ];
-    if !config().init_esp {
+    // Without the ESP, as older versions made it: PSBOOT_INSTALL_ESP=0 (the migration test).
+    if hook("ESP").is_some_and(|e| e == "0") {
         parts.truncate(1);
         parts[0].last_lba = esp_end;
     }
@@ -172,7 +197,7 @@ pub fn part_name(part: &str) -> Option<String> {
     let name = dev_name(part)?;
     sysfs(part, "uevent")
         .and_then(|u| u.lines().find_map(|l| l.strip_prefix("PARTNAME=").map(str::to_string)))
-        .or_else(|| ps5_platform::udev::props(&name).into_iter().find(|(k, _)| k == "ID_PART_ENTRY_NAME").map(|p| p.1))
+        .or_else(|| props(&name, gpt::ps5_table).into_iter().find(|(k, _)| k == "ID_PART_ENTRY_NAME").map(|p| p.1))
 }
 
 /// The image's psboot onto the FAT partition, and the root in its cmdline.txt; returns that line.
