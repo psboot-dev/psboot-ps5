@@ -28,6 +28,7 @@ CI (`boot.yml`) publishes them as `ghcr.io/<owner>/ps5boot` (`latest`, the commi
 `bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
 installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `ps5boot`, `ps5-install`, `psbootctl`,
 `ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them) and `rootfs.tar`.
+Under `test-<tag>` there: `ps5-install` built with `test-hooks` and `ps5boot-tests`, for an image list's install tests.
 An image list's OS kernel is its own build of the same source; psboot's needs nothing from it.
 
 An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` in
