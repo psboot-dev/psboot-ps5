@@ -348,7 +348,7 @@
     sel.value = was;
     if (sel.selectedIndex < 0) sel.selectedIndex = 0;
     $('store-info').textContent = storeFolders().length
-      ? 'Stores the image and the installer runtime in psboot/images on it, checked by their digests; files up to 4 GiB, as on FAT (psboot cannot tell FAT from exFAT here). Plug it in when Linux starts: the installer finds them there and needs no network. The image store is trusted as much as the USB drive: digests are checked, there are no signatures.'
+      ? 'Stores the image and the installer runtime in psboot/images, checked by their digests; files up to 4 GiB, as on FAT (exFAT cannot be told apart here). Downloading an image again replaces its earlier copy and fetches only what changed. Plugged in when Linux starts, it needs no network. Trusted as much as the USB drive: digests are checked, there are no signatures.'
       : 'No USB drive for an offline install: plug in a FAT or exFAT USB drive other than the one with Linux.';
   }
   function storeImage() {

@@ -362,6 +362,19 @@ fn install_from_a_store() {
     assert!(!ok && out.contains(&format!("{} holds an image store on {}", usb.0, usb.0)), "{out}");
     assert!(out.contains("erasing the drive would lose it") && !out.contains("partitioning"));
     assert_eq!(blkid(&w, "TYPE", &usb.0), "ext4");
+
+    eprintln!("=== a stored runtime of another method contract: store the image again, it says ===");
+    let image2 = Oci::new("test/ps5-test", "latest", &[layer(MIB)]);
+    let old = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 1; exit 0; }\nexit 1\n";
+    let rt1 = Oci::new("test/ps5-install-runtime", "old", &[standin::runtime(&w, "rt1", old, &[], &[], None)]);
+    serve(&reg, &image2, &rt1);
+    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    assert!(ok, "{out}");
+    sized(&w.p("root.img"), 64 << 20);
+    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 2"), "{out}");
+    assert!(out.contains(&format!("; it is from the image store on {} (psboot/images/runtime-", usb.0)), "{out}");
+    assert!(out.contains("store the image again with this ps5-install's catalog"), "{out}");
 }
 
 /// `auto` writes nothing before the image and the runtime are known to be there: a run that stops at the network

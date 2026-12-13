@@ -143,14 +143,21 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &
     s.code().ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
 }
 
-/// The runtime's method speaks [`CONTRACT`] (its `contract`, which a method from before has not).
-fn check_contract(root: &Path, runtime: &str) -> Res {
+/// The runtime's method speaks [`CONTRACT`] (its `contract`, which a method from before has not). One from an image
+/// store came with the catalog its image was stored by.
+fn check_contract(root: &Path, runtime: &str, stored: Option<&Layout>) -> Res {
     let o = chrooted(root, METHOD, &["contract"], false, &[])?.output().map_err(|e| format!("{METHOD}: {e}"))?;
     let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
     if !o.status.success() || theirs != CONTRACT {
         let theirs = if o.status.success() && !theirs.is_empty() { theirs.as_str() } else { "none" };
+        let store = stored.map_or(String::new(), |l| {
+            format!(
+                "; it is from {l}, named by the catalog the image was stored by: store the image again with this \
+                 ps5-install's catalog (ps5-install store, or the payload's download)"
+            )
+        });
         return Err(format!(
-            "{runtime}'s method speaks method contract {theirs}, this ps5-install {CONTRACT}: the runtime and ps5-install do not match"
+            "{runtime}'s method speaks method contract {theirs}, this ps5-install {CONTRACT}: the runtime and ps5-install do not match{store}"
         ));
     }
     Ok(())
@@ -284,7 +291,7 @@ pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOn
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
-        check_contract(root, runtime)?;
+        check_contract(root, runtime, stored)?;
         put_platform(root)?;
         f(root)
     })();
