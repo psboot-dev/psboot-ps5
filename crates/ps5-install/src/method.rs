@@ -23,33 +23,15 @@ struct Drive {
     parts: Vec<String>,
 }
 
-/// convert's options that take a value.
-const CONVERT_OPTS: [&str; 7] =
-    ["--root", "--esp", "--label", "--shrink-for-esp", "--filesystem", "--backend", "--source"];
-
-/// The IMAGE `convert` installs beside the old install (to another `--backend`), when the command names one and no
-/// `--source`.
+/// The IMAGE `convert` installs: its last word, when that reads as an image reference (not an option or a path, with
+/// a `/`, one that parses) and no word is `--source`.
 fn convert_image(args: &[String]) -> Option<String> {
-    if args.first().is_none_or(|a| a != "convert") {
+    let source = |a: &String| a == "--source" || a.starts_with("--source=");
+    if args.first().is_none_or(|a| a != "convert") || args.iter().any(source) {
         return None;
     }
-    let (mut words, mut backend, mut source) = (vec![], false, false);
-    let mut it = args[1..].iter();
-    while let Some(a) = it.next() {
-        let name = a.split_once('=').map_or(a.as_str(), |(n, _)| n);
-        if a == "--" {
-            break;
-        } else if CONVERT_OPTS.contains(&name) {
-            if !a.contains('=') {
-                it.next();
-            }
-            backend |= name == "--backend";
-            source |= name == "--source";
-        } else if !a.starts_with('-') {
-            words.push(a.clone());
-        }
-    }
-    (backend && !source && words.len() == 1).then(|| words.remove(0))
+    let last = args.last().filter(|l| !l.starts_with(['-', '/']) && l.contains('/'))?;
+    ps5_registry::Reference::parse(last).is_ok().then(|| last.clone())
 }
 
 pub fn run(args: &[&str]) -> Res {
@@ -214,9 +196,16 @@ mod tests {
         let i = Some("ghcr.io/o/x:1".to_string());
         assert_eq!(image(&["convert", "--root", "r", "--backend", "composefs", "-y", "ghcr.io/o/x:1"]), i);
         assert_eq!(image(&["convert", "--backend=composefs", "--label", "l", "ghcr.io/o/x:1"]), i);
-        assert_eq!(image(&["convert", "--root", "r", "--filesystem", "btrfs", "ghcr.io/o/x:1"]), None);
+        assert_eq!(image(&["convert", "--root", "r", "--filesystem", "btrfs", "ghcr.io/o/x:1"]), i);
+        assert_eq!(image(&["convert", "o/x"]), Some("o/x".into()));
         assert_eq!(image(&["convert", "--backend", "composefs", "--source", "oci:/s", "ghcr.io/o/x:1"]), None);
+        assert_eq!(image(&["convert", "--source=oci:/s", "ghcr.io/o/x:1"]), None);
         assert_eq!(image(&["convert", "--backend", "composefs"]), None);
-        assert_eq!(image(&["install", "--backend", "composefs", "x"]), None);
+        assert_eq!(image(&["convert", "--root", "/dev/sda1"]), None);
+        assert_eq!(image(&["convert", "--label", "x"]), None);
+        assert_eq!(image(&["convert", "-y", "--esp=a/b"]), None);
+        assert_eq!(image(&["convert", "Ghcr.io/O/X:1"]), None);
+        assert_eq!(image(&["convert"]), None);
+        assert_eq!(image(&["install", "--backend", "composefs", "ghcr.io/o/x:1"]), None);
     }
 }

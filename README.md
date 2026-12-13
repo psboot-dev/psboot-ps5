@@ -96,7 +96,8 @@ The method contract, version 2, is what a list's method may rely on:
 - `--source oci:DIR` (install, and `convert` through `ps5-install method`): IMAGE's OCI image layout, by the digest
   the catalog gives it, is at DIR, `/run/ps5-install/source`, which `ps5-install` bind-mounts read-only from an
   image store. The method installs from it and fetches nothing for the image; the installed root follows IMAGE on
-  its registry all the same.
+  its registry all the same. For `convert`, IMAGE is its last word when that reads as an image reference (no
+  leading `-` or `/`, a `/` in it) and no word is `--source`; `ps5-install` knows nothing else of its options.
 - `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands, with
   `METHOD_COMMAND` (`sudo ps5-install method WORD [--target T]`, for its hints). `--target m2|usb` in ARGS
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
