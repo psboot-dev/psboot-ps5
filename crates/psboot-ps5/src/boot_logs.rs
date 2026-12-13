@@ -10,9 +10,9 @@ use std::path::Path;
 const SHIM_LOG: u64 = 0x8d_0000;
 const SHIM_LOG_SIZE: usize = 0x1_0000;
 const SHIM_TMP: &str = "/tmp/shim.log";
-const SHIM_KEPT: &str = "lib/ps5boot/shim.log";
+const SHIM_KEPT: &str = "lib/psboot-ps5/shim.log";
 const DMESG_TMP: &str = "/tmp/psboot-dmesg.txt";
-const DMESG_KEPT: &str = "lib/ps5boot/psboot-dmesg.txt";
+const DMESG_KEPT: &str = "lib/psboot-ps5/psboot-dmesg.txt";
 /// psboot's log names the PS5 OS's Wi-Fi networks.
 const MODE: u32 = 0o600;
 

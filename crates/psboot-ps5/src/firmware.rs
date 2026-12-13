@@ -20,15 +20,15 @@ const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 const ROOT: &str = "/run/psboot-ps5-root";
 const ROOT_C: &std::ffi::CStr = c"/run/psboot-ps5-root";
 /// The handed pairings, which the image's ps5-bt-sync-stage1.service imports into BlueZ.
-pub const KEPT_PAIRINGS: &str = "lib/ps5boot/ps5-bt-sync.json";
+pub const KEPT_PAIRINGS: &str = "lib/psboot-ps5/ps5-bt-sync.json";
 /// An older stage-1's copy of the handed connection.json, with the Wi-Fi passphrases.
-const OLD_CONNECTION: &str = "lib/ps5boot/connection.json";
+const OLD_CONNECTION: &str = "lib/psboot-ps5/connection.json";
 
 /// The deployment's /var ([`psboot_bootc_layout::var`]), on the root, or for composefs on the one `root=` names
 /// when the entries came from the ESP. Found once per boot: the plugins that keep files share it.
 pub fn var(options: &[String]) -> Option<PathBuf> {
     static VAR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    VAR.get_or_init(|| find_var(options)).clone()
+    VAR.get_or_init(|| find_var(options).inspect(|v| crate::state::moved(v, || writable(v)))).clone()
 }
 
 fn find_var(options: &[String]) -> Option<PathBuf> {
@@ -59,7 +59,7 @@ fn writable(v: &Path) -> bool {
 }
 
 /// dir, symlinks resolved, is in var: the OS's users can put symlinks in /var.
-fn inside(var: &Path, dir: &Path) -> io::Result<()> {
+pub fn inside(var: &Path, dir: &Path) -> io::Result<()> {
     let existing = dir.ancestors().find(|d| d.exists()).unwrap_or(dir);
     match fs::canonicalize(existing)?.starts_with(fs::canonicalize(var)?) {
         true => Ok(()),
@@ -140,7 +140,7 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
         return None;
     }
     let fw = Path::new("/lib/firmware/amdgpu");
-    let kept = var.map(|v| (v, v.join("lib/ps5boot/firmware/amdgpu")));
+    let kept = var.map(|v| (v, v.join("lib/psboot-ps5/firmware/amdgpu")));
     let src = if has_viola(fw, None) {
         if let Some((v, k)) = kept.as_ref().filter(|(_, k)| !has_viola(k, Some(fw))) {
             let ok = writable(k)
@@ -172,7 +172,7 @@ pub fn viola(var: Option<&Path>, initrd: &Path) -> Option<PathBuf> {
 
 pub fn keep_wifi(var: Option<&Path>) {
     let iw = Path::new("/lib/firmware").join(IW620);
-    let to = format!("lib/ps5boot/firmware/{IW620}");
+    let to = format!("lib/psboot-ps5/firmware/{IW620}");
     if iw.metadata().is_ok_and(|m| m.len() > 0) && var.is_some_and(|v| !same(&iw, &v.join(&to))) {
         keep(var, "the Wi-Fi firmware", &iw, &to, 0o644);
     }
@@ -309,11 +309,11 @@ mod tests {
         fs::create_dir_all(var.join("lib")).unwrap();
         fs::create_dir_all(&out).unwrap();
         let from = b"x".as_slice();
-        copy(&var, from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
-        assert_eq!(fs::read_to_string(var.join("lib/ps5boot/a/kept")).unwrap(), "x");
-        fs::set_permissions(var.join("lib/ps5boot/a/kept"), fs::Permissions::from_mode(0o644)).unwrap();
-        copy(&var, from, &var.join("lib/ps5boot/a/kept"), 0o600).unwrap();
-        let mode = fs::metadata(var.join("lib/ps5boot/a/kept")).unwrap().permissions().mode() & 0o777;
+        copy(&var, from, &var.join("lib/psboot-ps5/a/kept"), 0o600).unwrap();
+        assert_eq!(fs::read_to_string(var.join("lib/psboot-ps5/a/kept")).unwrap(), "x");
+        fs::set_permissions(var.join("lib/psboot-ps5/a/kept"), fs::Permissions::from_mode(0o644)).unwrap();
+        copy(&var, from, &var.join("lib/psboot-ps5/a/kept"), 0o600).unwrap();
+        let mode = fs::metadata(var.join("lib/psboot-ps5/a/kept")).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "an existing file readable by all");
         symlink(&out, var.join("lib/out")).unwrap();
         assert!(copy(&var, from, &var.join("lib/out/new/kept"), 0o600).is_err());
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn only_the_pairings_are_kept() {
         let var = std::env::temp_dir().join(format!("psboot-ps5-pairings-{}", std::process::id()));
-        fs::create_dir_all(var.join("lib/ps5boot")).unwrap();
+        fs::create_dir_all(var.join("lib/psboot-ps5")).unwrap();
         fs::write(var.join(OLD_CONNECTION), HANDED).unwrap();
         keep_pairings(Some(&var), Some(HANDED.as_bytes()));
         let kept = files(&var);
@@ -402,11 +402,11 @@ mod tests {
         fs::create_dir_all(var.join("lib")).unwrap();
         fs::create_dir_all(&out).unwrap();
         fs::write(out.join("connection.json"), "theirs").unwrap();
-        symlink(&out, var.join("lib/ps5boot")).unwrap();
+        symlink(&out, var.join("lib/psboot-ps5")).unwrap();
         forget_networks(&var);
         assert!(out.join("connection.json").exists(), "not through a symlink out of var");
-        fs::remove_file(var.join("lib/ps5boot")).unwrap();
-        fs::create_dir_all(var.join("lib/ps5boot")).unwrap();
+        fs::remove_file(var.join("lib/psboot-ps5")).unwrap();
+        fs::create_dir_all(var.join("lib/psboot-ps5")).unwrap();
         symlink(out.join("connection.json"), var.join(OLD_CONNECTION)).unwrap();
         forget_networks(&var);
         assert!(fs::symlink_metadata(var.join(OLD_CONNECTION)).is_err(), "a symlink is removed itself");

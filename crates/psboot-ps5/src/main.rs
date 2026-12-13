@@ -22,6 +22,7 @@ mod reboot;
 mod regdump;
 #[cfg(feature = "display-debug")]
 mod regtrace;
+mod state;
 
 const PREFIX: &str = "psboot-ps5";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
@@ -95,6 +96,7 @@ fn main() {
         }
         Some("load") => return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec"))),
         Some("blessed") => return count::bless().unwrap_or_else(|e| fail(format!("blessed: {e}"))),
+        Some("move-state") => return state::moved(Path::new("/var"), || true),
         _ => {}
     }
     ui::pad::add(PAD);

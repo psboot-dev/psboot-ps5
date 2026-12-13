@@ -200,19 +200,23 @@ expect "an entry that is gone: the default one" "/mnt/boot/ostree/default-new/vm
 
 # The loader put the PS5 OS's pairings and Wi-Fi networks into the initramfs:
 # the pairings go to the default deployment's stateroot /var, the networks
-# nowhere, and an older stage-1's copy of them is removed.
+# nowhere, and an older stage-1's copy of them is removed. Its state, in
+# /var/lib/ps5boot from before the rename, moves to /var/lib/psboot-ps5 first.
 echo '{"version":2,"devices":[{"peer":"A0:5A:5E:01:02:03","type":4,"key":"00112233445566778899AABBCCDDEEFF"}],"networks":[{"ssid":"Home","psk":"secret passphrase"}]}' > "$W/connection.json"
-d="$W/mnt/ostree/deploy/default/var/lib/ps5boot"
+d="$W/mnt/ostree/deploy/default/var/lib/psboot-ps5"
+before="$W/mnt/ostree/deploy/default/var/lib/ps5boot"
 mount "$LOOP" "$W/mnt"
-mkdir -p "$d"
-cp "$W/connection.json" "$d/connection.json"
+rm -rf "$d"
+mkdir -p "$before"
+cp "$W/connection.json" "$before/connection.json"
+echo default/c0ffee.0 > "$before/blessed"
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3" -v "$W/connection.json:/psboot/connection.json:ro"
 expect "boots with pairings" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
 f="$d/ps5-bt-sync.json"
 if grep -q '"peer":"A0:5A:5E:01:02:03"' "$f" && [ "$(stat -c %a "$f")" = 600 ]; then
-    echo "ok   pairings kept in /var/lib/ps5boot, mode 600"
+    echo "ok   pairings kept in /var/lib/psboot-ps5, mode 600"
 else
     echo "FAIL pairings: $(ls -l "$f" 2>&1)"; fail=1
 fi
@@ -220,6 +224,11 @@ if [ ! -e "$d/connection.json" ] && ! grep -rqs "secret passphrase" "$W/mnt"; th
     echo "ok   no Wi-Fi passphrase on the root"
 else
     echo "FAIL Wi-Fi networks on the root: $(ls -l "$d" 2>&1)"; fail=1
+fi
+if [ ! -e "$before" ] && [ "$(cat "$d/blessed" 2>&1)" = default/c0ffee.0 ]; then
+    echo "ok   /var/lib/ps5boot moved to /var/lib/psboot-ps5"
+else
+    echo "FAIL state not moved: $(ls -l "$before" "$d" 2>&1)"; fail=1
 fi
 umount "$W/mnt"
 
@@ -233,7 +242,7 @@ done
 mkdir -p "$W/viola"
 for n in ce me mec mec2 pfp rlc sdma sdma1; do echo "viola $n" > "$W/viola/viola_$n.bin"; done
 viola=(-v "$W/viola:/lib/firmware/amdgpu:ro")
-kept="$W/mnt/ostree/deploy/default/var/lib/ps5boot/firmware/amdgpu"
+kept="$W/mnt/ostree/deploy/default/var/lib/psboot-ps5/firmware/amdgpu"
 check_viola() { # <name>
     if [ "$(grep -c '^usr/lib/firmware/amdgpu/viola_.*\.bin$' "$W/initrd.list" 2>/dev/null)" = 8 ] &&
         [ "$(cat "$W/initrd.tail")" = initrd-new ]; then
@@ -267,7 +276,7 @@ run "psboot.root=LABEL=$LABEL psboot.wait=3" \
     -v "$W/iw620.bin:/lib/firmware/nxp/pcieuartiw620_combo_v1.bin:ro"
 expect "boots with the Wi-Fi firmware" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 mount -o ro "$LOOP" "$W/mnt"
-if cmp -s "$W/iw620.bin" "$W/mnt/ostree/deploy/default/var/lib/ps5boot/firmware/nxp/pcieuartiw620_combo_v1.bin"; then
+if cmp -s "$W/iw620.bin" "$W/mnt/ostree/deploy/default/var/lib/psboot-ps5/firmware/nxp/pcieuartiw620_combo_v1.bin"; then
     echo "ok   Wi-Fi firmware kept in /var"
 else
     echo "FAIL Wi-Fi firmware not kept"; fail=1

@@ -2,9 +2,9 @@
 Description=Import PS5 Bluetooth pairings passed on by stage-1
 After=local-fs.target systemd-modules-load.service
 Before=bluetooth.service ps5-bt-sync.service
-ConditionPathExists=/var/lib/ps5boot/ps5-bt-sync.json
+ConditionPathExists=/var/lib/psboot-ps5/ps5-bt-sync.json
 ConditionPathExists=/etc/ps5-bt-sync.conf
-RequiresMountsFor=/var/lib/ps5boot /var/lib/bluetooth
+RequiresMountsFor=/var/lib/psboot-ps5 /var/lib/bluetooth
 
 [Service]
 Type=oneshot

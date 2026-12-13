@@ -1,0 +1,17 @@
+# Moves /var/lib/ps5boot, the state stage-1 kept while the psboot-ps5 command was called ps5boot, to
+# /var/lib/psboot-ps5 once, before the units that read it: a new image's first boot is still started by the
+# stage-1 it replaces.
+[Unit]
+Description=Move the PS5 stage-1 state to its new place
+DefaultDependencies=no
+RequiresMountsFor=/var/lib
+After=local-fs.target
+Before=sysinit.target shutdown.target ps5-stage-firmware.service ps5-bt-sync-stage1.service psboot-ps5-blessed.service ps5-warm-reboot.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ps5/psboot-ps5 move-state
+
+[Install]
+WantedBy=sysinit.target

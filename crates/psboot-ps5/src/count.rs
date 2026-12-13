@@ -16,9 +16,9 @@ const ENTRIES: &str = "/run/psboot-ps5-entries";
 /// psboot's unit that takes the counter off.
 const BLESS_UNIT: &str = "usr/lib/systemd/system/psboot-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last.
-const BLESSED: &str = "/var/lib/ps5boot/blessed";
+const BLESSED: &str = "/var/lib/psboot-ps5/blessed";
 /// The deployments that got tries, the latest last.
-const TRIED: &str = "/var/lib/ps5boot/tried";
+const TRIED: &str = "/var/lib/psboot-ps5/tried";
 
 /// psboot.ps5.boot_tries= on this boot's command line, else /etc/kernel/tries as kernel-install reads it; 0
 /// turns counting off.
