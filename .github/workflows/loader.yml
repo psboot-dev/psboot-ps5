@@ -165,7 +165,7 @@ jobs:
           (cd site && sha256sum *.elf *.tar.gz > SHA256SUMS)
           cat site/SHA256SUMS
 
-          # icon.png: psboot-ps5's shim/logo.svg without its text, 128x128. Its key follows the image: the PS5 refreshes
+          # icon.png: psboot's logo, as shim/logo.svg, 128x128. Its key follows the image: the PS5 refreshes
           # a cached icon only for a key it lacks.
           icon="psboot-$(sha256sum self/payload/icon.png | cut -c1-8)"
           jq -n --arg k "$icon" --arg v "data:image/png;base64,$(base64 -w0 self/payload/icon.png)" \
