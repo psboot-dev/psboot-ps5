@@ -212,9 +212,9 @@ impl Plugin for Ps5 {
         });
     }
 
-    /// psboot-ps5-entries.txt on the FAT for the payload.
-    fn arguments(&self, roots: &[Root]) -> Vec<String> {
-        self.efi.get_or_init(|| fat::write_entries(roots));
+    /// How Linux names the FAT, for prepare.
+    fn arguments(&self, _: &[Root]) -> Vec<String> {
+        self.efi.get_or_init(fat::name);
         vec![]
     }
 

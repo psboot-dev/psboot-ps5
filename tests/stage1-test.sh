@@ -165,8 +165,7 @@ expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinu
 expect "other args appended once, root/rw/init/-- dropped, quiet after -- kept" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 quiet systemd.unit=multi-user.target\$"
 
-# A FAT with the boot files: the entries of every root go there, by ids
-# that stay the same after updates.
+# A FAT with the boot files: Linux mounts it.
 truncate -s 40M "$W/fat.img"
 mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
 FATDEV="$(losetup --show -f "$W/fat.img")"
@@ -181,12 +180,11 @@ expect "the FAT on /boot/efi" \
     "systemd.mount-extra=UUID=$(blkid -o value -s UUID "$FATDEV"):/boot/efi:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
 ! grep -q "\.efi=" "$W/kexec.log" || { echo "FAIL psboot.efi= passed too"; fail=1; }
 mount -o ro "$FATDEV" "$W/mnt"
-uuid="$(blkid -o value -s UUID "$LOOP")"
-want="$(printf 'UUID=%s\t%s\tc0ffee.0\tFedora Linux 44 (ostree:0)\nUUID=%s\t%s\tostree-1\tFedora Linux 44 (ostree:1)' "$uuid" "$LABEL" "$uuid" "$LABEL")"
-if grep -F -x -A1 "$(echo "$want" | head -n 1)" "$W/mnt/psboot-ps5-entries.txt" | diff -q - <(echo "$want") >/dev/null; then
-    echo "ok   entries of the root on the FAT"
+on_fat="$(find "$W/mnt" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
+if [ "$on_fat" = "EFI bzImage " ]; then
+    echo "ok   nothing written to the FAT"
 else
-    echo "FAIL entries: $(cat "$W/mnt/psboot-ps5-entries.txt" 2>&1)"; fail=1
+    echo "FAIL the FAT has: $on_fat"; fail=1
 fi
 umount "$W/mnt"
 losetup -d "$FATDEV"

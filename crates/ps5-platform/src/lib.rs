@@ -3,7 +3,6 @@ pub mod backend;
 pub mod bls;
 pub mod cmdline;
 pub mod conf;
-pub mod entries;
 pub mod filesystem;
 pub mod gpt;
 pub mod kmod;
@@ -14,12 +13,10 @@ pub use psboot_blk::probe;
 pub mod root;
 pub mod udev;
 
-/// Stage-1's options the payload sets for one start; `cmdline::ROOT` names the root.
+/// Stage-1's options the payload sets for one start.
 pub mod arg {
     /// Seconds the menu waits for a pick.
     pub const MENU: &str = "psboot.menu";
-    /// The entry to boot.
-    pub const ENTRY: &str = "psboot.entry";
     /// `=1`: the deployment before the default one.
     pub const ROLLBACK: &str = "psboot.ps5.rollback";
 }

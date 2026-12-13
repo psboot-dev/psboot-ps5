@@ -1,7 +1,7 @@
 //! The ways the payload installs or starts Linux: each a request of the page, run as a job.
 use crate::loader::{self, Source};
 use crate::{Job, data_dir_boot, disk, images};
-use ps5_platform::{arg, cmdline};
+use ps5_platform::arg;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -83,14 +83,11 @@ impl InstallMethod for BootFiles {
     }
 }
 
-/// Start Linux, with the page's choice for this start: a root and an entry, with `rollback` the deployment
-/// stage-1 finds before the default one, or with `menu` stage-1's menu, which has none by itself. `from` picks
-/// the boot files.
+/// Start Linux, with the page's choice for this start: with `rollback` the deployment stage-1 finds before the
+/// default one, or with `menu` stage-1's menu, which has none by itself. `from` picks the boot files.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Linux {
-    root: String,
-    entry: String,
     rollback: bool,
     menu: bool,
     from: Source,
@@ -100,37 +97,23 @@ pub struct Linux {
 const MENU_WAITS: u64 = u64::MAX;
 
 impl Linux {
-    /// The stage-1 options for this start: the root and the entry; or [`arg::ROLLBACK`], for which stage-1 shows
-    /// the menu when there is no previous deployment.
-    fn args(&self) -> Result<String, String> {
+    /// The stage-1 option for this start: [`arg::ROLLBACK`], for which stage-1 shows the menu when there is no
+    /// previous deployment; or the menu; or none.
+    fn args(&self) -> String {
         if self.rollback {
-            return Ok(format!("{}=1", arg::ROLLBACK));
+            format!("{}=1", arg::ROLLBACK)
+        } else if self.menu {
+            format!("{}={MENU_WAITS}", arg::MENU)
+        } else {
+            String::new()
         }
-        if self.menu {
-            return Ok(format!("{}={MENU_WAITS}", arg::MENU));
-        }
-        let (root, entry) = (self.root.as_str(), self.entry.as_str());
-        let ok = |v: &str| v.len() <= 200 && v.bytes().all(|c| c.is_ascii_alphanumeric() || b"=-_.:/+~@".contains(&c));
-        let mut out = vec![];
-        for (k, arg, v) in [("root", cmdline::ROOT, root), ("entry", arg::ENTRY, entry)] {
-            match v.trim() {
-                "" => {}
-                v if ok(v) => out.push(format!("{arg}={v}")),
-                v => return Err(format!("{k} {v}: letters, digits or =-_.:/+~@")),
-            }
-        }
-        Ok(out.join(" "))
     }
 }
 
 impl InstallMethod for Linux {
     const JOB: Job = Job::Linux;
 
-    fn check(&self) -> Result<(), String> {
-        self.args().map(drop)
-    }
-
     fn run(self) -> Result<(), String> {
-        loader::start(&self.args()?, self.from)
+        loader::start(&self.args(), self.from)
     }
 }

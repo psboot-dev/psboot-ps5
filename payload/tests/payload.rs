@@ -783,33 +783,20 @@ fn start_linux() {
     assert_eq!((got.cmdline.as_str(), got.vram), (ps5_platform::DEFAULT_CMDLINE, 512 << 20));
     fs::rename(p("fs/data/linux2/cmdline.old"), p("fs/data/linux2/cmdline.txt")).unwrap();
 
-    eprintln!("=== a boot entry for one start, from a USB drive with a kernel and initrd.img ===");
+    eprintln!("=== a USB drive with a kernel and initrd.img ===");
     fs::create_dir_all(p("fs/mnt/usb0")).unwrap();
     fs::write(p("fs/mnt/usb0/bzImage"), "k").unwrap();
     fs::write(p("fs/mnt/usb0/initrd.img"), "i").unwrap();
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "root=LABEL=x quiet\r\nsecond line\n").unwrap();
     fs::write(p("fs/mnt/usb0/vram.txt"), "40000000\n").unwrap();
-    let uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
-    fs::write(
-        p("fs/mnt/usb0/psboot-ps5-entries.txt"),
-        format!("PARTUUID={uuid}\tps5root-m2\tc0ffee.0\tFedora Linux 43 (ostree:0)\nbroken line\n"),
-    )
-    .unwrap();
-    let e = &payload.json("status")["entries"];
-    assert_eq!(e.as_array().unwrap().len(), 1);
-    assert_eq!(
-        (e[0]["root"].as_str(), e[0]["name"].as_str(), e[0]["id"].as_str()),
-        (Some(&*format!("PARTUUID={uuid}")), Some("ps5root-m2"), Some("c0ffee.0"))
-    );
     fs::write(p("fs/mnt/usb0/ps5-bt-sync.json"), "{}").unwrap();
-    let got = sent(&format!(r#"{{"root":"PARTUUID={uuid}","entry":"c0ffee.0"}}"#));
+    let got = sent("{}");
     assert_eq!((&got.kernel[..], got.vram), (&b"k"[..], 0x4000_0000));
     assert!(got.initrd.ends_with(b"i"));
     let names_usb = "ps5-install.time\npsboot\npsboot/connection.json\n";
     assert_eq!(names(&got.initrd), names_usb, "a USB drive: the pairings in memory, Linux reads the rest itself");
     assert!(!p("fs/mnt/usb0/ps5-bt-sync.json").exists(), "a stale copy on the USB drive is gone");
-    let once = format!("psboot.root=PARTUUID={uuid} psboot.entry=c0ffee.0");
-    assert_eq!(got.cmdline, format!("root=LABEL=x quiet {once}"));
+    assert_eq!(got.cmdline, "root=LABEL=x quiet");
 
     eprintln!("=== psboot's layout before bzImage ===");
     fs::create_dir_all(p("fs/mnt/usb0/psboot")).unwrap();
@@ -826,15 +813,9 @@ fn start_linux() {
     assert!(names(&got.initrd).contains("lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "Linux cannot read /data");
     assert_eq!(payload.send("linux", br#"{"from":"m2"}"#), 400);
 
-    eprintln!("=== the previous deployment: stage-1 finds it; never an id or a place in the list ===");
+    eprintln!("=== the previous deployment: stage-1 finds it ===");
     let once = "psboot.ps5.rollback=1";
     assert!(sent(r#"{"rollback":true}"#).cmdline.ends_with(&format!(" {once}")));
-    let m2 = format!("PARTUUID={uuid}\tps5root-m2");
-    let list = format!("LABEL=other\tother\tonly\tOther\n{m2}\tc0ffee.0\tNew\n{m2}\tc0ffee.1\tOld\n");
-    fs::write(p("fs/mnt/usb0/psboot-ps5-entries.txt"), list).unwrap();
-    let got = sent(r#"{"rollback":true,"root":"LABEL=other","entry":"only"}"#);
-    assert!(got.cmdline.ends_with(&format!(" {once}")) && !got.cmdline.contains("psboot.entry="));
-    assert!(!got.cmdline.contains("psboot.root="));
 
     eprintln!("=== the menu: stage-1 shows none by itself ===");
     let once = format!("psboot.menu={}", u64::MAX);
@@ -850,7 +831,7 @@ fn start_linux() {
 
     eprintln!("=== a loader that is not the one built for ===");
     ps5.reg.with(|s| s.loader = old_loader.clone());
-    assert!(!payload.job("linux", r#"{"entry":"2"}"#));
+    assert!(!payload.job("linux", "{}"));
     assert!(payload.log().contains("not the one this payload was built for"));
 }
 

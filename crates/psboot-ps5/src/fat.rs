@@ -1,11 +1,10 @@
-//! The FAT with the boot files: every root's entries there, for the payload; the ESP for Linux.
+//! The FAT with the boot files: psboot's directory there; the ESP for Linux.
 use crate::firmware;
+use ps5_platform::boot_files;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{Disks, Sysfs};
-use ps5_platform::{boot_files, entries};
 use psboot::Boot;
-use psboot::disk::{Root, mount_at, remount_rw_at, spec, umount};
-use psboot::log;
+use psboot::disk::{mount_at, spec, umount};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -33,38 +32,19 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
     None
 }
 
-/// Every root's BLS entries into psboot-ps5-entries.txt on the FAT. Returns how Linux names the FAT to mount it.
-pub fn write_entries(roots: &[Root]) -> Option<String> {
-    let (_, dir, efi) = mount_fat()?;
-    let fat = Path::new(FAT).join(dir);
-    let list: Vec<_> = roots
-        .iter()
-        .flat_map(|r| {
-            r.entries.iter().map(|e| entries::Entry {
-                root: r.spec.clone(),
-                name: r.name.clone(),
-                id: e.id.clone(),
-                title: e.title.clone(),
-            })
-        })
-        .collect();
-    let out = entries::format(&list);
-    let path = fat.join(entries::FILE);
-    if fs::read_to_string(&path).ok().as_deref() != Some(out.as_str()) {
-        let ok = remount_rw_at(c"/fat") && fs::write(&path, &out).is_ok();
-        log!("{} the boot entries in {}", if ok { "wrote" } else { "could not write" }, entries::FILE);
-    }
-    unsafe { libc::sync() };
+/// How Linux names the FAT to mount it.
+pub fn name() -> Option<String> {
+    let (_, _, name) = mount_fat()?;
     umount(c"/fat");
-    Some(efi)
+    Some(name)
 }
 
 /// `text` as `name` next to the boot files.
 #[cfg(feature = "display-debug")]
 pub fn write(name: &str, text: &str) {
     let Some((_, dir, _)) = mount_fat() else { return };
-    let ok = remount_rw_at(c"/fat") && fs::write(Path::new(FAT).join(dir).join(name), text).is_ok();
-    log!("{} {name} next to the boot files", if ok { "wrote" } else { "could not write" });
+    let ok = psboot::disk::remount_rw_at(c"/fat") && fs::write(Path::new(FAT).join(dir).join(name), text).is_ok();
+    psboot::log!("{} {name} next to the boot files", if ok { "wrote" } else { "could not write" });
     unsafe { libc::sync() };
     umount(c"/fat");
 }

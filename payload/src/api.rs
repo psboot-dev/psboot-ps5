@@ -242,9 +242,6 @@ fn status(from_ps5: bool) -> Value {
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
     let conf = settings::conf();
-    let listed = disk::boot_entries();
-    let entries: Vec<Value> =
-        listed.iter().map(|e| json!({ "root": e.root, "name": e.name, "id": e.id, "title": e.title })).collect();
     let default_image = images::known();
     let on = settings::lan_token();
     let lan = from_ps5.then(|| {
@@ -268,7 +265,6 @@ fn status(from_ps5: bool) -> Value {
         "data_dir_boot": data_dir_boot::has_boot_files(&settings::data_dir()),
         "data_dir": settings::data_dir_str(),
         "default_cmdline": ps5_platform::DEFAULT_CMDLINE,
-        "entries": entries,
         "installer": data_dir_boot::has_installer(),
         "install": {
             "image": conf::get(&conf, "image"),

@@ -60,8 +60,8 @@
     <li id="o-data-dir"><b class="data-dir"></b> <span class="dim"></span></li>
   </ol>
   <label>From <select id="from" onchange="show()"><option value="">The boot order</option><option value="usb">The USB drive</option><option value="data_dir"></option></select></label>
-  <label>Boot <select id="entry"></select></label>
-  <div class="dim note" id="entry-info"></div>
+  <label>Boot <select id="entry"><option value="">Default: what cmdline.txt boots</option><option value="rollback">Its previous deployment (rollback)</option><option value="menu">The boot menu on the TV</option></select></label>
+  <div class="dim note">For this start only.</div>
   <button id="linux" onclick="startLinux()">Start Linux</button>
 </section>
 
@@ -231,34 +231,12 @@
     if (i.dryrun) return { from: 'data_dir', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
     return { from: 'data_dir', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
   }
-  // What cmdline.txt boots, its previous deployment, the menu on the TV, or an entry stage-1 listed at the last start.
-  var entriesKey = null;
-  function fillEntries() {
-    var key = JSON.stringify(s.entries);
-    if (key == entriesKey) return;
-    entriesKey = key;
-    var sel = $('entry'), was = sel.value, groups = {};
-    sel.innerHTML = '';
-    sel.add(new Option('Default: what cmdline.txt boots', ''));
-    sel.add(new Option('Its previous deployment (rollback)', 'rollback'));
-    sel.add(new Option('The boot menu on the TV', 'menu'));
-    s.entries.forEach(function (e, n) {
-      if (!groups[e.root]) {
-        groups[e.root] = document.createElement('optgroup');
-        groups[e.root].label = e.name;
-        sel.appendChild(groups[e.root]);
-      }
-      groups[e.root].appendChild(new Option(e.title, String(n)));
-    });
-    if (Array.prototype.some.call(sel.options, function (o) { return o.value == was; })) sel.value = was;
-    $('entry-info').textContent = s.entries.length ? 'For this start only. The list is from the last start of Linux with the USB drive in.' : 'For this start only.';
-  }
+  // What cmdline.txt boots, its previous deployment, or the menu on the TV.
   function entryArgs() {
     var c = v('entry');
     if (c == 'rollback') return { rollback: true };
     if (c == 'menu') return { menu: true };
-    var e = c === '' ? null : s.entries[+c];
-    return e ? { root: e.root, entry: e.id } : {};
+    return {};
   }
   function startLinux() {
     var i = s.install, warn = '';
@@ -383,7 +361,6 @@
     $('from').options[2].disabled = !s.data_dir_boot;
     $('from').options[2].textContent = s.data_dir;
     if ($('from').selectedOptions[0].disabled) $('from').value = '';
-    fillEntries();
     $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
     $('cmdline').placeholder = 'None: ' + s.default_cmdline;
     document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });
