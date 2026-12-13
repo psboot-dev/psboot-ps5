@@ -148,11 +148,14 @@ install -m 0755 /shim/psbootctl "$(dirname "$1")/"
 install -m 0644 /src/stage1/ps5-modprobe.conf "$(dirname "$1")/"
 
 [ -n "${2:-}" ] || exit 0
-# The installer: stage-1 with ps5-install, mkfs.vfat for the FAT of a USB drive it partitions, and its modules.
+# The installer: stage-1 with ps5-install, mkfs.vfat for the FAT of a USB drive it partitions, mkfs.exfat for the
+# data partition it adds when asked, and its modules.
 build ps5-install
-apk add --no-cache dosfstools >/dev/null
-p="$(command -v mkfs.vfat)" || { echo "no mkfs.vfat" >&2; exit 1; }
-copy_bin "$R" "$p"
+apk add --no-cache dosfstools exfatprogs >/dev/null
+for m in mkfs.vfat mkfs.exfat; do
+    p="$(command -v "$m")" || { echo "no $m" >&2; exit 1; }
+    copy_bin "$R" "$p"
+done
 mkdir -p "$R/usr/bin"
 for d in "$R/usr/bin" "$(dirname "$2")"; do
     install -m 0755 "$T/ps5-install" "$d/"

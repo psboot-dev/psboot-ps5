@@ -32,7 +32,7 @@ fn method() {
              \"$METHOD_PLATFORM\" frobnicate || echo 'frobnicate: refused'\nexit 3\n"
         )
     };
-    let reg = Registry::start(runtime(&w, "rt", &script("1")), None);
+    let reg = Registry::start(runtime(&w, "rt", &script("2")), None);
 
     // init as it was before the ESP: the method gets the room the root gives up for one.
     sized(&w.p("ssd.img"), 8 << 30);
@@ -49,7 +49,7 @@ fn method() {
     assert!(!ok && out.contains("failed (exit status: 3)"), "the method's exit status is ps5-install's failure");
     let want = format!("args: convert --root {ssd}1 --esp {ssd}2 --label ps5root-m2 --format-esp --shrink-for-esp");
     assert!(out.lines().any(|l| l.starts_with(&want) && l.ends_with(" -y")), "{want}");
-    assert!(out.contains("\ncontract: 1\n"));
+    assert!(out.contains("\ncontract: 2\n"));
     assert!(out.contains("\ncommand: sudo ps5-install method convert --target m2\n"));
     assert!(out.contains("\ndevices: done\n") && out.contains("\nfrobnicate: refused\n"));
     assert!(out.contains("platform: unknown step: frobnicate"));
@@ -62,6 +62,6 @@ fn method() {
         s.blob = other;
     });
     let (ok, out) = run(&w, &env, &["method", "convert", "--target", "m2", "-y"]);
-    assert!(!ok && out.contains("method speaks method contract 0, this ps5-install 1"));
+    assert!(!ok && out.contains("method speaks method contract 0, this ps5-install 2"));
     assert!(!out.contains("args:"), "the method is not run");
 }

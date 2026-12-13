@@ -1,7 +1,8 @@
 //! ps5-install: the M.2 SSD's partitions and an install onto them, and stage-1's installer (`auto`).
 use ps5_install::root::{self, Root};
 use ps5_install::runtime::PLATFORM;
-use ps5_install::{Res, auto, config, log, m2, me, method, net, target};
+use ps5_install::target::Target;
+use ps5_install::{Res, auto, config, log, m2, me, method, net, store, target};
 use ps5_platform::root::M2_ROOT;
 use ps5_registry::size;
 use std::path::Path;
@@ -15,6 +16,10 @@ Usage:
   ps5-install install [IMAGE]    install IMAGE (default: the image this install follows) and boot from the SSD
   ps5-install method ARGS...     the image list's own commands, in its runtime (see the list's README);
                                  --target m2|usb in ARGS names the drive
+  ps5-install store IMAGE --to DRIVE
+                                 store IMAGE and the installer runtime, by the catalog's digests, in the image
+                                 store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the directory
+                                 one is mounted on, for an install without the network
 
 Options:
   -y, --yes                     do not ask
@@ -23,6 +28,9 @@ Options:
   --filesystem ext4|btrfs|xfs   install: the root's file system (default ext4)
   --label NAME                  install: the root's label (default ps5root-m2)
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
+  --to DRIVE                    store: where the image store is
+  --catalog URL                 store: the catalog to read (default: the image list's)
+  Images and runtimes in image stores on other drives are installed from there.
   Roots come from the image list's runtime.
   -h, --help                    show this";
 
@@ -38,6 +46,8 @@ struct Args {
     label: Option<String>,
     backend: String,
     disk: Option<String>,
+    to: Option<String>,
+    catalog: Option<String>,
     words: Vec<String>,
 }
 
@@ -65,6 +75,8 @@ impl Args {
                 "--label" => a.label = Some(value()?),
                 "--backend" => a.backend = value()?,
                 "--disk" => a.disk = Some(value()?),
+                "--to" => a.to = Some(value()?),
+                "--catalog" => a.catalog = Some(value()?),
                 "--" => {
                     a.words.extend(argv);
                     break;
@@ -109,10 +121,15 @@ fn main() {
             }
             Ok(())
         }
+        // Root only for a partition, which it mounts.
+        ["store", image] => match &a.to {
+            Some(to) => store::command(image, to, a.catalog.as_deref()),
+            None => usage_error("store needs --to DRIVE"),
+        },
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
         ["install", ref image @ ..] if image.len() < 2 => {
-            Root::parse(&a.fs, label, &a.backend, None).and_then(|r| install(image.first().copied(), yes, dry, &r))
+            Root::parse(&a.fs, label, &a.backend, None).and_then(|r| install(image.first().copied(), yes, dry, r))
         }
         ["method", ref args @ ..] if !args.is_empty() => method::run(args),
         ["auto", root] => auto::run(root),
@@ -130,17 +147,25 @@ fn main() {
     }
 }
 
-/// `install`: on the M.2 SSD, the one target the command line has.
-fn install(image: Option<&str>, yes: bool, dry: bool, root: &Root) -> Res {
+/// `install`: on the M.2 SSD, the one target the command line has; what image stores have from them.
+fn install(image: Option<&str>, yes: bool, dry: bool, mut root: Root) -> Res {
     let image = match image {
         Some(i) => i.to_string(),
         None => followed_image()?,
     };
+    let mut m2 = m2::M2::new(config::config().fat.clone());
+    root.look_in_stores(&image, &m2.parts())?;
     if dry {
-        log(&format!("{image}: {} MiB to download; dry run, nothing written", size(&image)? >> 20));
-        return root::find_runtime(root);
+        match &root.stored.image {
+            Some(l) => log(&format!("{image}: {} MiB in {l}; dry run, nothing written", l.size() >> 20)),
+            None => log(&format!("{image}: {} MiB to download; dry run, nothing written", size(&image)? >> 20)),
+        }
+        return root::find_runtime(&root);
     }
-    target::install(&mut m2::M2::new(config::config().fat.clone()), &image, yes, root)
+    if let Some((what, e)) = root.look_up_the_rest(&image).first() {
+        return Err(format!("{what}: {e}; it is in no image store either: {}", auto::STORE_HOW));
+    }
+    target::install(&mut m2, &image, yes, &root)
 }
 
 fn followed_image() -> Res<String> {

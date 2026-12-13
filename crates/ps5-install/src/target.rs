@@ -18,6 +18,8 @@ pub trait Target {
     /// With the new root mounted at dir: what stage-1 boots, onto the FAT partition.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res;
     fn done(&self, _root: &Root) {}
+    /// What the install writes: disks whose every partition, and partitions, an image store is not looked for on.
+    fn parts(&self) -> Vec<String>;
 }
 
 pub fn install(t: &mut dyn Target, image: &str, yes: bool, root: &Root) -> Res {

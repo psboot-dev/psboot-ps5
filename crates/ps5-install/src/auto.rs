@@ -3,13 +3,12 @@
 use crate::config::{Fat, config};
 use crate::m2::M2;
 use crate::net::{ADDR, network, write_private};
-use crate::root::{Root, find_runtime};
+use crate::root::Root;
 use crate::target::{self, Target};
 use crate::usb::Usb;
 use crate::{Res, log, me};
 use ps5_platform::conf::{get, on};
 use ps5_platform::root::CONNECTION;
-use ps5_registry::find_layer;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -37,6 +36,8 @@ const TIME: &str = "/ps5-install.time";
 const TOKEN: &str = "/run/ps5-install.token";
 const CANCEL: &str = "/run/ps5-install.cancel";
 const STEP: &str = "/run/ps5-install.step";
+/// Where the image comes from, for the page.
+const FROM: &str = "/run/ps5-install.from";
 const TOKEN_LEN: usize = 8;
 const TOKEN_CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const REQUEST_HEAD_MAX: u64 = 8192;
@@ -54,7 +55,7 @@ pub fn run(root: &str) -> Res {
     if let Ok(f) = File::create(LOG) {
         let _ = crate::LOG_FILE.set(f);
     }
-    for f in [CANCEL, STEP] {
+    for f in [CANCEL, STEP, FROM] {
         let _ = fs::remove_file(f);
     }
     let path = &config().settings;
@@ -64,9 +65,9 @@ pub fn run(root: &str) -> Res {
     let mut dest = destination(conf)?;
     let label = get(conf, "label").unwrap_or(dest.name());
     let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
-    let r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
+    let mut r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
     if dry {
-        log("dryrun: the network and ghcr.io only; nothing is written");
+        log("dryrun: image stores, the network and ghcr.io only; nothing is written");
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", dest.name()) {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
@@ -75,6 +76,8 @@ pub fn run(root: &str) -> Res {
     if !dry {
         dest.prepare(image, &r)?;
     }
+    r.look_in_stores(image, &dest.parts())?;
+    let _ = fs::write(FROM, r.stored.image_from(image));
     // Read at Start Linux: newer than time= from when the payload wrote the settings.
     let time = fs::read_to_string(TIME).ok().map(|t| t.trim().to_string());
     let later = |t: &&str| t.parse().is_ok_and(|t: u64| now() < t);
@@ -88,7 +91,18 @@ pub fn run(root: &str) -> Res {
         Some(s) => (Some(s), get(conf, "wifi_psk")),
         None => handed.as_ref().map_or((None, None), |(s, p)| (Some(s.as_str()), p.as_deref())),
     };
-    let (up, wifi) = network(ssid, psk);
+    let missing = r.stored.missing(image);
+    let Some((up, wifi)) = network(ssid, psk) else {
+        let check =
+            format!("check the Wi-Fi{} or plug in the ethernet cable", ssid.map_or(String::new(), |s| format!(" {s}")));
+        if missing.is_empty() {
+            log(&format!(
+                "no network ({check} for the progress page): none needed, the image and the runtime are in image stores"
+            ));
+            return finish(dest.as_mut(), image, dry, &r);
+        }
+        offline(&format!("no network: {check}. {} not in an image store: {STORE_HOW}", missing.join(" and ")));
+    };
     let addr = fs::read_to_string(ADDR).ok();
     log(&format!("network on {up}: {}", addr.as_deref().unwrap_or("?")));
     // Its own process: the log stays there when the install fails.
@@ -109,16 +123,33 @@ pub fn run(root: &str) -> Res {
         }
     }
     if dry {
-        let found = find_layer(image).and_then(|_| find_runtime(&r));
-        if let Err(e) = found {
-            offline(&format!("dryrun: could not look {image} up on ghcr.io: {e}"));
+        if let Some((what, e)) = r.look_up_the_rest(image).first() {
+            offline(&format!("dryrun: could not look {what} up: {e}"));
         }
         let via = wifi.filter(|w| *w == up).and(ssid).map_or(String::new(), |s| format!("the Wi-Fi {s} and "));
-        log(&format!("dryrun: {via}ghcr.io work. Remove dryrun= and get the boot files again to install"));
+        let works = if missing.is_empty() { "image stores".to_string() } else { format!("{via}ghcr.io") };
+        log(&format!("dryrun: {works} work. Remove dryrun= and get the boot files again to install"));
         return Ok(());
     }
-    target::install(dest.as_mut(), image, true, &r)
-        .map_err(|e| format!("{e}; install failed, start the loader again to retry"))
+    finish(dest.as_mut(), image, dry, &r)
+}
+
+/// How to have an image and the runtime without the network.
+pub const STORE_HOW: &str = "store them on a USB drive beforehand (the payload's \"Download to the USB drive for an \
+offline install\", or ps5-install store IMAGE --to DRIVE in Linux)";
+
+/// The install, once what no store has is looked up.
+fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
+    if dry {
+        log(
+            "dryrun: the image and the runtime are in image stores. Remove dryrun= and get the boot files again to install",
+        );
+        return Ok(());
+    }
+    if let Some((what, e)) = r.look_up_the_rest(image).first() {
+        return Err(format!("{what}: {e}; it is in no image store either"));
+    }
+    target::install(dest, image, true, r).map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }
 
 /// The disk the settings name. Never a default: the M.2 SSD is erased when it has no Linux yet.
@@ -128,7 +159,9 @@ fn destination(conf: &str) -> Res<Box<dyn Target>> {
         Some("usb") => {
             let size =
                 get(conf, "usb_size").map(|s| s.parse().map_err(|_| format!("usb_size={s}: not a size in bytes")));
-            Ok(Box::new(Usb::new(size.transpose()?)))
+            let gib = get(conf, "usb_data_gib")
+                .map(|g| g.parse::<u64>().map_err(|_| format!("usb_data_gib={g}: not a number")));
+            Ok(Box::new(Usb::new(size.transpose()?, gib.transpose()?.unwrap_or(0) << 30)))
         }
         t => Err(format!(
             "the installer settings have target={}, not target=m2 or target=usb; update the payload and get the \
@@ -244,6 +277,8 @@ fn page(path: &str, token: &str) -> (&'static str, Vec<u8>) {
         "/kernel.txt" => ("text/plain", kernel_log().into_bytes()),
         _ => {
             let (last, kernel) = (tail(&text(LOG), PAGE_LOG_LINES), tail(&kernel_log(), PAGE_KERNEL_LINES));
+            let from =
+                fs::read_to_string(FROM).map_or(String::new(), |f| format!("<p>Installing {}.</p>", tail(&f, 1)));
             let running = !installers().is_empty();
             let cancel = match (running, Path::new(CANCEL).exists()) {
                 (true, false) => format!("<button formaction=\"cancel?token={token}\">Cancel the install</button> "),
@@ -260,7 +295,7 @@ fn page(path: &str, token: &str) -> (&'static str, Vec<u8>) {
             };
             let html = format!(
                 "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"10\">\
-                 <title>PS5 Linux install</title><pre>{last}</pre>{cancelling}{buttons}\
+                 <title>PS5 Linux install</title>{from}<pre>{last}</pre>{cancelling}{buttons}\
                  <h3>Kernel</h3><pre>{kernel}</pre>\
                  <p><a href=\"log.txt?token={token}\">whole log</a> · \
                  <a href=\"kernel.txt?token={token}\">kernel log</a></p>"
@@ -394,6 +429,8 @@ mod tests {
         assert_eq!(name("image=x\ntarget=usb\n"), Ok(USB_ROOT));
         assert_eq!(name("image=x\ntarget=usb\nusb_size=32017047552\n"), Ok(USB_ROOT));
         assert_eq!(name("target=usb\nusb_size=32G\n"), Err("usb_size=32G: not a size in bytes".into()));
+        assert_eq!(name("target=usb\nusb_size=1\nusb_data_gib=64\n"), Ok(USB_ROOT));
+        assert_eq!(name("target=usb\nusb_data_gib=6.5\n"), Err("usb_data_gib=6.5: not a number".into()));
         for conf in ["image=x\n", "image=x\ntarget=\n", "image=x\ntarget=M2\n", "target=sda\n"] {
             assert!(name(conf).is_err_and(|e| e.contains("update the payload")), "{conf}");
         }

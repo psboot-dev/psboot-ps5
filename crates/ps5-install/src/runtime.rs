@@ -2,6 +2,7 @@
 //! ([`CONTRACT`], in the README).
 use crate::config::{METHOD_DISK, config};
 use crate::root::Root;
+use crate::store::{Layout, SOURCE, registry_of};
 use crate::{Res, log, me, out, run};
 use ps5_platform::dev_name;
 use ps5_platform::mounts::mount_points;
@@ -21,11 +22,12 @@ use std::time::{Duration, Instant};
 const DIR: &str = "/run/ps5-install-runtime";
 /// The method contract ps5-install speaks: the method's `contract` says the same, and the method checks it in
 /// METHOD_CONTRACT.
-pub const CONTRACT: &str = "1";
-/// In the runtime: `METHOD install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend BACKEND
-/// --label LABEL [-- ARGS]` makes the root's file system on PART (and a FAT on ESP), mounts it on [`TARGET`]
-/// writable, installs IMAGE there, and writes to [`TREE`] where the installed system's tree is. It leaves its
-/// mounts; the label is the installer's to set, last: a root without it is unfinished.
+pub const CONTRACT: &str = "2";
+/// In the runtime: `METHOD install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] --filesystem FS
+/// --backend BACKEND --label LABEL [-- ARGS]` makes the root's file system on PART (and a FAT on ESP), mounts it on
+/// [`TARGET`] writable, installs IMAGE there (from the OCI image layout DIR, [`crate::store::SOURCE`], when given),
+/// and writes to [`TREE`] where the installed system's tree is. It leaves its mounts; the label is the installer's
+/// to set, last: a root without it is unfinished.
 pub const METHOD: &str = "/usr/libexec/ps5-install/method";
 pub const TARGET: &str = "/target";
 pub const TREE: &str = "/run/ps5-install/tree";
@@ -68,9 +70,17 @@ fn unpack(r: impl Read, dir: &Path) -> io::Result<()> {
     a.unpack(dir)
 }
 
+/// The runtime into dir from a store's layout, checked already.
+fn unpack_stored(runtime: &str, l: &Layout, dir: &Path) -> Res {
+    log(&format!("unpacking the installer runtime {runtime} from {l}"));
+    let layer = ps5_registry::store::first_layer(&l.dir, &l.image)?;
+    let tar = File::open(&layer).and_then(ps5_registry::unzstd).map_err(|e| format!("{}: {e}", layer.display()))?;
+    unpack(tar, dir).map_err(|e| format!("{runtime}: {e}"))
+}
+
 /// The runtime into dir, by way of a file beside it: unpacked as root only once its digest is checked.
 fn fetch(runtime: &str, dir: &Path) -> Res {
-    log(&format!("getting the installer runtime {runtime}"));
+    log(&format!("getting the installer runtime {runtime} from {}", registry_of(runtime)));
     if !runtime.contains("@sha256:") {
         log("it is named by a tag, not a digest: whatever the registry has under it now");
     }
@@ -167,9 +177,14 @@ fn written(part: &str) -> u64 {
 }
 
 /// Logs what was downloaded and written to part every WATCH_INTERVAL while f runs: bootc, for one, prints no
-/// progress without a terminal. The registry knows only the compressed size, so the write has no total.
-fn watch<T>(image: &str, part: &str, f: impl FnOnce() -> T) -> T {
-    let total = ps5_registry::size(image).ok().filter(|&t| t > 0);
+/// progress without a terminal. The registry knows only the compressed size, so the write has no total. From a
+/// store nothing is downloaded: the layout's size instead of the registry's.
+fn watch<T>(image: &str, stored: Option<&Layout>, part: &str, f: impl FnOnce() -> T) -> T {
+    let from = stored.map(|l| (l.size(), l.dev().to_string()));
+    let total = match &from {
+        Some(_) => None,
+        None => ps5_registry::size(image).ok().filter(|&t| t > 0),
+    };
     let (tx, rx) = mpsc::channel::<()>();
     let part = part.to_string();
     let t = thread::spawn(move || {
@@ -180,13 +195,11 @@ fn watch<T>(image: &str, part: &str, f: impl FnOnce() -> T) -> T {
             let s = at.elapsed().as_secs_f64() * (1 << 20) as f64;
             let rate = |now: u64, then: u64| now.saturating_sub(then) as f64 / s;
             let of = total.map_or(String::new(), |t| format!(" of {} MiB ({}%)", t >> 20, (r * 100 / t).min(100)));
-            log(&format!(
-                "download: {} MiB{of}, {:.1} MiB/s; write: {} MiB to {part}, {:.1} MiB/s",
-                r >> 20,
-                rate(r, last.0),
-                w >> 20,
-                rate(w, last.1)
-            ));
+            let read = match &from {
+                Some((size, dev)) => format!("from the image store on {dev}: {} MiB", size >> 20),
+                None => format!("download: {} MiB{of}, {:.1} MiB/s", r >> 20, rate(r, last.0)),
+            };
+            log(&format!("{read}; write: {} MiB to {part}, {:.1} MiB/s", w >> 20, rate(w, last.1)));
             (last, at) = ((r, w), Instant::now());
         }
     });
@@ -217,14 +230,38 @@ fn make_private(dir: &Path) -> Res {
     }
 }
 
-/// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after.
-pub fn with_runtime(runtime: Option<&str>, f: impl FnOnce(&Path) -> Res) -> Res {
+/// from, a directory, read-only at `to`.
+fn bind_ro(from: &Path, to: &Path) -> Res {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string());
+    let (src, dst) = (c(from)?, c(to)?);
+    let null = std::ptr::null();
+    for flags in [libc::MS_BIND, libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY] {
+        if unsafe { libc::mount(src.as_ptr(), dst.as_ptr(), null, flags, std::ptr::null()) } != 0 {
+            return Err(format!("{} on {}: {}", from.display(), to.display(), io::Error::last_os_error()));
+        }
+    }
+    make_private(to)
+}
+
+/// The image's layout read-only at [`SOURCE`] in the runtime at root: the method's `--source`.
+pub fn bind_source(root: &Path, l: &Layout) -> Res<String> {
+    bind_ro(&l.dir, &root.join(SOURCE.trim_start_matches('/')))?;
+    Ok(format!("oci:{SOURCE}"))
+}
+
+/// Runs f with the runtime unpacked at DIR, ready to chroot into; removes it after. From the store's layout when
+/// `stored` is one, else from its registry.
+pub fn with_runtime(runtime: Option<&str>, stored: Option<&Layout>, f: impl FnOnce(&Path) -> Res) -> Res {
     let runtime = runtime.ok_or("no runtime named: this needs the image list's (runtime= in the settings)")?;
     let root = Path::new(DIR);
     clean(root)?;
     fs::create_dir_all(root).map_err(|e| format!("{DIR}: {e}"))?;
     let r = (|| {
-        fetch(runtime, root)?;
+        match stored {
+            Some(l) => unpack_stored(runtime, l, root)?,
+            None => fetch(runtime, root)?,
+        }
         // bootc's podman wants cgroup v2 and /dev/shm.
         for (at, how) in [
             ("dev", ["-o", "bind", "/dev"]),
@@ -258,9 +295,15 @@ pub fn with_runtime(runtime: Option<&str>, f: impl FnOnce(&Path) -> Res) -> Res 
 /// Makes root on part (and esp) with the runtime's [`METHOD`], labels it, then runs then on the installed tree,
 /// mounted.
 pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
-    with_runtime(r.runtime.as_deref(), |root| {
+    let s = &r.stored;
+    with_runtime(r.runtime.as_deref(), s.runtime_layout.as_ref(), |root| {
         let (fs, backend) = (r.fs.name, r.backend.name());
-        let mut args = vec!["install", "--image", image, "--part", part, "--filesystem", fs, "--backend", backend];
+        let source = s.image.as_ref().map(|l| bind_source(root, l)).transpose()?;
+        let mut args = vec!["install", "--image", image];
+        if let Some(src) = &source {
+            args.extend(["--source", src]);
+        }
+        args.extend(["--part", part, "--filesystem", fs, "--backend", backend]);
         args.extend(["--label", &r.label]);
         if let Some(esp) = esp {
             args.extend(["--esp", esp]);
@@ -269,7 +312,7 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
             args.push("--");
             args.extend(config().method_args.iter().map(String::as_str));
         }
-        watch(image, part, || inside(root, METHOD, &args))?;
+        watch(image, s.image.as_ref(), part, || inside(root, METHOD, &args))?;
         // Without its label the root is an unfinished install, which the next one overwrites.
         crate::auto::cancel_point()?;
         set_label(&root.join(TARGET.trim_start_matches('/')), &r.label)?;

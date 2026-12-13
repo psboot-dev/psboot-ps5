@@ -1,5 +1,4 @@
 //! The installer's network: the Wi-Fi the settings name, else a cable.
-use crate::auto::offline;
 use crate::config::config;
 use crate::{log, me, ok, wait_for};
 use std::fs::{self, File, OpenOptions};
@@ -41,9 +40,10 @@ fn interfaces() -> Vec<String> {
     v
 }
 
-pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>) {
+/// The interface DHCP gave an address on, and the Wi-Fi device; None: no network.
+pub fn network(ssid: Option<&str>, psk: Option<&str>) -> Option<(String, Option<String>)> {
     if let Some(up) = &config().net {
-        return (up.clone(), None);
+        return Some((up.clone(), None));
     }
     // Up early: a cable has its link by the first DHCP round.
     for n in interfaces() {
@@ -101,15 +101,14 @@ pub fn network(ssid: Option<&str>, psk: Option<&str>) -> (String, Option<String>
             log(&format!("DHCP on {n}, try {round} of {DHCP_ROUNDS}"));
             let script = me.to_string_lossy();
             if ok("udhcpc", &["-i", n, "-n", "-q", "-t", DHCP_TRIES, "-T", DHCP_TIMEOUT, "-s", &script]) {
-                return (n.clone(), wifi);
+                return Some((n.clone(), wifi));
             }
         }
         if round < DHCP_ROUNDS {
             sleep(DHCP_PAUSE);
         }
     }
-    let ssid = ssid.map_or(String::new(), |s| format!(" {s}"));
-    offline(&format!("no network: check the Wi-Fi{ssid} or plug in the ethernet cable"))
+    None
 }
 
 /// udhcpc's script.

@@ -250,6 +250,10 @@ impl Target for M2 {
         Ok((part, p, esp))
     }
 
+    fn parts(&self) -> Vec<String> {
+        disk_path().into_iter().chain(config().part.clone()).collect()
+    }
+
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
         if let Fat::Mounted(efi) | Fat::Dir(efi) = &self.fat {
             self.line = fat_files(efi, dir, root)?;

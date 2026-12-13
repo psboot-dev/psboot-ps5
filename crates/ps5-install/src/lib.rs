@@ -8,6 +8,7 @@ pub mod method;
 pub mod net;
 pub mod root;
 pub mod runtime;
+pub mod store;
 pub mod target;
 pub mod usb;
 

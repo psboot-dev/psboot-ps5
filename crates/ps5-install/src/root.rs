@@ -1,6 +1,7 @@
 //! The root file system, which the image list's runtime makes with its method.
 use crate::auto::Step;
 use crate::config::config;
+use crate::store::{self, Found};
 use crate::{Dev, Res, confirm, log, runtime};
 use ps5_platform::backend::Backend;
 use ps5_platform::filesystem::{EXT4, Filesystem};
@@ -10,19 +11,21 @@ use psboot_bootc_layout::Bootc;
 use psboot_core::bls::Layout;
 use std::path::{Path, PathBuf};
 
-/// The root to make: its file system, label and bootc backend, and the runtime that makes it.
+/// The root to make: its file system, label and bootc backend, the runtime that makes it, and what of the image
+/// and the runtime is taken from image stores.
 pub struct Root {
     pub fs: &'static Filesystem,
     pub label: String,
     pub backend: Backend,
     pub runtime: Option<String>,
+    pub stored: Found,
 }
 
 impl Root {
     pub fn new(fs: &'static Filesystem, label: &str, backend: Backend, runtime: Option<String>) -> Res<Root> {
         fs.check_label(label)?;
         let runtime = runtime.or_else(|| config().runtime.clone());
-        Ok(Root { fs, label: label.into(), backend, runtime })
+        Ok(Root { fs, label: label.into(), backend, runtime, stored: Found::default() })
     }
 
     /// From settings, where empty means the default.
@@ -33,10 +36,38 @@ impl Root {
     }
 }
 
-/// The runtime, where the registry has it.
+impl Root {
+    /// image and the runtime in the image stores on drives but `skip`'s ([`store::find`]); with the image in one,
+    /// the runtime its catalog names.
+    pub fn look_in_stores(&mut self, image: &str, skip: &[String]) -> Res {
+        self.stored = store::find(image, self.runtime.as_deref(), skip)?;
+        self.runtime = self.stored.runtime.clone();
+        Ok(())
+    }
+
+    /// What no store has looked up where it comes from, before anything is written: (what, the lookup's error).
+    pub fn look_up_the_rest(&self, image: &str) -> Vec<(String, String)> {
+        let mut failed = vec![];
+        if self.stored.image.is_none()
+            && let Err(e) = find_layer(image)
+        {
+            failed.push((format!("the image {image}"), e));
+        }
+        if self.stored.runtime_layout.is_none()
+            && let Err(e) = find_runtime(self)
+        {
+            failed.push((format!("the installer runtime {}", self.runtime.as_deref().unwrap_or("")), e));
+        }
+        failed
+    }
+}
+
+/// The runtime, where the registry has it, or in a store.
 pub fn find_runtime(r: &Root) -> Res {
     let runtime = r.runtime.as_deref().ok_or("no runtime named (runtime= in the settings)")?;
-    find_layer(runtime)?;
+    if r.stored.runtime_layout.is_none() {
+        find_layer(runtime)?;
+    }
     log(&format!("{runtime}: there"));
     Ok(())
 }

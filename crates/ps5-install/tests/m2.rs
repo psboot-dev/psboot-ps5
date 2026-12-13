@@ -182,7 +182,7 @@ const RUNTIME: &str = "ghcr.io/test/ps5-install-runtime:1";
 /// A runtime whose method makes ext4 on the root of the tree in the test's tree/, mounted on /target, as the image
 /// list's method installs an image.
 fn runtime(w: &Work) -> Vec<u8> {
-    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 1; exit 0; }\necho \"method: $*\"\n\
+    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 2; exit 0; }\necho \"method: $*\"\n\
                   while [ $# -gt 0 ]; do [ \"$1\" = --part ] && part=\"$2\"; shift; done\n\
                   mke2fs -q -F -t ext4 -d /tree \"$part\" && mkdir -p /target /run/ps5-install &&\n\
                   mount \"$part\" /target && echo /target > /run/ps5-install/tree\n";

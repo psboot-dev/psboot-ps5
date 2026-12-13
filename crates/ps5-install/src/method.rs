@@ -4,7 +4,8 @@
 use crate::config::config;
 use crate::m2::{self, disk_path, layout, open_disk, part};
 use crate::root::image_psboot;
-use crate::runtime::{METHOD, TREE, inside_code, with_runtime};
+use crate::runtime::{METHOD, TREE, bind_source, inside_code, with_runtime};
+use crate::store::{self, Found};
 use crate::{Res, log, shipped_boot_files, with_mounted};
 use ps5_platform::dev_name;
 use ps5_platform::gpt;
@@ -18,6 +19,37 @@ use std::path::Path;
 struct Drive {
     args: Vec<String>,
     fat: Option<String>,
+    /// What the method may write: no image store is looked for there.
+    parts: Vec<String>,
+}
+
+/// convert's options that take a value.
+const CONVERT_OPTS: [&str; 7] =
+    ["--root", "--esp", "--label", "--shrink-for-esp", "--filesystem", "--backend", "--source"];
+
+/// The IMAGE `convert` installs beside the old install (to another `--backend`), when the command names one and no
+/// `--source`.
+fn convert_image(args: &[String]) -> Option<String> {
+    if args.first().is_none_or(|a| a != "convert") {
+        return None;
+    }
+    let (mut words, mut backend, mut source) = (vec![], false, false);
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        let name = a.split_once('=').map_or(a.as_str(), |(n, _)| n);
+        if a == "--" {
+            break;
+        } else if CONVERT_OPTS.contains(&name) {
+            if !a.contains('=') {
+                it.next();
+            }
+            backend |= name == "--backend";
+            source |= name == "--source";
+        } else if !a.starts_with('-') {
+            words.push(a.clone());
+        }
+    }
+    (backend && !source && words.len() == 1).then(|| words.remove(0))
 }
 
 pub fn run(args: &[&str]) -> Res {
@@ -30,9 +62,17 @@ pub fn run(args: &[&str]) -> Res {
     if let Some(d) = &d {
         args.splice(1..1, d.args.iter().cloned());
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (mut found, mut runtime) = (Found::default(), config().runtime.clone());
+    if let Some(image) = convert_image(&args) {
+        found = store::find(&image, runtime.as_deref(), d.as_ref().map_or(&[][..], |d| &d.parts))?;
+        runtime = found.runtime.clone();
+    }
     let mut code = 0;
-    with_runtime(config().runtime.as_deref(), |root| {
+    with_runtime(runtime.as_deref(), found.runtime_layout.as_ref(), |root| {
+        if let Some(l) = &found.image {
+            args.splice(1..1, ["--source".to_string(), bind_source(root, l)?]);
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         code = inside_code(root, METHOD, &args, true, &[("METHOD_COMMAND", &again)])?;
         let tree = root.join(TREE.trim_start_matches('/'));
         if let (0, Some(fat), Ok(tree)) = (code, d.as_ref().and_then(|d| d.fat.as_deref()), fs::read_to_string(&tree)) {
@@ -77,7 +117,7 @@ fn drive(target: &str) -> Res<Drive> {
         "usb" => {
             let (root, fat) = (usb_part(USB_ROOT)?, usb_part(USB_FAT)?);
             let args = ["--root", &root, "--esp", &fat, "--label", USB_ROOT].map(String::from).to_vec();
-            Ok(Drive { args, fat: Some(fat) })
+            Ok(Drive { args, parts: vec![root, fat.clone()], fat: Some(fat) })
         }
         _ => Err(format!("target {target}: m2 or usb")),
     }
@@ -107,7 +147,7 @@ fn m2_drive() -> Res<Drive> {
     } else {
         args.extend(["--shrink-for-esp".into(), (end - start + 1).to_string()]);
     }
-    Ok(Drive { args, fat: None })
+    Ok(Drive { args, fat: None, parts: vec![disk] })
 }
 
 /// The partition named name on a disk other than the M.2 SSD, as the kernel lists it.
@@ -170,5 +210,13 @@ mod tests {
         assert_eq!(t(&["x", "--", "--target", "m2"]), Ok((s(&["x", "--", "--target", "m2"]), None)));
         assert_eq!(t(&["convert", "--target"]).err().as_deref(), Some("--target needs a value"));
         assert_eq!(drive("ssd").err().as_deref(), Some("target ssd: m2 or usb"));
+        let image = |v: &[&str]| convert_image(&s(v));
+        let i = Some("ghcr.io/o/x:1".to_string());
+        assert_eq!(image(&["convert", "--root", "r", "--backend", "composefs", "-y", "ghcr.io/o/x:1"]), i);
+        assert_eq!(image(&["convert", "--backend=composefs", "--label", "l", "ghcr.io/o/x:1"]), i);
+        assert_eq!(image(&["convert", "--root", "r", "--filesystem", "btrfs", "ghcr.io/o/x:1"]), None);
+        assert_eq!(image(&["convert", "--backend", "composefs", "--source", "oci:/s", "ghcr.io/o/x:1"]), None);
+        assert_eq!(image(&["convert", "--backend", "composefs"]), None);
+        assert_eq!(image(&["install", "--backend", "composefs", "x"]), None);
     }
 }

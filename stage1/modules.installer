@@ -2,3 +2,4 @@
 amdgpu      amdgpu/cyan_skillfish*   # the screen: the PS5's GPU (Oberon)
 hid-generic
 usbhid      # USB keyboards, for the shell an install that fails leaves
+exfat       # image stores on exFAT (FAT and ext4 are built in); its default iocharset, utf8, needs no NLS module
