@@ -36,6 +36,9 @@ one on the ESP (or the USB drive's FAT), never an older one, as systemd-boot-upd
 
 Beside `initrd.img`: `ps5boot`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
+psboot-build, psboot-stub and `psbootctl` come from psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit
+the lock files pin (`podman artifact pull`); `PSBOOT_BUILD=`, `PSBOOT_STUB=` and `PSBOOTCTL=<file>` take others,
+such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
 
 `ps5boot`'s `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `ps5boot dump-display <file>`.

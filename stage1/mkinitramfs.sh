@@ -1,5 +1,6 @@
 #!/bin/sh
 # In Alpine: mkinitramfs.sh <out.img> <install.img>|"" <modules root>|none
+# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl and uboot-shim.
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
@@ -52,10 +53,8 @@ build ps5boot
 PS5BOOT="$(dirname "$1")/ps5boot"
 install -m 0755 "$T/ps5boot" "$PS5BOOT"
 build_test ps5boot
-# psboot's, at the rev Cargo.lock pins: it packs the initramfs.
-CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}/psboot" \
-    cargo build --quiet --release --locked --manifest-path /shim/p/Cargo.toml -p psboot-build
-PSBOOT_BUILD="${CARGO_TARGET_DIR:-/tmp/target}/psboot/release/psboot-build"
+# psboot's, for the rev Cargo.lock pins (build.sh's): it packs the initramfs.
+PSBOOT_BUILD=/shim/psboot-build
 
 # What goes in besides busybox, ps5boot (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
 # with which psboot gives the OS UEFI (psboot.uefi=0: not), and its keymaps.
@@ -144,8 +143,7 @@ if [ -n "${M:-}" ] && [ -e "$M/vmlinuz" ]; then
 fi
 
 # psboot's psbootctl, which an OS's update unit runs with this psboot.efi.
-build psbootctl /shim/p/Cargo.toml
-install -m 0755 "$T/psbootctl" "$(dirname "$1")/"
+install -m 0755 /shim/psbootctl "$(dirname "$1")/"
 # The module options, for an OS to take too.
 install -m 0644 /src/stage1/ps5-modprobe.conf "$(dirname "$1")/"
 
