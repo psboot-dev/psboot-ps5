@@ -193,7 +193,7 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb,
     );
-    let installer = crate::data_dir_boot::installer(&files, settings.as_bytes());
+    let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
     ps5_platform::write_boot_files(&dir, &files[crate::config::ART_SHIM], &installer)
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let f = open_rw(root)?;

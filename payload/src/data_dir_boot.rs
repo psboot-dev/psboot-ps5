@@ -4,6 +4,7 @@ use crate::settings::{self, InstallTarget, conf, data_dir, data_dir_str, install
 use crate::{disk, log, registry};
 use ps5_platform::conf::{INSTALL, get};
 use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
+use psboot_formats::{cpio, pe};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -16,8 +17,9 @@ pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     ps5_platform::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
 }
 
-pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
-    crate::handoff::cpio(&[(name, 0o100600, data)])
+/// The installer's settings as an archive.
+fn settings_cpio(data: &[u8]) -> Result<Vec<u8>, String> {
+    cpio::write([cpio::Entry::new(INSTALL, cpio::FILE | 0o600, data)]).map_err(|e| format!("{INSTALL}: {e}"))
 }
 
 fn boot_ref(r: &str) -> String {
@@ -37,64 +39,26 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     let Some(uki) = files.get(ART_UKI).filter(|_| shim && inst) else {
         return Err(format!("{r} lacks uboot-shim, psboot.efi or install.img: boot files from before UEFI"));
     };
-    if pe_end(uki) != Some(uki.len()) {
+    if pe::end(uki) != Some(uki.len()) {
         return Err(format!("{r}: psboot.efi does not end with its last section, so the installer cannot follow it"));
     }
     Ok(files)
 }
 
-/// Where the EFI binary `b` ends, as uboot-shim finds it: its last section or its signature, the headers in its
-/// first page.
-fn pe_end(b: &[u8]) -> Option<usize> {
-    let u16 = |at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);
-    let u32 = |at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize);
-    let pe = u32(0x3c)?;
-    if u16(0)? != 0x5a4d || pe + 0x108 > 0x1000 || u32(pe)? != 0x4550 || u16(pe + 0x18)? != 0x20b {
-        return None;
-    }
-    let (n, opt) = (u16(pe + 6)?, u16(pe + 0x14)?);
-    let sections = pe + 0x18 + opt;
-    if sections + n * 40 > 0x1000 {
-        return None;
-    }
-    let signature = if opt >= 0x98 { u32(pe + 0x18 + 0x90)? + u32(pe + 0x18 + 0x94)? } else { 0 };
-    (0..n).try_fold(signature, |end, i| {
-        let s = sections + i * 40;
-        Some(end.max(u32(s + 20)? + u32(s + 16)?))
-    })
-}
-
 /// What the loader starts for the installer, where it looks for the UKI: the settings, then the UKI, then the
 /// installer's initramfs, which U-Boot gives the UKI's kernel after its own; zeros to a multiple of 4, where the
 /// kernel looks for the archives after it.
-pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Vec<u8> {
+pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Result<Vec<u8>, String> {
     let img = &files[ART_INSTALL];
     let pad = [0; 3];
-    [&cpio(INSTALL, settings), &files[ART_UKI][..], img, &pad[..img.len().next_multiple_of(4) - img.len()]].concat()
+    let settings = settings_cpio(settings)?;
+    Ok([&settings, &files[ART_UKI][..], img, &pad[..img.len().next_multiple_of(4) - img.len()]].concat())
 }
 
 /// The installer's settings in front of the UKI, and what follows them.
 fn split_settings(b: &[u8]) -> Option<(&[u8], &[u8])> {
-    fn hex(h: &[u8], i: usize) -> Option<usize> {
-        usize::from_str_radix(std::str::from_utf8(h.get(6 + i * 8..14 + i * 8)?).ok()?, 16).ok()
-    }
-    let (mut p, mut settings) = (0, &[][..]);
-    loop {
-        let h = b.get(p..p + 110).filter(|h| h.starts_with(b"070701"))?;
-        let (size, namesize) = (hex(h, 6)?, hex(h, 11)?);
-        let name = b.get(p + 110..p + 109 + namesize)?;
-        if p == 0 && name != INSTALL.as_bytes() {
-            return None;
-        }
-        let data = (p + 110 + namesize).next_multiple_of(4);
-        if p == 0 {
-            settings = b.get(data..data + size)?;
-        }
-        p = (data + size).next_multiple_of(4);
-        if name == b"TRAILER!!!" {
-            return Some((settings, b.get(p..)?));
-        }
-    }
+    let (entries, rest) = cpio::first(b).ok()?;
+    entries.first().filter(|e| e.name == INSTALL).map(|e| (e.data, rest))
 }
 
 /// The installer's settings from /data/psboot.conf, the file they are in rewritten only when they changed.
@@ -110,7 +74,7 @@ pub fn refresh_settings() -> Result<(), String> {
         return Ok(());
     }
     if old != text.as_bytes() {
-        write(UKI, &[&cpio(INSTALL, text.as_bytes()), rest])?;
+        write(UKI, &[&settings_cpio(text.as_bytes())?, rest])?;
     }
     if fit != cmdline {
         write(CMDLINE_TXT, &[fit.as_bytes()])?;
@@ -124,7 +88,8 @@ pub fn refresh_settings() -> Result<(), String> {
 fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<String>) -> Result<(), String> {
     let old = std::fs::read(dir.join(UKI)).unwrap_or_default();
     let waiting = split_settings(&old)
-        .map(|(as_they_are, _)| installer(files, &settings.map_or(as_they_are.to_vec(), String::into_bytes)));
+        .map(|(as_they_are, _)| installer(files, &settings.map_or(as_they_are.to_vec(), String::into_bytes)))
+        .transpose()?;
     let uki = waiting.as_ref().unwrap_or(&files[ART_UKI]);
     let written = write_boot_files(dir, &files[ART_SHIM], uki);
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
@@ -226,7 +191,7 @@ pub fn run(m2: M2) -> Result<(), String> {
         M2::Install => {
             let (conf, image) = install_conf()?;
             let settings = settings::installer(&conf, InstallTarget::M2);
-            write(UKI, &[&installer(&files, settings.as_bytes())])?;
+            write(UKI, &[&installer(&files, settings.as_bytes())?])?;
             (Some(get(&settings, "image").map_or(image, str::to_string)), with_label)
         }
         M2::Keep => {
@@ -268,18 +233,14 @@ mod tests {
         (uki[0x46], uki[0x54]) = (1, 0xf0);
         uki[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
         uki[0x158..0x160].copy_from_slice(&[0x35, 0x10, 0, 0, 0, 2, 0, 0]);
-        assert_eq!(pe_end(&uki), Some(uki.len()));
-        assert_eq!(pe_end(&[&uki[..], b"more"].concat()), Some(uki.len()), "what follows is not its own");
-        assert_eq!(pe_end(&uki[..0x150]), None);
-        assert_eq!(pe_end(b"MZ"), None);
-
+        assert_eq!(pe::end(&uki), Some(uki.len()));
         let files = [(ART_UKI, uki.clone()), (ART_INSTALL, vec![7; 5])].map(|(k, v)| (k.to_string(), v));
-        let file = installer(&files.into(), b"image=x\n");
+        let file = installer(&files.into(), b"image=x\n").unwrap();
         // As uboot-shim takes it apart: the archive, the UKI up to its last section's end, the rest for its kernel.
         let (settings, rest) = split_settings(&file).unwrap();
         assert_eq!(settings, b"image=x\n");
         assert_eq!((file.len() - rest.len()) % 4, 0);
-        assert_eq!(pe_end(rest), Some(uki.len()));
+        assert_eq!(pe::end(rest), Some(uki.len()));
         assert_eq!(rest[uki.len()..], [7, 7, 7, 7, 7, 0, 0, 0]);
         assert!(split_settings(&uki).is_none());
     }

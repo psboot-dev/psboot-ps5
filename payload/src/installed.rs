@@ -1,53 +1,70 @@
 //! The image on the USB drive's root: its default boot entry's deployment's, else the newest origin file.
 use crate::ext4::Fs;
-use ps5_platform::bls::{self, Deployment, Entry};
 use ps5_platform::origin;
+use psboot_formats::bls::{self, Deployment, Entry};
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The most of an entry file that is read, as psboot reads them.
+const ENTRY_MAX: u64 = 64 << 10;
 
 /// `root`'s image. Its boot entries, or with none there (composefs) those on the ESP `esp`.
 pub fn image(root: File, esp: Option<&Path>) -> Result<String, String> {
     let fs = Fs::open(root)?;
-    let mut entries = on_root(&fs);
-    if entries.is_empty() {
-        entries = esp.map(on_esp).unwrap_or_default();
+    let mut entries = default(&on_root(&fs));
+    if entries.is_none() {
+        entries = default(&esp.map(on_esp).unwrap_or_default());
     }
-    match bls::default(&entries) {
-        Some(e) => of_entry(&fs, e),
+    match entries {
+        Some((file, e)) => of_entry(&fs, &file, &e),
         None => newest(&fs),
     }
 }
 
-fn is_conf(name: &str) -> bool {
-    name.ends_with(".conf") && !name.starts_with('.')
+/// The entry that boots unless another is picked, of entry files' names and texts, in psboot's order.
+fn default(files: &[(String, String)]) -> Option<(PathBuf, Entry)> {
+    bls::ordered(files.iter().map(|(n, t)| (n.as_str(), t.as_str()))).into_iter().next()
 }
 
-fn on_root(fs: &Fs) -> Vec<Entry> {
+fn is_conf(name: &str) -> bool {
+    name.to_lowercase().ends_with(".conf")
+}
+
+/// The entry files as psboot reads them: no symlink, none larger than [`ENTRY_MAX`], none that is not UTF-8.
+fn on_root(fs: &Fs) -> Vec<(String, String)> {
     let Some((dir, names)) =
         ["/boot/loader/entries", "/loader/entries"].iter().find_map(|d| Some((d, fs.list(d).ok()?)))
     else {
         return vec![];
     };
-    let read =
-        |n: &String| fs.read(&format!("{dir}/{n}")).ok().map(|(b, _)| bls::parse(n, &String::from_utf8_lossy(&b)));
-    names.iter().filter(|n| is_conf(n)).filter_map(read).collect()
+    let read = |n: String| {
+        let text = String::from_utf8(fs.read_file(dir, &n, ENTRY_MAX).ok()?).ok()?;
+        Some((n, text))
+    };
+    names.into_iter().filter(|n| is_conf(n)).filter_map(read).collect()
 }
 
-fn on_esp(esp: &Path) -> Vec<Entry> {
+fn on_esp(esp: &Path) -> Vec<(String, String)> {
     let Ok(dir) = std::fs::read_dir(esp.join("loader/entries")) else { return vec![] };
     dir.flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok().filter(|n| is_conf(n))?;
-            Some(bls::parse(&name, &std::fs::read_to_string(e.path()).ok()?))
+            let m = std::fs::symlink_metadata(e.path()).ok()?;
+            if !m.is_file() || m.len() > ENTRY_MAX {
+                return None;
+            }
+            Some((name, std::fs::read_to_string(e.path()).ok()?))
         })
         .collect()
 }
 
-fn of_entry(fs: &Fs, e: &Entry) -> Result<String, String> {
-    let origin = match Deployment::of(&e.options) {
+fn of_entry(fs: &Fs, file: &Path, e: &Entry) -> Result<String, String> {
+    let origin = match Deployment::of(&e.options.join(" ")) {
         Some(Deployment::Ostree(link)) => format!("{}.origin", fs.canonical(&link)?),
         Some(Deployment::Composefs(d)) => format!("/state/deploy/{d}/{d}.origin"),
-        None => return Err(format!("the default boot entry {} has neither ostree= nor composefs=", e.file)),
+        None => {
+            return Err(format!("the default boot entry {} has neither ostree= nor composefs=", file.display()));
+        }
     };
     let (text, _) = fs.read(&origin)?;
     origin::image_ref(&String::from_utf8_lossy(&text)).ok_or_else(|| format!("{origin}: no container image"))
@@ -127,11 +144,17 @@ mod tests {
         fs::create_dir_all(w.p("t/boot")).unwrap();
         symlink("loader.1", w.p("t/boot/loader")).unwrap();
         let entries = w.p("t/boot/loader.1/entries");
-        let opts = |n: u32| format!("options root=LABEL=ps5root rw ostree=/ostree/boot.1/default/c0ffee/{n}\n");
+        let opts = |n: u32| {
+            format!("linux /vmlinuz\noptions root=LABEL=ps5root rw ostree=/ostree/boot.1/default/c0ffee/{n}\n")
+        };
         entry(entries.join("ostree-1.conf"), &format!("title rolled back\nversion 1\n{}", opts(1)));
         entry(entries.join("ostree-2.conf"), &format!("title default\nversion 2\n{}", opts(0)));
         assert_eq!(image_of(&w, "t", None).as_deref(), Ok(AURORA), "the default entry's, not the newest");
-        entry(entries.join("ostree-2.conf"), "version 2\noptions root=LABEL=ps5root rw\n");
+        // Entry files psboot does not read: a symlink, one not UTF-8.
+        symlink("ostree-1.conf", entries.join("ostree-3.conf")).unwrap();
+        fs::write(entries.join("ostree-4.conf"), [&b"title \xff\n"[..], opts(1).as_bytes()].concat()).unwrap();
+        assert_eq!(image_of(&w, "t", None).as_deref(), Ok(AURORA), "ostree-2.conf's still");
+        entry(entries.join("ostree-2.conf"), "version 2\nlinux /vmlinuz\noptions root=LABEL=ps5root rw\n");
         assert!(image_of(&w, "t", None).unwrap_err().contains("neither ostree= nor composefs="));
     }
 
@@ -145,7 +168,8 @@ mod tests {
         let esp = w.p("esp");
         fs::create_dir_all(&esp).unwrap();
         assert_eq!(image_of(&w, "t", Some(&esp)).as_deref(), Ok(BAZZITE), "no entries: the newest origin");
-        let conf = |key: &str, d: &str| format!("version 44\nsort-key {key}\noptions rw composefs={d}\n");
+        let conf =
+            |key: &str, d: &str| format!("version 44\nsort-key {key}\nlinux /vmlinuz\noptions rw composefs={d}\n");
         entry(esp.join("loader/entries/bootc_fedora-44-0.conf"), &conf("bootc-fedora-1", &new));
         entry(esp.join("loader/entries/bootc_fedora-44-1.conf"), &conf("bootc-fedora-0", &old));
         assert_eq!(image_of(&w, "t", Some(&esp)).as_deref(), Ok(AURORA), "the lowest sort-key");

@@ -211,6 +211,18 @@ impl Fs {
         Ok((self.data(&i)?, i.mtime()))
     }
 
+    /// The file `name` in the directory `dir`, which is not a symlink itself, of at most `max` bytes.
+    pub fn read_file(&self, dir: &str, name: &str, max: u64) -> Result<Vec<u8>, String> {
+        let i = self.inode(self.lookup(self.walk(dir)?.0, name)?)?;
+        if i.kind() != 0x8000 {
+            return Err(format!("ext4: {dir}/{name}: not a file"));
+        }
+        if i.size() > max {
+            return Err(format!("ext4: {dir}/{name}: more than {max} bytes"));
+        }
+        self.data(&i)
+    }
+
     /// The names in a directory.
     pub fn list(&self, path: &str) -> Result<Vec<String>, String> {
         Ok(self.dir(self.walk(path)?.0)?.into_iter().map(|(n, _)| n).collect())

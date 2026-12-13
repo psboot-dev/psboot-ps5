@@ -316,13 +316,19 @@ version = "0.1.0"
 source = "git+https://github.com/psboot-dev/psboot#4a380f7f4de76fcde450c49a96396889a6ea0fd1"
 
 [[package]]
+name = "psboot-formats"
+version = "0.1.0"
+source = "git+https://github.com/psboot-dev/psboot#4a380f7f4de76fcde450c49a96396889a6ea0fd1"
+
+[[package]]
 name = "psboot-payload"
-version = "0.2.51"
+version = "0.2.52"
 dependencies = [
  "ps5",
  "ps5-platform",
  "ps5-registry",
  "ps5-std-rt",
+ "psboot-formats",
  "qrcodegen",
  "ruzstd",
  "serde",

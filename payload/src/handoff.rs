@@ -1,39 +1,12 @@
 //! What Linux needs and cannot read itself, as a cpio archive the loader puts in front of the initrd.
 use ps5_platform::VIOLA_FIRMWARE;
+use psboot_formats::cpio::{self, Entry};
 use serde_json::{Value, json};
 use std::path::Path;
 
 const WIFI_FW: (&str, &str) = ("lib/nxp/pcieuartiw620_combo_v1.bin", "lib/firmware/nxp/pcieuartiw620_combo_v1.bin");
 /// Where loaders before this one left the pairings, next to the boot files.
 pub const BT_SYNC: &str = "ps5-bt-sync.json";
-
-/// A newc archive of `files` (name, mode, data), with the directories above them.
-pub fn cpio(files: &[(&str, u32, &[u8])]) -> Vec<u8> {
-    let mut entries: Vec<(&str, u32, &[u8])> = vec![];
-    for &(name, mode, data) in files {
-        for (i, _) in name.match_indices('/') {
-            if !entries.iter().any(|e| e.0 == &name[..i]) {
-                entries.push((&name[..i], 0o40755, &[]));
-            }
-        }
-        entries.push((name, mode, data));
-    }
-    let mut out = Vec::new();
-    let trailer = (0, ("TRAILER!!!", 0, &[][..]));
-    for (ino, (name, mode, data)) in entries.into_iter().enumerate().map(|(i, e)| (i + 1, e)).chain([trailer]) {
-        let nlink = if mode & 0o40000 != 0 { 2 } else { 1 };
-        // ino, mode, uid, gid, nlink, mtime, filesize, 4 x dev, namesize, check
-        out.extend(b"070701");
-        for v in [ino, mode as usize, 0, 0, nlink, 0, data.len(), 0, 0, 0, 0, name.len() + 1, 0] {
-            out.extend(format!("{v:08X}").bytes());
-        }
-        out.extend(name.bytes().chain([0]));
-        out.resize(out.len().next_multiple_of(4), 0);
-        out.extend(data);
-        out.resize(out.len().next_multiple_of(4), 0);
-    }
-    out
-}
 
 fn read(dir: &Path, name: &str, max: usize) -> Option<Vec<u8>> {
     std::fs::read(dir.join(name)).ok().filter(|b| !b.is_empty() && b.len() <= max)
@@ -111,7 +84,7 @@ fn connection(devices: &[Value]) -> Vec<u8> {
 
 /// The archive for boot files in `dir`, after the firmware dump there, with the pairings for stage-1.
 /// `from_data_dir`: they are on /data, which Linux cannot read, so the Wi-Fi firmware goes in too.
-pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
+pub fn archive(dir: &Path, from_data_dir: bool) -> Result<Vec<u8>, String> {
     let (devices, skipped) = pairings().unwrap_or_default();
     if skipped > 0 {
         crate::log(&format!("{skipped} Bluetooth pairings in the PS5 OS's registry make no sense: left out"));
@@ -127,8 +100,8 @@ pub fn archive(dir: &Path, from_data_dir: bool) -> Vec<u8> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     files.push(("ps5-install.time".into(), 0o100644, format!("{now}\n").into_bytes()));
     files.push(("psboot/connection.json".into(), 0o100600, connection(&devices)));
-    let refs: Vec<_> = files.iter().map(|(n, m, b)| (n.as_str(), *m, b.as_slice())).collect();
-    cpio(&refs)
+    let entries = files.iter().map(|(n, m, b)| Entry::new(n, *m, b));
+    cpio::write(cpio::with_dirs(entries)).map_err(|e| format!("the archive for Linux: {e}"))
 }
 
 #[cfg(test)]

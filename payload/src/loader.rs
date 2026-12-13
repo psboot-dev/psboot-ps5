@@ -192,7 +192,7 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
     for dir in disk::fat_dir().into_iter().chain([data_dir()]) {
         let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
     }
-    let handoff = Handoff::new(&boot, &handoff::archive(&boot, from_data_dir), once)?;
+    let handoff = Handoff::new(&boot, &handoff::archive(&boot, from_data_dir)?, once)?;
     let mut sock = elf_loader()?;
     let out = sock.try_clone().map_err(|e| format!("the ELF loader's connection: {e}"))?;
     let m2 = ps5os::unmount_m2();
