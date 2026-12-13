@@ -73,7 +73,8 @@ A disk named with `--disk` reaches the method as `PS5_INSTALL_DISK`. The runtime
 ## psboot's version
 
 `Cargo.lock`, `shim/Cargo.lock` and `payload/Cargo.lock` pin one psboot commit, and the tests refuse two. The
-`bump` workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand.
+`bump` workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand,
+once psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1's build takes.
 
 ## Credits
 
