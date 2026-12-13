@@ -3,9 +3,8 @@
 //! left, and `psbootctl bless good` (psboot-bless.service), after boot-complete.target, takes the counter off.
 //! systemd-bless-boot can't: it leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
 use crate::next::{self, Deployment, Next};
-use ps5_platform::bls;
 use psboot::log;
-use psboot_core::bls::{Root, counter};
+use psboot_core::bls::{self, Root, counter};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;

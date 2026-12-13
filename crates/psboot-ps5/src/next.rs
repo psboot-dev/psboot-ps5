@@ -1,8 +1,7 @@
 //! The deployment the next boot starts, when it is not the running one (`bootc upgrade` staged one, or a
 //! rollback is queued): a warm reboot kexecs its kernel and stage-1, so the menu is the new image's.
-use ps5_platform::bls;
 use psboot::log;
-use psboot_core::bls::Root;
+use psboot_core::bls::{self, Root};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
