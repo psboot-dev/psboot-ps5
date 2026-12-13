@@ -9,8 +9,8 @@ installer and the payload that starts it all. Images come from an image list, su
 |---|---|
 | `crates/psboot-ps5` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `psboot-ps5 load` and `blessed` in the OS |
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt`, kernel modules |
-| `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's (a blank one's by its size), the runtime that makes every root, stage-1's `auto`; a library an image list's installer builds on |
-| `crates/ps5-registry` | pulls boot files and runtimes from an OCI registry |
+| `crates/ps5-install` | the installer: the M.2 SSD's partitions, a USB drive's (a blank one's by its size), the runtime that makes every root, stage-1's `auto`, image stores (`store`); a library an image list's installer builds on |
+| `crates/ps5-registry` | pulls boot files and runtimes from an OCI registry; reads and fills image stores |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo |
 | `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches`), which an image list's PS5 kernel starts from too; psboot's kernel is it with `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
@@ -75,21 +75,28 @@ image that `ps5-install` unpacks into RAM and chroots into to run its method. Th
 On a USB drive the root is the partition named `ps5root`, the FAT the one named `ps5boot`. With `usb_size=BYTES` in
 its settings, which the payload writes for a drive without Linux, `ps5-install` takes the one USB drive of exactly
 that size (none or several: it refuses, and it never takes the M.2 SSD) and, unless it has both partitions already,
-erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the end of the drive.
+erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the end of the drive. With
+`usb_data_gib=N` too (the payload's Advanced, empty by default) a third partition of N GiB goes at the end, exFAT,
+named `psbootdata` (Microsoft basic data), for an image store or files; a drive that has `ps5boot` and `ps5root`
+already is not partitioned again and gets none. A blank drive that holds an image store is not erased.
 
-The method contract, version 1, is what a list's method may rely on:
+The method contract, version 2, is what a list's method may rely on:
 
-- The method is `/usr/libexec/ps5-install/method`. `method contract` prints `1`; `ps5-install` refuses a runtime
+- The method is `/usr/libexec/ps5-install/method`. `method contract` prints `2`; `ps5-install` refuses a runtime
   whose method prints another version, or fails. The method refuses to run when `METHOD_CONTRACT` is not its
   version.
 - It runs chrooted into the runtime, as root, with `/dev` (the host's), `/dev/shm`, `/proc`, `/sys`,
   `/sys/fs/cgroup` (cgroup2) and `/tmp` mounted, the host's `/etc/resolv.conf`, and `PATH=/usr/sbin:/usr/bin`,
-  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT=1` and `METHOD_PLATFORM` in its environment. The host
+  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT=2` and `METHOD_PLATFORM` in its environment. The host
   has `/var/lib/containers`, `/var/tmp` and `/run/udev`. Its mounts go when it is done.
-- `install --image IMAGE --part PART [--esp ESP] --filesystem ext4|btrfs|xfs --backend ostree|composefs --label
-  LABEL [-- ARGS]` makes the file systems (FAT on ESP), installs IMAGE with ARGS, leaves the root mounted on
-  `/target`, writable, and writes the installed tree's path to `/run/ps5-install/tree`. Its output is logged;
-  `ps5-install` labels the root last and writes the boot files.
+- `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] --filesystem ext4|btrfs|xfs --backend
+  ostree|composefs --label LABEL [-- ARGS]` makes the file systems (FAT on ESP), installs IMAGE with ARGS, leaves
+  the root mounted on `/target`, writable, and writes the installed tree's path to `/run/ps5-install/tree`. Its
+  output is logged; `ps5-install` labels the root last and writes the boot files.
+- `--source oci:DIR` (install, and `convert` through `ps5-install method`): IMAGE's OCI image layout, by the digest
+  the catalog gives it, is at DIR, `/run/ps5-install/source`, which `ps5-install` bind-mounts read-only from an
+  image store. The method installs from it and fetches nothing for the image; the installed root follows IMAGE on
+  its registry all the same.
 - `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands, with
   `METHOD_COMMAND` (`sudo ps5-install method WORD [--target T]`, for its hints). `--target m2|usb` in ARGS
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
@@ -100,6 +107,51 @@ The method contract, version 1, is what a list's method may rely on:
 - `$METHOD_PLATFORM devices DEV` writes udev's database for DEV's disk, which udev cannot read on the M.2 SSD:
   the method runs it before anything reads the database (`bootc install`, lsblk).
 - Exit status 0 is done, 64 a usage error, anything else failed, with the reason in the output.
+
+## Offline installs
+
+An image store is `psboot/images/` at the top of a FAT, exFAT or ext4 file system: `catalog.json`, a catalog as the
+image list has it, and beside it one OCI image layout (`oci-layout`, `index.json`, `blobs/sha256/`) for each image
+and runtime, by the manifest digest the catalog gives it; the directories' names do not matter. With the image and
+the list's runtime in a store, `ps5-install` (stage-1's `auto`, `install`, and `method convert`) installs without
+the network:
+
+- It looks at every partition, and every whole disk without any, of the drives attached, but the M.2 SSD and the
+  partitions the install is about to write (a USB drive's `ps5root` and `ps5boot`); a data partition that stays is
+  looked at. Each FAT, exFAT or ext4 file system is mounted read-only, in the order of their names (`sda1`, `sda2`,
+  `sdb1`).
+- The image comes from the first store whose catalog gives its digest (by its reference or an alias of it; or the
+  digest it names itself) and that holds a layout of that digest. That store's catalog is the catalog: its runtime
+  replaces the settings', and comes from the first store, in the same order, with a layout of its digest.
+- Every blob of both is read and checked against its digest and size before the root is written; a bad copy
+  stops the install with the blob's name. The image's layout is bind-mounted read-only into the runtime for the method
+  (`--source`), and the runtime is unpacked from its own layout.
+- What no store has comes from its registry, which takes the network. Without one and with something missing,
+  `auto` stops and says how to store it. The log and the progress page say where the
+  image comes from: from the image store on `/dev/sdb1`, or from `ghcr.io`.
+
+A store is trusted as much as the drive it is on: the digests are checked, there are no signatures to check.
+
+Three ways to fill one, each storing the image and the runtime by the digests the catalog gives them:
+
+- The payload's page: under Install Linux, pick the image, then a FAT or exFAT USB drive other than the one with
+  Linux, and press "Download to the USB drive for an offline install". PS5 OS does not say whether a drive is FAT
+  or exFAT, so the page keeps to FAT's 4 GiB a file.
+- In Linux, with the network: `sudo ps5-install store IMAGE --to /dev/sdb1` (a partition, or the directory one is
+  mounted on), IMAGE a reference, an alias of one or a name the catalog has (`bazzite`). It checks that every file
+  fits the file system before it downloads, shows the total, leaves a layout it holds already as it is, and replaces
+  an older `catalog.json`; layouts the new catalog no longer names stay, and it says so. It refuses the M.2 SSD and
+  the drive the running system is on.
+- On a PC with skopeo, the drive mounted on `/mnt/usb`: the catalog, then the image's `image` and `digest` and the
+  list's `runtime` (which names its digest) from its `ps5` list, each copied into a directory of its own:
+
+  ```sh
+  mkdir -p /mnt/usb/psboot/images
+  curl -fo /mnt/usb/psboot/images/catalog.json https://images.psboot.dev/catalog.json
+  skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
+  ```
+
+  `IMAGE@DIGEST` without its tag, as `ghcr.io/OWNER/ps5-bazzite@sha256:…`; the runtime as the catalog names it.
 
 ## psboot's version
 

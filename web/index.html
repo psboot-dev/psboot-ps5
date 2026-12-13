@@ -120,7 +120,8 @@
     <li><strong>A way to run payloads</strong>an ELF loader on port 9021 and
       <a href="https://github.com/itsPLK/ps5-payload-manager">ps5-payload-manager</a>.</li>
     <li><strong>Somewhere to install</strong>a USB drive of 64 GB or more (a USB SSD is much faster), or the M.2 SSD.</li>
-    <li><strong>A network</strong>wired or Wi-Fi, for the download.</li>
+    <li><strong>A network</strong>wired or Wi-Fi, for the download, or the image on another USB drive
+      (<a href="#offline">below</a>).</li>
     <li><strong>A USB keyboard and mouse</strong>for the desktop's first setup. A DualSense paired with the PS5 works
       in Linux too.</li>
   </ul>
@@ -168,6 +169,27 @@
         you to create a user.</p>
     </li>
   </ol>
+
+  <h2 id="offline">Without a network</h2>
+  <p>The installer takes the image from a second USB drive, FAT or exFAT, when it is plugged in as Linux starts: an
+    image store, <code>psboot/images/</code> on that drive, with the image and the installer runtime checked against
+    the digests of the image list. Nothing on the drive is erased. Fill it one of three ways:</p>
+  <ul>
+    <li><strong>On the PS5</strong>: in psboot, pick the image under <strong>Install Linux</strong>, pick the drive
+      under <strong>USB drive for an offline install</strong> and press <strong>Download to the USB drive for an
+      offline install</strong>. Not the drive Linux goes on; files are kept under 4 GiB, as FAT needs.</li>
+    <li><strong>In Linux</strong>, with the network, for a drive whose partition is <code>/dev/sdb1</code>:
+      <pre><code>sudo ps5-install store bazzite --to /dev/sdb1</code></pre></li>
+    <li><strong>On a PC with skopeo</strong>, the drive mounted on <code>/mnt/usb</code>: the image list, then the
+      image by the <code>image</code> and <code>digest</code> its <code>ps5</code> list gives it, and the same for its
+      <code>runtime</code>, each into a folder of its own:
+      <pre><code>mkdir -p /mnt/usb/psboot/images
+curl -fo /mnt/usb/psboot/images/catalog.json https://images.psboot.dev/catalog.json
+skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME</code></pre></li>
+  </ul>
+  <p class="dim">The image store is trusted as much as the USB drive: the digests are checked, there are no
+    signatures. An install to a USB drive can leave room for one: <strong>Data partition</strong> under Advanced adds
+    an exFAT partition at the end of a drive it erases.</p>
 
   <h2>Day to day</h2>
   <ul>

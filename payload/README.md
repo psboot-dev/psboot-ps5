@@ -18,12 +18,29 @@ The image list is the `ps5` list of a catalog, version 3, at the `CATALOG` repos
 (`PSBOOT_CATALOG` at build time or when it runs; https only), such as images' `catalog.json`: `method` (`bootc`, the only
 one the payload installs), `runtime` (where `ps5-install` runs the method that makes every root), and `images` (each
 with its `name`, `base`, `image` and `tag`) and `per_release` (each with its `name`, `base`, `image` and, when the
-registry has any of its tags, `releases`, each with its `tag` and `image`, latest first, then the newest). The payload
-offers the images as the list names them; a catalog of another version gets one line saying so. Other platforms'
-lists sit beside it.
+registry has any of its tags, `releases`, each with its `tag` and `image`, latest first, then the newest), each image
+and release with the `digest` its tag named once pushed. psboot-images reads it. The payload offers the images as the
+list names them; a catalog of another version, or with a digest that is not sha256 or a runtime not named by its
+digest, gets one line saying so. Other platforms' lists sit beside it.
+
+"Download to the USB drive for an offline install" stores the picked image and the list's runtime, by those digests,
+in `psboot/images/` on a USB drive PS5 OS has mounted (`/mnt/usb0` to `/mnt/usb3`, not the one with psboot's boot
+files), with the catalog it read: an image store, which the installer installs from without the network (the
+repository's README, Offline installs). PS5 OS does not say whether the drive is FAT or exFAT, so a file over 4 GiB is
+refused before anything is downloaded. The store is trusted as much as the USB drive: digests are checked, there are
+no signatures.
+The same store comes from `sudo ps5-install store IMAGE --to /dev/sdb1` in Linux, or from a PC with skopeo, the drive
+mounted on `/mnt/usb`, IMAGE@DIGEST the image's from the catalog's `ps5` list, and again for its `runtime`:
+
+```sh
+mkdir -p /mnt/usb/psboot/images
+curl -fo /mnt/usb/psboot/images/catalog.json https://images.psboot.dev/catalog.json
+skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
+```
 
 Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory),
-`filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`).
+`filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`), `usb_data_gib=` (a data partition, exFAT, at the end of a USB
+drive the installer erases whole; none by default).
 
 Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk): `./build.sh`
 builds ps5-linux-loader at `loader/upstream`'s commit with `loader/*.patch`, and the payload with it built in. A
