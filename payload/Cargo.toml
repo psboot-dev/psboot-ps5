@@ -23,6 +23,7 @@ ps5-std-rt = { path = "deps/ps5-rust/crates/ps5-std-rt" }
 ps5-platform = { path = "../crates/ps5-platform" }
 ps5-registry = { path = "../crates/ps5-registry" }
 psboot-formats = { git = "https://github.com/psboot-dev/psboot" }
+psboot-images = { git = "https://github.com/psboot-dev/psboot" }
 qrcodegen = "1.8.0"
 ruzstd = "0.9.1"
 serde = { version = "1", features = ["derive"] }

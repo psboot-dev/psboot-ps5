@@ -16,6 +16,7 @@ ps5-platform.workspace = true
 ps5-registry.workspace = true
 psboot-bootc-layout.workspace = true
 psboot-core.workspace = true
+psboot-images.workspace = true
 psboot-net.workspace = true
 serde_json.workspace = true
 tar = { version = "0.4", default-features = false }

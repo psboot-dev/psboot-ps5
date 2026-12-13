@@ -12,6 +12,7 @@ test-hooks = []
 
 [dependencies]
 ruzstd = "0.9.1"
+psboot-images.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 ureq = { version = "3", default-features = false, features = ["rustls"] }
