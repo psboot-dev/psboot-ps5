@@ -1,0 +1,19 @@
+# Stage-1 reads the BLS entries when it runs, so staged updates still apply.
+[Unit]
+Description=Load PS5 stage-1 for warm reboot
+DefaultDependencies=no
+WantsMountsFor=/boot/efi /boot /sysroot
+# Stopped before psboot's saver of the EFI variables, which then writes them as `ps5boot load` left them.
+After=local-fs.target psboot-efivars.service
+# Stopped after them: the next deployment's entry is there then, to get its tries.
+Before=shutdown.target ostree-finalize-staged.service bootc-finalize-staged.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/libexec/ps5/ps5boot load
+
+[Install]
+WantedBy=multi-user.target

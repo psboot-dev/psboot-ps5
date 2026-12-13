@@ -3,6 +3,7 @@
 # Beside <out.img>: ps5boot, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
 # them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. <install.img>: stage-1 with the installer
 # (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
+# With <install.img> and psboot.efi: rootfs.tar, what an OS image takes from here (stage1/rootfs.sh).
 # In test/ beside them: the tests' ps5boot and ps5-install, built with the test-hooks feature.
 set -euo pipefail
 
@@ -33,8 +34,9 @@ else
 fi
 
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
-# publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub, and
-# psbootctl. PSBOOT_BUILD=<file>, PSBOOT_STUB=<file> and PSBOOTCTL=<file> take others (a local psboot's).
+# publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
+# psbootctl and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>,
+# PSBOOTCTL=<file> and PSBOOT_ROOTFS=<file> take others (a local psboot's).
 # U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
 # UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
 # downloads and builds between runs.
@@ -52,7 +54,7 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
         return
     fi
     if [ -z "$pulled" ] && ! "$PODMAN" artifact inspect "$PSBOOT" >/dev/null 2>&1 && ! "$PODMAN" artifact pull "$PSBOOT"; then
-        echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB= and PSBOOTCTL=<file> take others" >&2
+        echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL= and PSBOOT_ROOTFS=<file> take others" >&2
         exit 1
     fi
     pulled=1
@@ -61,6 +63,11 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
 take psboot-build "${PSBOOT_BUILD:-}" psboot-build-x86_64
 take psboot-stub.efi "${PSBOOT_STUB:-}" psboot-stub-x86_64.efi
 take psbootctl "${PSBOOTCTL:-}" psbootctl-x86_64
+rootfs=""
+if [ -n "${INSTALL:-}" ] && [ -n "${mods:-}" ] && [ -e "$mods/vmlinuz" ]; then
+    rootfs=1
+    take psboot-rootfs.tar "${PSBOOT_ROOTFS:-}" psboot-rootfs.tar
+fi
 # An artifact's files keep no mode.
 chmod 0755 "$SHIM/psboot-build" "$SHIM/psbootctl"
 C="${STAGE1_CACHE:-}"
@@ -106,3 +113,4 @@ fi
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
 # Beside stage-1: U-Boot for the loader, which starts psboot.efi.
 install -m 0644 "$SHIM/uboot-shim" "$(dirname "$OUT")/"
+[ -z "$rootfs" ] || sh "$HERE/rootfs.sh" "$(dirname "$OUT")" "$SHIM/psboot-rootfs.tar"

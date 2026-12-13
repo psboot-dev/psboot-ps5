@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+conf=/run/ps5-bt-sync-stage1.conf
+sed 's|^boot_directory[[:space:]]*=.*|boot_directory = /var/lib/ps5boot|' \
+    /etc/ps5-bt-sync.conf > "$conf"
+exec /usr/libexec/ps5/ps5-bt-sync --config "$conf"

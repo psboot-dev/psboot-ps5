@@ -1,8 +1,8 @@
 name: boot
 
 # psboot's PS5 kernel (ps5boot-kernel, built when kernel/ changes) and ps5boot: the boot files a payload puts
-# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install, psbootctl and
-# the PS5's module options (ps5-modprobe.conf).
+# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install, psbootctl, the
+# PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar).
 
 on:
   push:
@@ -86,18 +86,20 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           PR: ${{ github.event.number }}
+          # A pull request's run is of its merge, tagged with the commit a lock file pins: its head.
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot"
           # latest is main's: a run started by hand on another branch only names its commit.
-          tags="${GITHUB_SHA::12}"
+          tags="${COMMIT::12}"
           [ "$GITHUB_REF_NAME" != main ] || tags+=" latest"
-          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags="pr-$PR"
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cd out
           for t in $tags; do
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
-              ps5boot ps5-install psbootctl ps5-modprobe.conf
+              ps5boot ps5-install psbootctl ps5-modprobe.conf rootfs.tar
             sudo podman artifact push "$image:$t"
           done
       - name: Stage-1 with a stub kexec
