@@ -348,17 +348,17 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#3fa3ee76f1bd3ffafe11600ab165265097f26d1d"
+source = "git+https://github.com/psboot-dev/psboot#48881152be5e9f132923648ad8b6c0c4b2ea1f51"
 
 [[package]]
 name = "psboot-formats"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#3fa3ee76f1bd3ffafe11600ab165265097f26d1d"
+source = "git+https://github.com/psboot-dev/psboot#48881152be5e9f132923648ad8b6c0c4b2ea1f51"
 
 [[package]]
 name = "psboot-images"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#3fa3ee76f1bd3ffafe11600ab165265097f26d1d"
+source = "git+https://github.com/psboot-dev/psboot#48881152be5e9f132923648ad8b6c0c4b2ea1f51"
 dependencies = [
  "psboot-json",
  "sha2 0.11.3",
@@ -367,7 +367,7 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#3fa3ee76f1bd3ffafe11600ab165265097f26d1d"
+source = "git+https://github.com/psboot-dev/psboot#48881152be5e9f132923648ad8b6c0c4b2ea1f51"
 
 [[package]]
 name = "psboot-payload"
@@ -392,7 +392,7 @@ dependencies = [
 [[package]]
 name = "psboot-registry"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#3fa3ee76f1bd3ffafe11600ab165265097f26d1d"
+source = "git+https://github.com/psboot-dev/psboot#48881152be5e9f132923648ad8b6c0c4b2ea1f51"
 dependencies = [
  "psboot-images",
  "ruzstd",
