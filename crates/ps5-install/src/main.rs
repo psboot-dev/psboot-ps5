@@ -217,5 +217,8 @@ mod tests {
         assert_eq!(p(&["install", "--yes=1"]).err().as_deref(), Some("--yes takes no value"));
         let a = p(&["store", "img", "--to", "/dev/sdb1", "--live"]).unwrap();
         assert_eq!((a.words, a.to.as_deref(), a.live), (vec!["store".into(), "img".into()], Some("/dev/sdb1"), true));
+        // As psboot's menu starts it.
+        let a = p(&["store", "--to", "/dev/sda2", "--live", "--", "img"]).unwrap();
+        assert_eq!((a.words, a.to.as_deref(), a.live), (vec!["store".into(), "img".into()], Some("/dev/sda2"), true));
     }
 }

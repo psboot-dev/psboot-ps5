@@ -138,6 +138,20 @@ fn store_into_a_directory() {
     ];
     let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
     assert!(ok && out.matches("already; left as it is").count() == 2, "the catalog from a file: {out}");
+    // No catalog to read: the one stored beside the image, as when psboot's menu makes its live files offline.
+    let e = [
+        ("PSBOOT_REGISTRY", url.as_str()),
+        ("PSBOOT_INSTALL_CATALOG", "/nonexistent"),
+        ("PSBOOT_INSTALL_STORE_FS", "vfat"),
+    ];
+    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    assert!(
+        ok && out.contains("the catalog stored beside") && out.matches("already; left as it is").count() == 2,
+        "{out}"
+    );
+    assert_eq!(reg.with(|s| s.blobs_asked.len()), 0);
+    let (ok, out) = output(&w, &e, &["store", OTHER, "--to", "usb"]);
+    assert!(!ok && out.contains("/nonexistent"), "an image not stored there has no catalog to fall back on: {out}");
 
     eprintln!("=== a run cut short goes on: the blobs there are not fetched again ===");
     let (gone, kept) = (&image.blobs[1].0, &image.blobs[2].0);

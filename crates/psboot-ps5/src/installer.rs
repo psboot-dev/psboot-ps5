@@ -138,7 +138,8 @@ impl Plugin for Installer {
 }
 
 /// ps5-install for psboot's "Install Linux…": the M.2 SSD and USB drives, `auto` with the menu's settings on
-/// psboot's network.
+/// psboot's network; and `store`, which saves an image (with its live files, for "Try Linux…") in the image store on
+/// a USB drive's partition.
 struct Menu;
 
 static MENU: Menu = Menu;
@@ -185,13 +186,39 @@ impl psboot::install::Installer for Menu {
         if let Some(n) = net {
             c.args(["--net", n]);
         }
-        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        c.spawn().map_err(|e| format!("{}: {e}", installer().display()))
+        spawn(c)
     }
 
+    /// Both `auto` and `store` stop at their next safe point.
     fn cancel(&self) {
         let _ = fs::write(psboot_install::auto::CANCEL, "");
     }
+
+    fn stores(&self) -> bool {
+        true
+    }
+
+    /// On psboot's network, up already: its resolv.conf is the system's.
+    fn store(&self, image: &str, dev: &str, live: bool) -> Result<Child, String> {
+        let mut c = Command::new(installer());
+        c.args(store_args(image, dev, live));
+        spawn(c)
+    }
+}
+
+/// `ps5-install store IMAGE --to DEV [--live]`; `--` before IMAGE, which is the catalog's.
+fn store_args(image: &str, dev: &str, live: bool) -> Vec<String> {
+    let mut a: Vec<String> = ["store", "--to", dev].map(String::from).into();
+    if live {
+        a.push("--live".into());
+    }
+    a.extend(["--".into(), image.into()]);
+    a
+}
+
+fn spawn(mut c: Command) -> Result<Child, String> {
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.spawn().map_err(|e| format!("{}: {e}", installer().display()))
 }
 
 #[cfg(test)]
@@ -221,5 +248,14 @@ mod tests {
         assert_eq!(installs(&format!("image=x\n{}", t[1].settings)), "LABEL=ps5root");
         assert_eq!(installs("target=usb\nlabel=mine\n"), "LABEL=mine");
         assert_eq!(installs("target=m2\nlabel=mine\n"), "LABEL=mine");
+    }
+
+    #[test]
+    fn the_store_command() {
+        assert_eq!(
+            store_args("ghcr.io/o/ps5-bazzite:stable", "/dev/sda2", true),
+            ["store", "--to", "/dev/sda2", "--live", "--", "ghcr.io/o/ps5-bazzite:stable"]
+        );
+        assert_eq!(store_args("-x", "/dev/sdb1", false), ["store", "--to", "/dev/sdb1", "--", "-x"]);
     }
 }
