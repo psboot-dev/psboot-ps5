@@ -3,111 +3,184 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>psboot for PlayStation 5</title>
+<meta name="description" content="Install and start Linux on a PS5 from the PS5 itself, on a USB drive or the M.2 SSD, with bootc images.">
 <link rel="icon" href="icon.png">
+<link rel="preload" href="psboot-log.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { --bg: #f6f7f9; --fg: #111827; --dim: #6b7280; --line: #d1d5db; --accent: #2563eb; --code: #eceef2; --warn: #b45309; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --fg: #e5e7eb; --dim: #9ca3af; --line: #374151; --accent: #60a5fa; --code: #1a1d24; --warn: #f59e0b; } }
+  @font-face { font-family: "psboot log"; src: url("psboot-log.woff2") format("woff2"); font-display: block; }
+  :root {
+    --top: #3a3f47; --bottom: #16181c; --raised: #262a31; --line: #3a3f47;
+    --text: #eceef1; --dim: #9aa0a6; --amber: #fbbf24; --amber-deep: #d97706; --red: #f28b82;
+    --pixel: "psboot log", ui-monospace, monospace;
+    color-scheme: dark;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 system-ui, sans-serif; }
-  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 48px; }
-  header { display: flex; gap: 16px; align-items: center; margin-bottom: 8px; }
-  header img { width: 72px; height: 72px; flex: none; }
-  h1 { font-size: 24px; margin: 0; }
-  h2 { font-size: 18px; margin: 32px 0 8px; }
-  h3 { font-size: 15px; margin: 16px 0 4px; }
-  p, li { color: var(--dim); }
-  p { margin: 0 0 12px; }
-  li { margin-bottom: 6px; }
-  li strong, p strong { color: var(--fg); }
-  a { color: var(--accent); }
-  nav { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 0; }
-  code, pre { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  code { background: var(--code); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
-  pre { background: var(--code); padding: 10px 12px; border-radius: 6px; overflow-x: auto; margin: 0 0 12px; }
-  pre code { background: none; padding: 0; }
-  ol, ul { padding-left: 22px; margin: 0 0 12px; }
-  .note { border-left: 3px solid var(--warn); padding: 2px 0 2px 12px; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  html { background: var(--bottom); }
+  body { margin: 0; color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: linear-gradient(var(--top), var(--bottom) 640px) no-repeat, var(--bottom); }
+  main { max-width: 1000px; margin: 0 auto; padding: 28px 20px 72px; }
+  a { color: var(--amber); text-underline-offset: 3px; }
+  a:hover { color: #fcd34d; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; border-radius: 4px; }
+  .top { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin-bottom: 28px; font-size: 15px; }
+  .top a { color: var(--dim); text-decoration: none; }
+  .top a:hover { color: var(--text); }
+  .top .home { color: var(--text); font: 18px/18px var(--pixel); margin-right: auto; }
+  h1, h2, h3 { font-family: var(--pixel); font-weight: normal; letter-spacing: 0; }
+  h1 { font-size: 54px; line-height: 54px; margin: 0 0 18px; }
+  h2 { font-size: 36px; line-height: 36px; margin: 64px 0 18px; }
+  h3 { font-size: 18px; line-height: 18px; margin: 28px 0 10px; color: var(--amber); }
+  p, li { max-width: 68ch; }
+  p { margin: 0 0 14px; }
+  .lead { font-size: 19px; line-height: 1.55; color: var(--text); }
+  .dim, p.dim { color: var(--dim); }
+  kbd { font: 18px/18px var(--pixel); color: #fff; border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 6px; padding: 1px 6px; }
+  code { font: 18px/18px var(--pixel); color: #fff; }
+  pre { font: 18px/27px var(--pixel); background: var(--bottom); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 18px; margin: 0 0 16px; color: #fff; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre code { font: inherit; }
+  pre .p { color: var(--dim); user-select: none; }
+  ul, ol { padding-left: 24px; margin: 0 0 16px; }
+  li { margin-bottom: 8px; }
+  li::marker { color: var(--dim); }
+  strong { font-weight: 600; color: #fff; }
+  /* The boot screen: psboot's own, a logo with the log over it. */
+  .screen { container-type: inline-size; position: relative; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; margin: 0 0 36px;
+    background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0,0,0,.45)), linear-gradient(var(--top), var(--bottom));
+    box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 24px 60px rgba(0,0,0,.45); }
+  .screen img { position: absolute; left: 50%; top: 38.2%; height: 25%; transform: translate(-50%, -50%); }
+  .log { position: absolute; inset: 0; margin: 0; padding: 1.25cqw 1.5cqw; font: 1.875cqw/1.875cqw var(--pixel); color: #fff;
+    background: none; border: 0; border-radius: 0; overflow: hidden; white-space: pre; text-shadow: 1px 1px 0 #000; }
+  .log .k { color: var(--dim); }
+  .log .e { color: var(--red); }
+  .log span { display: block; }
+  @media (prefers-reduced-motion: no-preference) {
+    .log span { animation: line 1ms both; animation-delay: calc(var(--i) * 140ms + 300ms); }
+    @keyframes line { from { visibility: hidden; } to { visibility: visible; } }
+  }
+  /* Steps are a sequence: their numbers are the boot order. */
+  ol.steps { list-style: none; padding: 0; counter-reset: step; }
+  ol.steps > li { counter-increment: step; position: relative; padding-left: 52px; max-width: none; margin-bottom: 28px; }
+  ol.steps > li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 36px; height: 36px;
+    font: 18px/36px var(--pixel); text-align: center; color: var(--bottom); background: var(--amber); border-radius: 9px; }
+  ol.steps h3 { margin: 6px 0 10px; color: var(--text); }
+  .note { border-left: 3px solid var(--amber-deep); padding: 4px 0 4px 16px; color: var(--dim); }
+  footer { margin-top: 72px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
+  footer p { max-width: none; }
+  @media (max-width: 640px) {
+    h1 { font-size: 36px; line-height: 36px; }
+    h2 { font-size: 27px; line-height: 27px; margin-top: 48px; }
+    pre { font-size: 13.5px; line-height: 20px; }
+  }
+  .intro { display: grid; grid-template-columns: 1fr; }
+  .need { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 28px; padding: 0; list-style: none; }
+  .need li { max-width: none; margin: 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--dim); }
+  .need strong { display: block; margin-bottom: 4px; }
+  ol.steps ul { margin-top: 4px; }
+  ol.steps p, ol.steps li li { color: var(--dim); }
+  ol.steps strong { color: var(--text); }
+  /* psboot's menu, drawn in the screen. */
+  .shot { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; gap: 5cqw; padding-bottom: 6cqw; }
+  .shot .os { display: flex; flex-direction: column; align-items: center; gap: 1.6cqw; color: #fff; font-size: 1.7cqw; }
+  .shot .ico { width: 13cqw; height: 13cqw; border-radius: 3cqw; display: grid; place-items: center;
+    font: 6cqw/1 system-ui, sans-serif; font-weight: 600; color: #fff;
+    background: linear-gradient(#4a505a, #2a2e35); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 1cqw 2cqw rgba(0,0,0,.35); }
+  .shot .on .ico { box-shadow: 0 0 0 .35cqw #fff, 0 1cqw 2cqw rgba(0,0,0,.35); }
+  .shot .ico.f { background: linear-gradient(#5b8fd6, #294f8a); }
+  .shot .ico.m { background: linear-gradient(#c9ccd2, #7d828b); color: #22252b; }
+  .corner { position: absolute; top: 1.6cqw; right: 2cqw; display: flex; gap: 1.2cqw; }
+  .corner svg { width: 2.2cqw; height: 2.2cqw; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; opacity: .85; }
+  .countdown { position: absolute; left: 0; right: 0; bottom: 5cqw; text-align: center; font: 1.875cqw/1 var(--pixel); color: var(--dim); }
 </style>
 </head>
 <body>
 <main>
-  <header>
-    <img src="icon.png" alt="">
-    <div>
-      <h1>psboot for PlayStation 5</h1>
-      <p>Linux on the PS5 from a USB drive or the M.2 SSD, installed and started from the PS5 itself, with bootc images
-        that update atomically and roll back.</p>
-    </div>
-  </header>
-  <nav>
-    <a href="https://psboot.dev/">psboot.dev</a>
-    <a href="https://github.com/psboot-dev/psboot-ps5">Source</a>
-    <a href="https://images.psboot.dev/?platform=ps5">Images for the PS5</a>
+  <nav class="top">
+    <a class="home" href="https://psboot.dev/">psboot</a>
+    <a href="https://images.psboot.dev/?platform=ps5">Images</a>
     <a href="payloads.json">payloads.json</a>
+    <a href="https://github.com/psboot-dev/psboot-ps5">Source</a>
   </nav>
 
+  <div class="screen" role="img" aria-label="psboot starting on a PS5: its logo, with the kernel's log and psboot's over it">
+    <img src="logo.svg" alt="">
+    <pre class="log" aria-hidden="true"><span class="k" style="--i:0">[    0.000000] Linux version 7.3.8-psboot</span><span class="k" style="--i:1">[    1.204410] usb 2-1: new SuperSpeed USB device number 2 using xhci_hcd</span><span class="k" style="--i:2">[    1.530118] sd 0:0:0:0: [sda] 125045424 512-byte logical blocks</span><span class="k" style="--i:3">[    2.011342] playstation 0005:054C:0CE6.0001: Registered DualSense controller</span><span style="--i:4">psboot: /dev/sda3: 2 entries</span><span style="--i:5">psboot: booting Bazzite</span></pre>
+  </div>
+
+  <h1>psboot for PlayStation 5</h1>
+  <p class="lead">Linux on the PS5 from a USB drive or the M.2 SSD, installed and started from the PS5 itself.</p>
+  <p class="dim">A payload starts psboot, and psboot boots a bootc image: the whole system updates at once, and the
+    previous one stays in the menu to roll back to.</p>
+
   <h2>What you need</h2>
-  <ul>
-    <li><strong>A PS5, PS5 Slim or PS5 Pro on a firmware
-      <a href="https://github.com/ps5-linux/ps5-linux-loader#ps5-firmware">ps5-linux supports</a></strong> (3.00 to
-      13.60; the M.2 SSD from 4.00; the Pro from 11.00).</li>
-    <li><strong>A way to run payloads</strong>: an ELF loader on port 9021 and
+  <ul class="need">
+    <li><strong>A PS5, Slim or Pro</strong>on a firmware <a href="https://github.com/ps5-linux/ps5-linux-loader#ps5-firmware">ps5-linux
+      supports</a>: 3.00 to 13.60, the M.2 SSD from 4.00, the Pro from 11.00.</li>
+    <li><strong>A way to run payloads</strong>an ELF loader on port 9021 and
       <a href="https://github.com/itsPLK/ps5-payload-manager">ps5-payload-manager</a>.</li>
-    <li><strong>Somewhere to install</strong>: a USB drive of 64 GB or more (a USB SSD is much faster), or the
-      M.2 SSD.</li>
-    <li><strong>A network</strong> for the download: wired, or Wi-Fi.</li>
-    <li><strong>A USB keyboard and mouse</strong> for the desktop's first setup. A DualSense paired with the PS5
-      works in Linux too.</li>
+    <li><strong>Somewhere to install</strong>a USB drive of 64 GB or more (a USB SSD is much faster), or the M.2 SSD.</li>
+    <li><strong>A network</strong>wired or Wi-Fi, for the download.</li>
+    <li><strong>A USB keyboard and mouse</strong>for the desktop's first setup. A DualSense paired with the PS5 works
+      in Linux too.</li>
   </ul>
-  <p class="note">psboot is not made, endorsed or supported by Sony. Running Linux on the PS5 uses exploits; an
+  <p class="note">psboot is not made, endorsed or supported by Sony. Running Linux on the PS5 uses exploits, and an
     install to the M.2 SSD erases it, games included. You do it at your own risk.</p>
 
-  <h2>1. Set up the PS5</h2>
-  <ul>
-    <li>Settings → System → Power Saving → Features Available in Rest Mode → <strong>Supply Power to USB Ports:
-      Always</strong>.</li>
-    <li>Settings → System → HDMI → turn <strong>Enable HDMI Device Link</strong> off.</li>
-    <li>Recommended: turn automatic system software updates off, so the firmware stays one that works.</li>
-  </ul>
+  <h2>Install</h2>
+  <ol class="steps">
+    <li>
+      <h3>Set up the PS5</h3>
+      <ul>
+        <li>Settings, System, Power Saving, Features Available in Rest Mode: <strong>Supply Power to USB Ports:
+          Always</strong>.</li>
+        <li>Settings, System, HDMI: turn <strong>Enable HDMI Device Link</strong> off.</li>
+        <li>Turn automatic system software updates off, so the firmware stays one that works.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>Add psboot to ps5-payload-manager</h3>
+      <p>Add this custom repository, then install and run <strong>psboot</strong>:</p>
+      <pre><code>https://ps5.psboot.dev/payloads.json</code></pre>
+      <p>psboot opens its page in the PS5 browser. A phone or PC on the same network can use it too, at
+        <code>http://&lt;PS5&gt;:8085/</code> with the code the PS5 shows (also as a QR code).</p>
+    </li>
+    <li>
+      <h3>Install Linux</h3>
+      <p>Under <strong>Install Linux</strong>, pick where it goes and an <strong>Image</strong> from
+        <a href="https://images.psboot.dev/?platform=ps5">the list</a> (Bazzite, Bluefin, Aurora, Fedora Atomic,
+        AlmaLinux, Arch, Debian and more).</p>
+      <ul>
+        <li><strong>USB drive</strong>: plug it in (a port on the back is a good choice) and press <strong>Erase Linux
+          on the USB drive and install</strong>. The PS5 downloads the image and writes the whole drive.</li>
+        <li><strong>M.2 SSD</strong>: pick <strong>Install an image</strong>, press <strong>Get the installer</strong>,
+          then <strong>Start Linux</strong>. The installer <strong>erases the M.2 SSD</strong> after a 30 second
+          countdown, installs the image over the network and boots it. No USB drive is needed.</li>
+      </ul>
+    </li>
+    <li>
+      <h3>Start Linux</h3>
+      <p>Run psboot from ps5-payload-manager and press <strong>Start Linux</strong>. psboot shows its logo with its log
+        and boots the default system; <strong>hold a key</strong> on a USB keyboard for its menu. The first boot asks
+        you to create a user.</p>
+    </li>
+  </ol>
 
-  <h2>2. Add psboot to ps5-payload-manager</h2>
-  <p>In ps5-payload-manager, add this custom repository, then install and run <strong>psboot</strong>:</p>
-  <pre><code>https://ps5.psboot.dev/payloads.json</code></pre>
-  <p>psboot opens its page in the PS5 browser. A phone or PC on the same network can use it too, at
-    <code>http://&lt;the PS5's address&gt;:8085/</code> with the code the PS5 shows (also as a QR code).</p>
-
-  <h2>3. Install Linux</h2>
-  <p>Under <strong>Install Linux</strong>, pick where it goes and an <strong>Image</strong> from
-    <a href="https://images.psboot.dev/?platform=ps5">the list</a> (Bazzite, Bluefin, Aurora, Fedora Atomic,
-    AlmaLinux, Arch, Debian and more).</p>
-  <h3>USB drive</h3>
-  <p>Plug the drive in (a port on the back is a good choice) and press <strong>Erase Linux on the USB drive and install</strong>.
-    The PS5 downloads the image and writes the whole drive.</p>
-  <h3>M.2 SSD</h3>
-  <p>Pick <strong>Install an image</strong>, press <strong>Get the installer</strong>, then <strong>Start Linux</strong>.
-    Linux starts its installer, which <strong>erases the M.2 SSD</strong> after a 30 second countdown, installs the
-    image over the network and boots it. No USB drive is needed.</p>
-
-  <h2>4. Start Linux</h2>
-  <p>Run psboot from ps5-payload-manager and press <strong>Start Linux</strong>. psboot shows its logo with its
-    log and boots the default system; <strong>hold a key</strong> on a USB keyboard for its menu.
-    The first boot asks you to create a user.</p>
+  <h2>Day to day</h2>
   <ul>
     <li><strong>Restart</strong> in Linux stays in Linux.</li>
-    <li><strong>Back to the PS5 OS</strong>: shut down, or <code>sudo systemctl reboot --firmware-setup</code>.</li>
+    <li><strong>Back to the PS5 OS</strong>: shut down, or run <code>sudo systemctl reboot --firmware-setup</code>.</li>
     <li><strong>Updates</strong>: the system updates as a whole with its update tool or <code>sudo bootc upgrade</code>,
-      and the previous one stays in the menu to roll back to. psboot updates itself with the system. The payload
-      updates in ps5-payload-manager.</li>
+      and psboot updates with it. The payload updates in ps5-payload-manager.</li>
     <li>Rest mode does not work on Linux, so psboot's images turn suspend off.</li>
   </ul>
 
-  <h2>Credits</h2>
-  <p>Linux on the PS5 is <a href="https://github.com/ps5-linux">ps5-linux</a>'s work: its loader, kernel patches and
-    drivers. The payload is built with <a href="https://github.com/ps5-payload-dev/sdk">ps5-payload-sdk</a>. Source
-    archives of what this site serves are listed in <a href="SHA256SUMS">SHA256SUMS</a>.</p>
+  <footer>
+    <p>Linux on the PS5 is <a href="https://github.com/ps5-linux">ps5-linux</a>'s work: its loader, kernel patches and
+      drivers. The payload is built with <a href="https://github.com/ps5-payload-dev/sdk">ps5-payload-sdk</a>. Source
+      archives of what this site serves are listed in <a href="SHA256SUMS">SHA256SUMS</a>. The pixel font is
+      <a href="https://terminus-font.sourceforge.net/">Terminus Font</a> (SIL OFL 1.1).</p>
+  </footer>
 </main>
 </body>
 </html>

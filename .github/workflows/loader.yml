@@ -38,7 +38,7 @@ jobs:
     with:
       # What the payload is built from: a pull request without them skips the build, and a push that has none new is
       # already on Pages.
-      paths: payload/*|crates/*|Cargo.toml|.github/workflows/loader.yml|web/*
+      paths: payload/*|crates/*|Cargo.toml|.github/workflows/loader.yml|web/*|shim/logo.svg
 
   build:
     needs: changes
@@ -72,8 +72,8 @@ jobs:
           IFS='|' read -ra globs <<<"$PATHS"
           # The payload's version follows its own sources, not the site's page (web/).
           paths=()
-          for p in "${globs[@]}"; do [ "$p" = 'web/*' ] || paths+=("$p"); done
-          psha="$(git -C self log -1 --format=%H -- web)"
+          for p in "${globs[@]}"; do case $p in web/*|shim/logo.svg) ;; *) paths+=("$p") ;; esac; done
+          psha="$(git -C self log -1 --format=%H -- web shim/logo.svg)"
           rsha="$(git -C self log -1 --format=%H -- "${paths[@]}")"
           # Cargo.toml's version + this workflow's run: a new loader, built in, makes a new run.
           rversion="$(sed -n 's/^version = "\(.*\)"/\1/p' self/payload/Cargo.toml | head -1)+$GITHUB_RUN_NUMBER-g${rsha:0:7}"
@@ -138,6 +138,7 @@ jobs:
           # The site's page: how to get started.
           cp self/web/index.html site/index.html
           cp self/payload/icon.png site/icon.png
+          cp self/shim/logo.svg self/web/psboot-log.woff2 site/
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
           rversioned="psboot_${RVERSION//+/_}.elf"
