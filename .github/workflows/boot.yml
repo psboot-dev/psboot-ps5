@@ -1,6 +1,6 @@
 name: boot
 
-# psboot's PS5 kernel (ps5boot-kernel, built when kernel/ changes) and ps5boot: the boot files a payload puts
+# psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes) and psboot-ps5: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
 # PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar). Under the tag
 # test-<tag>: what an image list's install tests run (ps5-install with test-hooks, psboot-ps5's unit tests).
@@ -34,10 +34,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Key
         id: key
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           key="$(find kernel -type f | sort | xargs cat | sha256sum | cut -c1-12)"
-          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot-kernel:$key"
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-kernel:$key"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          # Logged in: a new package starts private.
+          echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           if skopeo inspect --raw "docker://$ref" >/dev/null 2>&1; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.key.outputs.have != 'true'
@@ -74,7 +78,9 @@ jobs:
       - name: Build
         env:
           KERNEL: ${{ needs.kernel.outputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           sudo podman pull -q "$KERNEL"
           mkdir -p work/kmod out
           sudo cp -a "$(sudo podman image mount "$KERNEL")/lib" work/kmod/
@@ -96,7 +102,7 @@ jobs:
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
           # latest is main's: a run started by hand on another branch only names its commit.
           tags="${COMMIT::12}"
           [ "$GITHUB_REF_NAME" != main ] || tags+=" latest"
@@ -107,7 +113,7 @@ jobs:
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
               psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar
             sudo podman artifact push "$image:$t"
-            # In ps5boot's package, so as public as it is.
+            # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
             sudo podman artifact push "$image:test-$t"
           done
