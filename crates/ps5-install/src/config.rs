@@ -1,5 +1,5 @@
 //! Overrides from the environment, read once: the tests point the installer at files with them (the test-hooks
-//! feature); a method gets the disk.
+//! feature); ps5-install in the runtime, for the method, gets the disk.
 use ps5_platform::conf;
 use ps5_platform::root::EFI_MOUNT;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ pub struct Config {
     pub init_esp: bool,
 }
 
-/// The disk ps5-install works on, as it names it to its runtime's method.
+/// The disk ps5-install works on, as it names it to its copy in the runtime (runtime::PLATFORM).
 pub(crate) const METHOD_DISK: &str = "PS5_INSTALL_DISK";
 
 fn var(name: &str) -> Option<String> {
@@ -78,6 +78,6 @@ pub fn set(c: Config) {
 }
 
 pub fn config() -> &'static Config {
-    // Not set: a method, which ps5-install runs in its runtime with the disk it works on.
+    // Not set: the copy in the runtime, which ps5-install runs the method with, and the disk it works on.
     CONFIG.get_or_init(|| Config { disk: var(METHOD_DISK), ..Config::from_env() })
 }

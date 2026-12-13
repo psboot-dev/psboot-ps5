@@ -3,6 +3,7 @@
 pub mod auto;
 pub mod config;
 pub mod m2;
+pub mod method;
 pub mod net;
 pub mod root;
 pub mod runtime;

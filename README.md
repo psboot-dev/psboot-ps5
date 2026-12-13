@@ -67,14 +67,33 @@ The reboot parameter does the same: `sudo systemctl reboot entry=ID` (`menu=N`, 
 ## The installer and an image list
 
 `ps5-install` writes an image's disk image (ext4 on ostree) itself. Other roots (btrfs, xfs, bootc's composefs
-backend) come from the image list's runtime, an OCI image that `ps5-install` unpacks into RAM and chroots into:
-its `/usr/libexec/ps5-install/method install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend
-BACKEND --label LABEL [-- ARGS]` makes the file systems, mounts the root on `/target`, installs the image and
-writes the installed tree's path to `/run/ps5-install/tree`. `ps5-install` labels the root last and writes the
-boot files. `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands.
-A disk named with `--disk` reaches the method as `PS5_INSTALL_DISK`. The runtime comes from the settings
-(`runtime=`), the running image's `/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME` as it was when
-`ps5-install` was built.
+backend) come from the image list's runtime, an OCI image that `ps5-install` unpacks into RAM and chroots into to
+run its method. The runtime comes from the settings (`runtime=`), the running image's
+`/usr/lib/ps5-install/runtime`, or `PS5_INSTALL_RUNTIME` as it was when `ps5-install` was built.
+
+The method contract, version 1, is what a list's method may rely on:
+
+- The method is `/usr/libexec/ps5-install/method`. `method contract` prints `1`; `ps5-install` refuses a runtime
+  whose method prints another version, or fails. The method refuses to run when `METHOD_CONTRACT` is not its
+  version.
+- It runs chrooted into the runtime, as root, with `/dev` (the host's), `/dev/shm`, `/proc`, `/sys`,
+  `/sys/fs/cgroup` (cgroup2) and `/tmp` mounted, the host's `/etc/resolv.conf`, and `PATH=/usr/sbin:/usr/bin`,
+  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT=1` and `METHOD_PLATFORM` in its environment. The host
+  has `/var/lib/containers`, `/var/tmp` and `/run/udev`. Its mounts go when it is done.
+- `install --image IMAGE --part PART [--esp ESP] --filesystem ext4|btrfs|xfs --backend ostree|composefs --label
+  LABEL [-- ARGS]` makes the file systems (FAT on ESP), installs IMAGE with ARGS, leaves the root mounted on
+  `/target`, writable, and writes the installed tree's path to `/run/ps5-install/tree`. Its output is logged;
+  `ps5-install` labels the root last and writes the boot files.
+- `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands, with
+  `METHOD_COMMAND` (`sudo ps5-install method WORD [--target T]`, for its hints). `--target m2|usb` in ARGS
+  becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
+  M.2 SSD with `--format-esp` (the ESP holds nothing to keep) and, without an ESP yet, `--shrink-for-esp
+  SECTORS`: the method shrinks the root's file system to that, then runs `$METHOD_PLATFORM esp`, which makes the
+  ESP after it. A method that leaves `/run/ps5-install/tree` on the USB drive tells `ps5-install` to put the
+  image's psboot from that tree back on the FAT, which bootctl wrote.
+- `$METHOD_PLATFORM devices DEV` writes udev's database for DEV's disk, which udev cannot read on the M.2 SSD:
+  the method runs it before anything reads the database (`bootc install`, lsblk).
+- Exit status 0 is done, 64 a usage error, anything else failed, with the reason in the output.
 
 ## psboot's version
 

@@ -26,3 +26,7 @@ standin.workspace = true
 [[test]]
 name = "m2"
 required-features = ["test-hooks"]
+
+[[test]]
+name = "method"
+required-features = ["test-hooks"]

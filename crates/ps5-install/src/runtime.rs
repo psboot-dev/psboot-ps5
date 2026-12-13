@@ -1,10 +1,9 @@
 //! Roots the disk image does not make (another file system, or bootc's composefs backend): the image list's
-//! runtime, unpacked into RAM, makes them with its [`METHOD`].
+//! runtime, unpacked into RAM, makes them with its [`METHOD`], by the method contract ([`CONTRACT`], in the README).
 use crate::config::{METHOD_DISK, config};
 use crate::root::Root;
-use crate::{Res, log, out, run};
+use crate::{Res, log, me, out, run};
 use ps5_platform::dev_name;
-use ps5_platform::filesystem::Filesystem;
 use ps5_platform::mounts::mount_points;
 use ps5_registry::{checked, find_layer};
 use std::ffi::CString;
@@ -20,6 +19,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const DIR: &str = "/run/ps5-install-runtime";
+/// The method contract ps5-install speaks: the method's `contract` says the same, and the method checks it in
+/// METHOD_CONTRACT.
+pub const CONTRACT: &str = "1";
 /// In the runtime: `METHOD install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend BACKEND
 /// --label LABEL [-- ARGS]` makes the root's file system on PART (and a FAT on ESP), mounts it on [`TARGET`]
 /// writable, installs IMAGE there, and writes to [`TREE`] where the installed system's tree is. It leaves its
@@ -27,6 +29,9 @@ const DIR: &str = "/run/ps5-install-runtime";
 pub const METHOD: &str = "/usr/libexec/ps5-install/method";
 pub const TARGET: &str = "/target";
 pub const TREE: &str = "/run/ps5-install/tree";
+/// In the runtime, METHOD_PLATFORM: a copy of ps5-install, which does the PS5's steps the method asks for
+/// ([`crate::method::platform`]).
+pub const PLATFORM: &str = "/run/ps5-install/platform";
 const FS_IOC_SETFSLABEL: libc::Ioctl = 0x4100_9432;
 const WATCH_INTERVAL: Duration = Duration::from_secs(20);
 
@@ -78,15 +83,15 @@ fn fetch(runtime: &str, dir: &Path) -> Res {
 
 /// Runs cmd chrooted into the runtime, logging its output as it comes.
 pub fn inside(root: &Path, cmd: &str, args: &[&str]) -> Res {
-    match inside_code(root, cmd, args, false)? {
+    match inside_code(root, cmd, args, false, &[])? {
         0 => Ok(()),
         c => Err(format!("{cmd} {} failed (exit status: {c})", args.join(" "))),
     }
 }
 
-/// Like [`inside`], but returns the exit status instead of failing on one that is not 0. At the terminal: with
-/// its stdin, output not logged. The disk, when one is named, goes along.
-pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool) -> Res<i32> {
+/// cmd chrooted into the runtime, with the method contract's environment and env. The disk, when one is named,
+/// goes along for [`PLATFORM`].
+fn chrooted(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<Command> {
     let dir = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let mut c = Command::new(cmd);
     c.args(args)
@@ -95,10 +100,10 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool) -> Res
         .env("HOME", "/root")
         .env("TERM", if terminal { "linux" } else { "dumb" })
         .env("LANG", "C.UTF-8")
+        .env("METHOD_CONTRACT", CONTRACT)
+        .env("METHOD_PLATFORM", PLATFORM)
+        .envs(env.iter().copied())
         .envs(config().disk.as_deref().map(|d| (METHOD_DISK, d)));
-    if !terminal {
-        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    }
     unsafe {
         c.pre_exec(move || {
             if libc::chroot(dir.as_ptr()) != 0 || libc::chdir(c"/".as_ptr()) != 0 {
@@ -107,6 +112,16 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool) -> Res
             Ok(())
         })
     };
+    Ok(c)
+}
+
+/// Like [`inside`], but returns the exit status instead of failing on one that is not 0. At the terminal: with
+/// its stdin, output not logged.
+pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool, env: &[(&str, &str)]) -> Res<i32> {
+    let mut c = chrooted(root, cmd, args, terminal, env)?;
+    if !terminal {
+        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
     let mut child = c.spawn().map_err(|e| format!("{cmd}: {e}"))?;
     if !terminal {
         let err = child.stderr.take().unwrap();
@@ -118,18 +133,25 @@ pub fn inside_code(root: &Path, cmd: &str, args: &[&str], terminal: bool) -> Res
     s.code().ok_or_else(|| format!("{cmd} {} failed ({s})", args.join(" ")))
 }
 
-/// `ps5-install method ARGS`: the runtime's [`METHOD`] with ARGS, at the terminal, for an image list's own
-/// commands (ps5-bootc's migration, for one).
-pub fn method(args: &[&str]) -> Res {
-    let mut code = 0;
-    with_runtime(config().runtime.as_deref(), |root| {
-        code = inside_code(root, METHOD, args, true)?;
-        Ok(())
-    })?;
-    match code {
-        0 => Ok(()),
-        c => Err(format!("{METHOD} {} failed (exit status: {c})", args.join(" "))),
+/// The runtime's method speaks [`CONTRACT`] (its `contract`, which a method from before has not).
+fn check_contract(root: &Path, runtime: &str) -> Res {
+    let o = chrooted(root, METHOD, &["contract"], false, &[])?.output().map_err(|e| format!("{METHOD}: {e}"))?;
+    let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    if !o.status.success() || theirs != CONTRACT {
+        let theirs = if o.status.success() && !theirs.is_empty() { theirs.as_str() } else { "none" };
+        return Err(format!(
+            "{runtime}'s method speaks method contract {theirs}, this ps5-install {CONTRACT}: the runtime and ps5-install do not match"
+        ));
     }
+    Ok(())
+}
+
+/// ps5-install, copied into the runtime as [`PLATFORM`].
+fn put_platform(root: &Path) -> Res {
+    let to = root.join(PLATFORM.trim_start_matches('/'));
+    let dir = to.parent().unwrap();
+    fs::create_dir_all(dir).and_then(|_| fs::copy(me(), &to)).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(())
 }
 
 /// Bytes the network interfaces have received.
@@ -225,6 +247,8 @@ pub fn with_runtime(runtime: Option<&str>, f: impl FnOnce(&Path) -> Res) -> Res 
         let resolv = root.join("etc/resolv.conf");
         let _ = fs::remove_file(&resolv);
         let _ = fs::copy("/etc/resolv.conf", &resolv);
+        check_contract(root, runtime)?;
+        put_platform(root)?;
         f(root)
     })();
     let c = clean(root);
@@ -235,10 +259,6 @@ pub fn with_runtime(runtime: Option<&str>, f: impl FnOnce(&Path) -> Res) -> Res 
 /// mounted.
 pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl FnOnce(&Path) -> Res) -> Res {
     with_runtime(r.runtime.as_deref(), |root| {
-        // The method finds the ESP with lsblk, which reads udev's database; udev cannot read the M.2 SSD's GPT.
-        if let Some(name) = dev_name(part) {
-            ps5_platform::udev::write_db(root, &name).map_err(|e| format!("udev database: {e}"))?;
-        }
         let (fs, backend) = (r.fs.name, r.backend.name());
         let mut args = vec!["install", "--image", image, "--part", part, "--filesystem", fs, "--backend", backend];
         args.extend(["--label", &r.label]);
@@ -259,17 +279,4 @@ pub fn install(image: &str, part: &str, esp: Option<&str>, r: &Root, then: impl 
         unsafe { libc::sync() };
         Ok(())
     })
-}
-
-pub fn mkfs_esp(root: &Path, esp: &str) -> Res {
-    log(&format!("making a FAT file system on {esp}, the ESP"));
-    inside(root, "mkfs.vfat", &["-F", "32", esp])
-}
-
-/// part mounted at the runtime's [`TARGET`].
-pub fn mount_target(root: &Path, part: &str, fs: &Filesystem) -> Res<PathBuf> {
-    let target = root.join(TARGET.trim_start_matches('/'));
-    fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-    run("mount", &["-t", fs.name, "-o", fs.mount_options, part, &target.to_string_lossy()], 0)?;
-    Ok(target)
 }

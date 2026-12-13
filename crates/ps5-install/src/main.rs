@@ -1,8 +1,10 @@
 //! ps5-install: the M.2 SSD's partitions and an install onto them, and stage-1's installer (`auto`).
 use ps5_install::root::{self, Root};
-use ps5_install::{Res, auto, config, log, m2, net, target};
+use ps5_install::runtime::PLATFORM;
+use ps5_install::{Res, auto, config, log, m2, me, method, net, target};
 use ps5_platform::root::M2_ROOT;
 use ps5_registry::{disk, find_layer};
+use std::path::Path;
 use std::process::{Command, exit};
 
 const USAGE: &str = "\
@@ -11,7 +13,8 @@ Installs a Linux image from an image list on the PS5's M.2 SSD. Run it on a PS5 
 Usage:
   ps5-install init               partition the SSD, erasing it
   ps5-install install [IMAGE]    install IMAGE (default: the image this install follows) and boot from the SSD
-  ps5-install method ARGS...     the image list's own commands, in its runtime (see the list's README)
+  ps5-install method ARGS...     the image list's own commands, in its runtime (see the list's README);
+                                 --target m2|usb in ARGS names the drive
 
 Options:
   -y, --yes                     do not ask
@@ -81,6 +84,15 @@ fn usage_error(msg: &str) -> ! {
 
 fn main() {
     ps5_registry::set_hooks(ps5_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
+    // The copy in the runtime, which the method runs for the PS5's steps.
+    if me() == Path::new(PLATFORM) {
+        let step: Vec<String> = std::env::args().skip(1).collect();
+        if let Err(e) = method::platform(&step) {
+            log(&e);
+            exit(1);
+        }
+        exit(0);
+    }
     let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
     if a.help {
         println!("{USAGE}");
@@ -102,7 +114,7 @@ fn main() {
         ["install", ref image @ ..] if image.len() < 2 => {
             Root::parse(&a.fs, label, &a.backend, None).and_then(|r| install(image.first().copied(), yes, dry, &r))
         }
-        ["method", ref args @ ..] if !args.is_empty() => ps5_install::runtime::method(args),
+        ["method", ref args @ ..] if !args.is_empty() => method::run(args),
         ["auto", root] => auto::run(root),
         ["serve-log"] => auto::serve_log(),
         [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
