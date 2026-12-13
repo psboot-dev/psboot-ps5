@@ -363,3 +363,74 @@ fn install_from_a_store() {
     assert!(out.contains("erasing the drive would lose it") && !out.contains("partitioning"));
     assert_eq!(blkid(&w, "TYPE", &usb.0), "ext4");
 }
+
+/// `auto` writes nothing before the image and the runtime are known to be there: a run that stops at the network
+/// (none, and the image in no store) or at the registry (not reachable) leaves a blank USB drive, and an M.2 SSD
+/// without Linux, byte for byte as they were.
+#[test]
+#[ignore = "needs root"]
+fn nothing_written_before_the_image_is_found() {
+    let w = Work::new("ps5-install-auto-order");
+    let size: u64 = (5 << 30) + (3 << 20);
+    sized(&w.p("usb.img"), size);
+    sized(&w.p("m2.img"), 8 << 30);
+    for (f, at) in [("usb.img", 0), ("usb.img", 500 << 20), ("usb.img", size - 4096), ("m2.img", 1 << 20)] {
+        let file = fs::OpenOptions::new().write(true).open(w.p(f)).unwrap();
+        std::os::unix::fs::FileExt::write_all_at(&file, &layer(4096), at).unwrap();
+    }
+    for f in ["usb.img", "m2.img"] {
+        cmd(&w.0, "cp", &["--sparse=always", f, &format!("{f}.was")]);
+    }
+    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "usb.img"]).trim().to_string());
+    let name = usb.0.trim_start_matches("/dev/").to_string();
+    let unchanged = || {
+        for f in ["usb.img", "m2.img"] {
+            cmd(&w.0, "cmp", &[f, &format!("{f}.was")]);
+        }
+    };
+    let auto = |target: &str, root: &str, net: bool| {
+        fs::write(
+            w.p("install.conf"),
+            format!("image={IMAGE}\n{target}\nruntime=ghcr.io/test/ps5-install-runtime:1\n"),
+        )
+        .unwrap();
+        let mut c = Command::new("unshare");
+        c.args(["--net", BIN, "auto", root]).current_dir(&w.0);
+        c.envs([
+            ("PS5_REGISTRY", "http://127.0.0.1:1"),
+            ("PS5_INSTALL_CONF", "install.conf"),
+            ("PS5_INSTALL_USB", name.as_str()),
+            ("PS5_INSTALL_DISK", "m2.img"),
+        ]);
+        if net {
+            c.env("PS5_INSTALL_NET", "lo");
+        }
+        let o = c.output().unwrap();
+        let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
+        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+        eprint!("{out}");
+        (o.status.code(), out)
+    };
+    let usb_conf = format!("target=usb\nusb_size={size}");
+
+    eprintln!("=== a blank USB drive, no network and no store: stops at the network ===");
+    let (code, out) = auto(&usb_conf, "LABEL=ps5root", false);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.contains("is erased and partitioned once the image and the runtime are found"), "{out}");
+    assert!(out.contains("no network") && out.contains("not in an image store"), "{out}");
+    assert!(!out.contains("partitioning"));
+    unchanged();
+
+    eprintln!("=== the network, the registry not reachable: stops at the lookup ===");
+    let (code, out) = auto(&usb_conf, "LABEL=ps5root", true);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("it is in no image store either") && !out.contains("partitioning"), "{out}");
+    unchanged();
+
+    eprintln!("=== the M.2 SSD without Linux: not erased, no countdown ===");
+    let (code, out) = auto("target=m2", "LABEL=ps5root-m2", true);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("it is erased once the image and the runtime are found"), "{out}");
+    assert!(out.contains("it is in no image store either") && !out.contains("erasing in"), "{out}");
+    unchanged();
+}

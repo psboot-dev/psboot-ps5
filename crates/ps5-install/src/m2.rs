@@ -114,13 +114,20 @@ pub fn add_esp(f: &File, last_lba: u64, esp_guid: String) -> Res {
     write_table(f, last_lba, &parts, &was.disk_guid).map_err(|e| e.to_string())
 }
 
-pub fn init(yes: bool) -> Res {
+/// The SSD opened as init opens it, refused as init refuses it before it writes: (it, its last LBA).
+fn init_ready(write: bool) -> Res<(Dev, u64)> {
     let path = disk_path()?;
-    let (d, last_lba) = open_disk(true)?;
+    let (d, last_lba) = open_disk(write)?;
     // Never formatted by PS5 OS: it would ask to, erasing this.
     if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
         return Err(format!("{path} looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."));
     }
+    Ok((d, last_lba))
+}
+
+pub fn init(yes: bool) -> Res {
+    let path = disk_path()?;
+    let (d, last_lba) = init_ready(true)?;
     let (start, end, esp_end) = layout(last_lba);
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
@@ -176,15 +183,25 @@ fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
     set_root_arg(efi, &root.label)
 }
 
+/// What `prepare` does first, as `init` does: erase the SSD, which has no Linux partition yet, or partition it again
+/// for the ESP the backend needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Init {
+    No,
+    Erase,
+    Esp,
+}
+
 /// The M.2 SSD's partition 1, or the one config names. Its boot files go to fat.
 pub struct M2 {
     fat: Fat,
     line: String,
+    init: Init,
 }
 
 impl M2 {
     pub fn new(fat: Fat) -> M2 {
-        M2 { fat, line: String::new() }
+        M2 { fat, line: String::new(), init: Init::No }
     }
 }
 
@@ -193,23 +210,16 @@ impl Target for M2 {
         M2_ROOT
     }
 
-    fn prepare(&mut self, image: &str, root: &Root) -> Res {
+    fn find(&mut self, _image: &str, root: &Root) -> Res {
         let (disk, part) = (disk_path()?, part(1)?);
         if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
             return Err(format!("no M.2 SSD ({disk})"));
         }
+        let ready = || init_ready(false).map(drop).map_err(|e| format!("could not partition the SSD: {e}"));
         if part_name(&part).is_none_or(|n| n != M2_ROOT) {
-            log("the M.2 SSD has no Linux partition yet.");
-            log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
-            let mut left = ERASE_DELAY;
-            while !left.is_zero() {
-                log(&format!("erasing in {} s; turn the PS5 off to keep the SSD as it is", left.as_secs()));
-                sleep(ERASE_NOTICE);
-                left = left.saturating_sub(ERASE_NOTICE);
-            }
-            cancel_point()?;
-            init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-            wait_for(DEVICE_WAIT, || Path::new(&part).exists());
+            ready()?;
+            log("the M.2 SSD has no Linux partition yet: it is erased once the image and the runtime are found");
+            self.init = Init::Erase;
             return Ok(());
         }
         match fs_on(&part) {
@@ -220,10 +230,35 @@ impl Target for M2 {
         }
         // Partitioned before init made an ESP: nothing on it to keep.
         if root.backend.uses_esp() && esp().is_err() {
-            log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", root.backend.name()));
-            cancel_point()?;
-            init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
-            wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
+            ready()?;
+            self.init = Init::Esp;
+        }
+        Ok(())
+    }
+
+    fn prepare(&mut self, image: &str, root: &Root) -> Res {
+        let part = part(1)?;
+        match self.init {
+            Init::No => {}
+            Init::Erase => {
+                log("the M.2 SSD has no Linux partition yet.");
+                log(&format!("It will be ERASED for {image}: games and apps PS5 OS keeps on it too."));
+                let mut left = ERASE_DELAY;
+                while !left.is_zero() {
+                    log(&format!("erasing in {} s; turn the PS5 off to keep the SSD as it is", left.as_secs()));
+                    sleep(ERASE_NOTICE);
+                    left = left.saturating_sub(ERASE_NOTICE);
+                }
+                cancel_point()?;
+                init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+                wait_for(DEVICE_WAIT, || Path::new(&part).exists());
+            }
+            Init::Esp => {
+                log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", root.backend.name()));
+                cancel_point()?;
+                init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+                wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
+            }
         }
         Ok(())
     }

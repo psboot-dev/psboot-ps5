@@ -67,15 +67,15 @@ pub fn run(root: &str) -> Res {
     let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
     let mut r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
     if dry {
-        log("dryrun: image stores, the network and ghcr.io only; nothing is written");
+        log("dryrun: the drive, image stores, the network and ghcr.io only; nothing is written");
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", dest.name()) {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
     let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
-    if !dry {
-        dest.prepare(image, &r)?;
-    }
+    // Nothing is written before the image and the runtime are known to be there: the drive found now, made ready in
+    // finish.
+    dest.find(image, &r)?;
     r.look_in_stores(image, &dest.parts())?;
     let _ = fs::write(FROM, r.stored.image_from(image));
     // Read at Start Linux: newer than time= from when the payload wrote the settings.
@@ -138,7 +138,7 @@ pub fn run(root: &str) -> Res {
 pub const STORE_HOW: &str = "store them on a USB drive beforehand (the payload's \"Download to the USB drive for an \
 offline install\", or ps5-install store IMAGE --to DRIVE in Linux)";
 
-/// The install, once what no store has is looked up.
+/// The install, once what no store has is looked up: the drive made ready, then the root.
 fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
     if dry {
         log(
@@ -149,6 +149,7 @@ fn finish(dest: &mut dyn Target, image: &str, dry: bool, r: &Root) -> Res {
     if let Some((what, e)) = r.look_up_the_rest(image).first() {
         return Err(format!("{what}: {e}; it is in no image store either"));
     }
+    dest.prepare(image, r)?;
     target::install(dest, image, true, r).map_err(|e| format!("{e}; install failed, start the loader again to retry"))
 }
 

@@ -11,14 +11,18 @@ use std::path::Path;
 pub trait Target {
     /// The root partition's GPT name, and the root's label unless the settings name one.
     fn name(&self) -> &'static str;
-    /// For `auto`: finds the disk and makes it ready, partitioning it when it has to.
+    /// For `auto`: finds the disk, refusing what the install must not write to, and writes nothing.
+    fn find(&mut self, image: &str, root: &Root) -> Res;
+    /// For `auto`, after [`Target::find`] and once the image and the runtime are known to be there: makes the disk
+    /// ready, partitioning it when it has to.
     fn prepare(&mut self, image: &str, root: &Root) -> Res;
     /// The root partition opened for writing, and the ESP for a backend that uses one. Writes nothing.
     fn open_root(&self, root: &Root) -> Res<(String, Dev, Option<String>)>;
     /// With the new root mounted at dir: what stage-1 boots, onto the FAT partition.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res;
     fn done(&self, _root: &Root) {}
-    /// What the install writes: disks whose every partition, and partitions, an image store is not looked for on.
+    /// What the install writes, known from [`Target::find`]: disks whose every partition, and partitions, an image
+    /// store is not looked for on.
     fn parts(&self) -> Vec<String>;
 }
 

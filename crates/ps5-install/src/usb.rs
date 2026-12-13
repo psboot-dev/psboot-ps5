@@ -36,8 +36,10 @@ struct Drive {
     disk: String,
     part: String,
     fat: String,
-    /// The data partition, when this run made the table.
+    /// The data partition, when this run makes the table.
     data: Option<String>,
+    /// The drive's logical sector size, when `prepare` partitions it.
+    blank: Option<u64>,
 }
 
 /// (partition, disk) of each partition named name, the M.2 SSD left out.
@@ -74,7 +76,7 @@ fn find() -> Res<Drive> {
     };
     let fat = named(USB_FAT).into_iter().find(|(_, d)| *d == disk).map(|(p, _)| p);
     let fat = fat.ok_or_else(|| format!("{disk} has no partition named {USB_FAT}"))?;
-    Ok(Drive { disk, part, fat, data: None })
+    Ok(Drive { disk, part, fat, data: None, blank: None })
 }
 
 /// The whole disks on a USB bus, and those `also` names, with their sizes in bytes: never the M.2 SSD (nvme), nor a
@@ -221,56 +223,74 @@ fn reread(d: &Dev, disk: &str) -> Res {
     }
 }
 
+/// The partition named name in a table: (number, first LBA, last LBA).
+fn in_table(t: &[Entry], name: &str) -> Option<(u32, u64, u64)> {
+    t.iter().find(|e| e.name == name).map(|e| (e.n, e.first_lba, e.last_lba))
+}
+
+/// The kernel's partitions of disk as `table` names them: root, FAT and the data partition when there is one.
+fn kernel_parts(disk: &str, sector: u64, table: &[Entry], data: bool) -> Res {
+    let (Some(root), Some(fat)) = (in_table(table, USB_ROOT), in_table(table, USB_FAT)) else {
+        return Err(format!("{disk}: no {USB_ROOT} and {USB_FAT} partition"));
+    };
+    let data = in_table(table, DATA).filter(|_| data);
+    if ps5_platform::root::is_block(Path::new(disk)) {
+        crate::blkpg::kernel_parts(disk, sector, &[&[root, fat][..], data.as_slice()].concat())?;
+    }
+    Ok(())
+}
+
 /// The USB drive of `size` bytes, with a GPT of a FAT named ps5boot and a root named ps5root: as it is when it
-/// has them, else partitioned so, erasing it, with a data partition of `data` bytes at its end unless that is 0.
+/// has them, else one that [`partition`] erases and partitions so, with a data partition of `data` bytes at its end
+/// unless that is 0. Writes nothing.
 fn by_size(size: u64, data: u64) -> Res<Drive> {
     let disk = chosen(size)?;
     let sector = sysfs(&disk, "queue/logical_block_size").and_then(|s| s.parse().ok()).unwrap_or(512u64);
-    let mut table = gpt::table(Path::new(&disk), sector);
-    let named = |t: &[Entry], name: &str| t.iter().find(|e| e.name == name).map(|e| (e.n, e.first_lba, e.last_lba));
-    let mut made = false;
-    if named(&table, USB_ROOT).is_some() && named(&table, USB_FAT).is_some() {
+    let table = gpt::table(Path::new(&disk), sector);
+    if let (Some(root), Some(fat)) = (in_table(&table, USB_ROOT), in_table(&table, USB_FAT)) {
         log(&format!("{disk} has a {USB_FAT} and a {USB_ROOT} partition already"));
-        if data > 0 && named(&table, DATA).is_none() {
+        if data > 0 && in_table(&table, DATA).is_none() {
             log(&format!(
                 "its partitions stay as they are: no {DATA} partition is added to a drive partitioned before"
             ));
         }
-    } else {
-        log(&format!("the USB drive the payload named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
-        if let Some(p) = crate::store::on_disk(&disk) {
-            return Err(format!(
-                "{disk} holds an image store on {p} (psboot/images): erasing the drive would lose it; not changing it. \
-                 Pick a USB drive without one, or move the store to another drive"
-            ));
-        }
-        let and = match data {
-            0 => String::new(),
-            d => format!(", and at its end {} MiB of exFAT named {DATA} for image stores", d >> 20),
-        };
-        log(&format!(
-            "partitioning {disk}, erasing all of it: a FAT named {USB_FAT}, the rest the root, {USB_ROOT}{and}"
+        kernel_parts(&disk, sector, &table, false)?;
+        let (part, fat) = (part_path(&disk, root.0), part_path(&disk, fat.0));
+        return Ok(Drive { part, fat, data: None, blank: None, disk });
+    }
+    log(&format!("the USB drive the payload named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
+    if let Some(p) = crate::store::on_disk(&disk) {
+        return Err(format!(
+            "{disk} holds an image store on {p} (psboot/images): erasing the drive would lose it; not changing it. \
+             Pick a USB drive without one, or move the store to another drive"
         ));
-        cancel_point()?;
-        let d = open(&disk, "was the USB drive unplugged?", true)?;
-        if d.size != size {
-            return Err(format!("{disk} has {} bytes now, not {size}; not changing it", d.size));
-        }
-        table = write_layout(&d.f, size, sector, data).map_err(|e| format!("{disk}: {e}"))?;
-        made = true;
-        if d.block {
-            reread(&d, &disk)?;
-        }
     }
-    let (Some(root), Some(fat)) = (named(&table, USB_ROOT), named(&table, USB_FAT)) else {
-        return Err(format!("{disk}: no {USB_ROOT} and {USB_FAT} partition"));
+    // Checked before the image stores and the network: refused now, not once they are found.
+    layout(size, sector, data).map_err(|e| format!("{disk}: {e}"))?;
+    log(&format!("{disk} is erased and partitioned once the image and the runtime are found"));
+    let (part, fat) = (part_path(&disk, 1), part_path(&disk, 2));
+    let data = (data > 0).then(|| part_path(&disk, 3));
+    Ok(Drive { part, fat, data, blank: Some(sector), disk })
+}
+
+/// The blank drive [`by_size`] found, erased and partitioned, with a data partition of `data` bytes unless 0.
+fn partition(s: &Drive, size: u64, sector: u64, data: u64) -> Res {
+    let disk = &s.disk;
+    let and = match data {
+        0 => String::new(),
+        d => format!(", and at its end {} MiB of exFAT named {DATA} for image stores", d >> 20),
     };
-    let data = named(&table, DATA).filter(|_| made);
-    if ps5_platform::root::is_block(Path::new(&disk)) {
-        crate::blkpg::kernel_parts(&disk, sector, &[&[root, fat][..], data.as_slice()].concat())?;
+    log(&format!("partitioning {disk}, erasing all of it: a FAT named {USB_FAT}, the rest the root, {USB_ROOT}{and}"));
+    cancel_point()?;
+    let d = open(disk, "was the USB drive unplugged?", true)?;
+    if d.size != size {
+        return Err(format!("{disk} has {} bytes now, not {size}; not changing it", d.size));
     }
-    let data = data.map(|d| part_path(&disk, d.0));
-    Ok(Drive { part: part_path(&disk, root.0), fat: part_path(&disk, fat.0), data, disk })
+    let table = write_layout(&d.f, size, sector, data).map_err(|e| format!("{disk}: {e}"))?;
+    if d.block {
+        reread(&d, disk)?;
+    }
+    kernel_parts(disk, sector, &table, true)
 }
 
 /// The FAT the boot files go to: made on a drive partitioned here, or partitioned by an earlier run that stopped
@@ -292,8 +312,23 @@ fn data_on(data: &str) -> Res {
     run("mkfs.exfat", &["-L", DATA, data], 0)
 }
 
-/// The USB drive the payload emptied, found by `prepare`: by its root's partition name, or, with a size, the drive
-/// the payload named, with a data partition of `data` bytes when it is partitioned here.
+/// The root is one to install to: one the payload emptied, or an install that did not finish.
+fn ready(s: &Drive) -> Res {
+    if !wait_for(DEVICE_WAIT, || Path::new(&s.part).exists() && Path::new(&s.fat).exists()) {
+        return Err(format!("{} has no {} and {} yet", s.disk, s.part, s.fat));
+    }
+    let (t, l) = fs_on(&s.part);
+    if t == "?" && !pending(&s.part) {
+        return Err(format!("{} is not a root the payload emptied; reinstall the USB drive from the payload", s.part));
+    }
+    if !unfinished(t, &l) {
+        return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
+    }
+    Ok(())
+}
+
+/// The USB drive the payload emptied, found by `find`: by its root's partition name, or, with a size, the drive the
+/// payload named, with a data partition of `data` bytes when `prepare` partitions it.
 pub struct Usb {
     size: Option<u64>,
     data: u64,
@@ -315,39 +350,42 @@ impl Target for Usb {
         USB_ROOT
     }
 
-    fn prepare(&mut self, _image: &str, _root: &Root) -> Res {
+    fn find(&mut self, _image: &str, _root: &Root) -> Res {
         let s = match self.size {
             Some(size) => by_size(size, self.data)?,
             None => find()?,
         };
-        if !wait_for(DEVICE_WAIT, || Path::new(&s.part).exists() && Path::new(&s.fat).exists()) {
-            return Err(format!("{} has no {} and {} yet", s.disk, s.part, s.fat));
+        if s.blank.is_none() {
+            ready(&s)?;
         }
-        let (t, l) = fs_on(&s.part);
-        if t == "?" && !pending(&s.part) {
-            return Err(format!(
-                "{} is not a root the payload emptied; reinstall the USB drive from the payload",
-                s.part
-            ));
-        }
-        if !unfinished(t, &l) {
-            return Err(format!("{} has a {t} file system labelled '{l}'; not touching it", s.part));
+        self.drive = Some(s);
+        Ok(())
+    }
+
+    fn prepare(&mut self, _image: &str, _root: &Root) -> Res {
+        let s = self.drive()?;
+        if let (Some(sector), Some(size)) = (s.blank, self.size) {
+            partition(s, size, sector, self.data)?;
+            ready(s)?;
         }
         log(&format!("installing to {}", s.part));
         cancel_point()?;
         if self.size.is_some() {
             fat_on(&s.fat)?;
         }
-        if let Some(d) = &s.data {
+        if let Some(d) = s.data.as_deref().filter(|_| s.blank.is_some()) {
             data_on(d)?;
         }
-        self.drive = Some(s);
         Ok(())
     }
 
-    /// Its root and FAT: a data partition after them is not the install's.
+    /// Its root and FAT: a data partition after them is not the install's. All of a drive that is partitioned.
     fn parts(&self) -> Vec<String> {
-        self.drive.iter().flat_map(|d| [d.part.clone(), d.fat.clone()]).collect()
+        match &self.drive {
+            Some(d) if d.blank.is_some() => vec![d.disk.clone()],
+            Some(d) => vec![d.part.clone(), d.fat.clone()],
+            None => vec![],
+        }
     }
 
     fn open_root(&self, _root: &Root) -> Res<(String, Dev, Option<String>)> {
