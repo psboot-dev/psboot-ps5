@@ -3,26 +3,21 @@
 pub struct Filesystem {
     pub name: &'static str,
     pub label_max: usize,
-    /// mkfs.<name>'s options: overwrite whatever is there, and for ext4 fs-verity, which composefs wants.
-    pub mkfs: &'static [&'static str],
     pub mount_options: &'static str,
     /// Kernel arguments that mount the root with mount_options.
     pub kargs: &'static [&'static str],
 }
 
-pub static EXT4: Filesystem =
-    Filesystem { name: "ext4", label_max: 16, mkfs: &["-F", "-O", "verity"], mount_options: "defaults", kargs: &[] };
+pub static EXT4: Filesystem = Filesystem { name: "ext4", label_max: 16, mount_options: "defaults", kargs: &[] };
 
 pub static BTRFS: Filesystem = Filesystem {
     name: "btrfs",
     label_max: 255,
-    mkfs: &["-f"],
     mount_options: "compress=zstd:1",
     kargs: &["rootflags=compress=zstd:1"],
 };
 
-pub static XFS: Filesystem =
-    Filesystem { name: "xfs", label_max: 12, mkfs: &["-f"], mount_options: "defaults", kargs: &[] };
+pub static XFS: Filesystem = Filesystem { name: "xfs", label_max: 12, mount_options: "defaults", kargs: &[] };
 
 pub static FILESYSTEMS: [&Filesystem; 3] = [&EXT4, &BTRFS, &XFS];
 
