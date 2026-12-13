@@ -955,7 +955,8 @@ fn the_images_to_pick_from() {
 
 #[test]
 fn boot_files_from_ghcr() {
-    let Ok(boot) = std::env::var("GHCR_BOOT") else { return };
+    // Empty where the tag is not there yet, as in the run that first makes the package.
+    let Some(boot) = std::env::var("GHCR_BOOT").ok().filter(|b| !b.is_empty()) else { return };
     let ps5 = Ps5::new("psboot-ghcr");
     let payload = ps5.start(None, &[]);
     fs::create_dir_all(ps5.p("fs/data")).unwrap();
