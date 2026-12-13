@@ -330,9 +330,11 @@ pub fn find_layer(image: &str) -> Result<Blob, String> {
     layers(image)?.into_iter().next().ok_or_else(|| format!("{image} has no layers"))
 }
 
-pub fn files(image: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+/// The files of image with these names, each read whole; the others are not downloaded.
+pub fn files(image: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>, String> {
     layers(image)?
         .into_iter()
+        .filter(|b| names.contains(&b.title.as_str()))
         .map(|b| {
             let mut r = BlobReader::new(&b);
             if b.size > 256 << 20 {

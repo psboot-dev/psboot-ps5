@@ -31,7 +31,7 @@ fn boot_ref(r: &str) -> String {
 pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     let r = boot_ref(r);
     log(&format!("getting the boot files of {r}"));
-    let files: HashMap<_, _> = registry::files(&r)?.into_iter().collect();
+    let files: HashMap<_, _> = registry::files(&r, &[ART_SHIM, ART_UKI, ART_INSTALL])?.into_iter().collect();
     let shim = files.get(ART_SHIM).is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
     let inst = files.get(ART_INSTALL).is_some_and(|i| i.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]));
     let Some(uki) = files.get(ART_UKI).filter(|_| shim && inst) else {

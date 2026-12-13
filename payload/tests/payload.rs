@@ -122,6 +122,8 @@ impl Ps5 {
         for f in ["uboot-shim", "psboot.efi", "install.img"] {
             fs::copy(w.p(&format!("in/{f}")), w.p(&format!("boot/{f}"))).unwrap();
         }
+        // What an OS image takes besides the boot files: the payload leaves it on the registry.
+        fs::write(w.p("boot/rootfs.tar"), b"not a boot file").unwrap();
         fs::create_dir_all(w.p("fs/dev")).unwrap();
         let reg = Registry::start(b"no disk image".to_vec(), Some(w.p("boot")));
         let list = json!({"ps5": {"prefix": ghcr(""), "runtime": ghcr("install-runtime:latest"),
