@@ -1,11 +1,15 @@
-//! The root to boot, and the payload's installer when this initramfs has it and its settings.
+//! The root to boot, and the payload's installer when this initramfs has it and its settings; the same installer
+//! for psboot's "Install Linux…".
 use ps5_platform::conf;
 use ps5_platform::root::{INSTALLER, M2_ROOT, USB_ROOT};
+use psboot::install::{Drive, Target};
 use psboot::{Opts, Plugin, fail, log};
 use psboot_images::settings::{self, get, on};
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -17,6 +21,8 @@ const M2_AFTER: u64 = 10;
 /// The installer's exit code for "no network": stage-1 reboots, PS5 OS starts again.
 const OFFLINE: i32 = 2;
 const PAUSE: Duration = Duration::from_secs(5);
+/// The settings "Install Linux…" chose, which the installer follows.
+const MENU_SETTINGS: &str = "/run/psboot-ps5-install.conf";
 
 pub struct Installer;
 
@@ -42,6 +48,15 @@ fn run(root: &str) -> bool {
     }
 }
 
+/// The root the settings install, as psboot.root= names it: what the installer checks it was started for.
+fn installs(conf: &str) -> String {
+    let label = get(conf, settings::LABEL);
+    match get(conf, settings::TARGET) {
+        Some("usb") => format!("LABEL={}", label.unwrap_or(USB_ROOT)),
+        _ => format!("LABEL={}", label.unwrap_or(M2_ROOT)),
+    }
+}
+
 /// psboot.root=, else the USB drive's root, then the SSD's; the installer's settings may name another, or
 /// have the installer put it there first.
 fn find_root(o: &Opts) -> PathBuf {
@@ -53,11 +68,8 @@ fn find_root(o: &Opts) -> PathBuf {
     let mut install = conf.is_some();
     let wait = o.wait.unwrap_or(if install { WAIT_INSTALLING } else { WAIT });
     if let Some(conf) = &conf {
-        let label = get(conf, settings::LABEL);
-        if get(conf, settings::TARGET) == Some("usb") {
-            (root, fallback) = (format!("LABEL={}", label.unwrap_or(USB_ROOT)), None);
-        } else if let Some(l) = label {
-            (root, fallback) = (format!("LABEL={l}"), None);
+        if get(conf, settings::TARGET) == Some("usb") || get(conf, settings::LABEL).is_some() {
+            (root, fallback) = (installs(conf), None);
         } else if let Some(f) = fallback.take() {
             root = f;
         }
@@ -118,5 +130,96 @@ impl Plugin for Installer {
     /// A network root is the network plugin's.
     fn find_root(&self, o: &Opts) -> Option<PathBuf> {
         (o.root.as_deref() != Some("net")).then(|| find_root(o))
+    }
+
+    fn installer(&self) -> Option<&'static dyn psboot::install::Installer> {
+        installer().exists().then_some(&MENU as &dyn psboot::install::Installer)
+    }
+}
+
+/// ps5-install for psboot's "Install Linux…": the M.2 SSD and USB drives, `auto` with the menu's settings on
+/// psboot's network.
+struct Menu;
+
+static MENU: Menu = Menu;
+
+/// What the installer installs to of `drives`: the M.2 SSD, the PS5's only NVMe disk, and USB drives.
+fn targets(drives: &[Drive]) -> Vec<Target> {
+    let target = |d: &Drive| {
+        let (what, target) = match (crate::m2(&d.name), d.usb) {
+            (true, _) => ("M.2 SSD", "m2"),
+            (false, true) => ("USB drive", "usb"),
+            _ => return None,
+        };
+        let (drive, size) = (settings::DRIVE, settings::DRIVE_SIZE);
+        let settings = format!("{}={target}\n{drive}={}\n{size}={}\n", settings::TARGET, d.name, d.size);
+        Some(Target { drive: d.name.clone(), what: what.into(), settings, running: false })
+    };
+    drives.iter().filter_map(target).collect()
+}
+
+/// Readable by root only.
+fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+    let _ = fs::remove_file(path);
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?.write_all(text.as_bytes())
+}
+
+impl psboot::install::Installer for Menu {
+    fn list(&self) -> &'static str {
+        "ps5"
+    }
+
+    fn store_how(&self) -> &'static str {
+        "store one on a USB drive (the payload's \"Download to the USB drive for an offline install\", or \
+         ps5-install store IMAGE --to DRIVE in Linux)"
+    }
+
+    fn targets(&self, drives: &[Drive]) -> Vec<Target> {
+        targets(drives)
+    }
+
+    fn start(&self, conf: &str, net: Option<&str>) -> Result<Child, String> {
+        write_private(MENU_SETTINGS, conf).map_err(|e| format!("{MENU_SETTINGS}: {e}"))?;
+        let mut c = Command::new(installer());
+        c.args(["auto", &installs(conf), "--settings", MENU_SETTINGS]);
+        if let Some(n) = net {
+            c.args(["--net", n]);
+        }
+        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.spawn().map_err(|e| format!("{}: {e}", installer().display()))
+    }
+
+    fn cancel(&self) {
+        let _ = fs::write(psboot_install::auto::CANCEL, "");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drive(name: &str, size: u64, usb: bool) -> Drive {
+        Drive { name: name.into(), size, usb, ..Default::default() }
+    }
+
+    #[test]
+    fn the_ssd_and_usb_drives() {
+        let drives =
+            [drive("nvme0n1", 2_000_398_934_016, false), drive("sda", 32_017_047_552, true), drive("sdb", 1, false)];
+        let t = targets(&drives);
+        let got: Vec<(&str, &str, &str)> =
+            t.iter().map(|t| (t.drive.as_str(), t.what.as_str(), t.settings.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("nvme0n1", "M.2 SSD", "target=m2\ndrive=nvme0n1\ndrive_size=2000398934016\n"),
+                ("sda", "USB drive", "target=usb\ndrive=sda\ndrive_size=32017047552\n"),
+            ]
+        );
+        assert!(t.iter().all(|t| !t.running));
+        assert_eq!(installs(&format!("image=x\n{}", t[0].settings)), "LABEL=ps5root-m2");
+        assert_eq!(installs(&format!("image=x\n{}", t[1].settings)), "LABEL=ps5root");
+        assert_eq!(installs("target=usb\nlabel=mine\n"), "LABEL=mine");
+        assert_eq!(installs("target=m2\nlabel=mine\n"), "LABEL=mine");
     }
 }

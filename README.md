@@ -79,6 +79,12 @@ erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the en
 named `psbootdata` (Microsoft basic data), for an image store or files; a drive that has `ps5boot` and `ps5root`
 already is not partitioned again and gets none. A blank drive that holds an image store is not erased.
 
+Stage-1 has `ps5-install` too: psboot's "Install Linux…" (in Advanced) chooses the image (from image stores on the
+drives, then the catalog when psboot has a network), the M.2 SSD or a USB drive, the file system and the backend,
+and runs `ps5-install auto` with those settings on psboot's own network. It names the drive by Linux's name and size
+(`drive=sda` and `drive_size=BYTES`, refused when they do not name one disk): a USB drive named so is erased, all
+of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`.
+
 The method contract, version 3 (psboot-install's), is what a list's method may rely on:
 
 - The method is `/usr/libexec/psboot-install/method`. `method contract` prints `3`; `ps5-install` refuses a runtime
