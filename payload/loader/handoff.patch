@@ -117,7 +117,7 @@ index 4f5d799..eb82120 100644
 -           (int)initrd_map, e);
 +int fetch_linux(struct linux_info *info) {
 +  struct psboot_handoff h;
-+  if (psboot_read(&h, sizeof(h)) || memcmp(h.magic, "PS5BOOT1", 8) ||
++  if (psboot_read(&h, sizeof(h)) || memcmp(h.magic, "PSBPS5-1", 8) ||
 +      !h.bzimage_size || h.bzimage_size > (64u << 20) || !h.initrd_size ||
 +      h.initrd_size > (512u << 20) || !h.vram_size ||
 +      h.vram_size > (8ull << 30) || (h.vram_size & ((16u << 20) - 1)) ||

@@ -33,7 +33,7 @@ fn mount_fat() -> Option<(PathBuf, &'static str, String)> {
     None
 }
 
-/// Every root's BLS entries into ps5boot-entries.txt on the FAT. Returns how Linux names the FAT to mount it.
+/// Every root's BLS entries into psboot-ps5-entries.txt on the FAT. Returns how Linux names the FAT to mount it.
 pub fn write_entries(roots: &[Root]) -> Option<String> {
     let (_, dir, efi) = mount_fat()?;
     let fat = Path::new(FAT).join(dir);

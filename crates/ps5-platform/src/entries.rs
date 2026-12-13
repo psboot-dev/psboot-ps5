@@ -1,8 +1,8 @@
-//! ps5boot-entries.txt: every root's boot entries, as stage-1 found them at
+//! psboot-ps5-entries.txt: every root's boot entries, as stage-1 found them at
 //! the last start. It writes the file next to the boot files; the payload
 //! offers them. One per line: root, its name, entry id, title, tab-separated.
 
-pub const FILE: &str = "ps5boot-entries.txt";
+pub const FILE: &str = "psboot-ps5-entries.txt";
 
 #[derive(Debug, PartialEq)]
 pub struct Entry {

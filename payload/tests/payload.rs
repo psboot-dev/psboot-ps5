@@ -1,5 +1,5 @@
 //! The payload on a Linux host against the stand-in registry, with PSBOOT_FS as the PS5's file system:
-//! a PS5 of its own and a free port for each scenario. GHCR_BOOT=<ps5boot tag> also gets real boot files
+//! a PS5 of its own and a free port for each scenario. GHCR_BOOT=<psboot-ps5 tag> also gets real boot files
 //! from ghcr.io.
 
 use serde_json::{Value, json};
@@ -104,7 +104,7 @@ impl Payload {
     }
 }
 
-/// A PS5's file system in fs/, ps5boot's files in in/ and as the stand-in registry has them in boot/.
+/// A PS5's file system in fs/, psboot-ps5's files in in/ and as the stand-in registry has them in boot/.
 struct Ps5 {
     w: Work,
     reg: Registry,
@@ -203,9 +203,9 @@ impl Ps5 {
         self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&path)))
     }
 
-    /// Whether ps5boot's manifest for `tag` was asked for.
+    /// Whether psboot-ps5's manifest for `tag` was asked for.
     fn manifest(&self, tag: &str) -> bool {
-        self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/ps5boot/manifests/{tag}"))))
+        self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&format!("/psboot-ps5/manifests/{tag}"))))
     }
 
     /// The settings of the installer that waits in `dir`, made of boot/'s files.
@@ -547,7 +547,7 @@ fn data_dir_boot() {
     let p = |rel: &str| ps5.p(rel);
     let payload = ps5.serve(&[]);
 
-    eprintln!("=== boot files and the installer from ps5boot ===");
+    eprintln!("=== boot files and the installer from psboot-ps5 ===");
     assert_eq!(
         payload.send("data-dir-boot", br#"{"install":true}"#),
         400,
@@ -630,7 +630,7 @@ fn data_dir_boot() {
     }
     payload.post("settings", r#"{"filesystem":"","label":""}"#);
 
-    eprintln!("=== keeping the Linux on the M.2 SSD: the UKI alone from ps5boot ===");
+    eprintln!("=== keeping the Linux on the M.2 SSD: the UKI alone from psboot-ps5 ===");
     fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
     fs::write(p("boot/psboot.efi"), pe(3 * MIB)).unwrap();
     payload.post("settings", r#"{"boot":""}"#);
@@ -695,7 +695,7 @@ fn handoff(c: &mut impl Read, elf: &[u8]) -> Sent {
     assert!(got == elf, "the loader first");
     let mut h = vec![0; 8 + 24 + 2048];
     c.read_exact(&mut h).unwrap();
-    assert_eq!(&h[..8], b"PS5BOOT1");
+    assert_eq!(&h[..8], b"PSBPS5-1");
     let n = |i: usize| u64::from_le_bytes(h[8 + 8 * i..16 + 8 * i].try_into().unwrap());
     let mut kernel = vec![0; n(0) as usize];
     c.read_exact(&mut kernel).unwrap();
@@ -791,7 +791,7 @@ fn start_linux() {
     fs::write(p("fs/mnt/usb0/vram.txt"), "40000000\n").unwrap();
     let uuid = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
     fs::write(
-        p("fs/mnt/usb0/ps5boot-entries.txt"),
+        p("fs/mnt/usb0/psboot-ps5-entries.txt"),
         format!("PARTUUID={uuid}\tps5root-m2\tc0ffee.0\tFedora Linux 43 (ostree:0)\nbroken line\n"),
     )
     .unwrap();
@@ -831,7 +831,7 @@ fn start_linux() {
     assert!(sent(r#"{"rollback":true}"#).cmdline.ends_with(&format!(" {once}")));
     let m2 = format!("PARTUUID={uuid}\tps5root-m2");
     let list = format!("LABEL=other\tother\tonly\tOther\n{m2}\tc0ffee.0\tNew\n{m2}\tc0ffee.1\tOld\n");
-    fs::write(p("fs/mnt/usb0/ps5boot-entries.txt"), list).unwrap();
+    fs::write(p("fs/mnt/usb0/psboot-ps5-entries.txt"), list).unwrap();
     let got = sent(r#"{"rollback":true,"root":"LABEL=other","entry":"only"}"#);
     assert!(got.cmdline.ends_with(&format!(" {once}")) && !got.cmdline.contains("psboot.entry="));
     assert!(!got.cmdline.contains("psboot.root="));
@@ -895,12 +895,12 @@ fn updating_the_boot_files() {
 
     eprintln!("=== /data without an installer: the UKI alone ===");
     fs::copy(p("in/psboot.efi"), p(DATA).join(UKI)).unwrap();
-    assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/ps5boot:pr-8"}"#));
+    assert!(payload.job("boot-files", r#"{"ref":"ghcr.io/someone/psboot-ps5:pr-8"}"#));
     assert!(ps5.manifest("pr-8"));
     assert!(read(&p("boot/psboot.efi")) == read(&p(DATA).join(UKI)));
     assert!(read(&p("boot/uboot-shim")) == read(&p(DATA).join(SHIM)));
 
-    eprintln!("=== a new start of the payload: /data follows its tag when ps5boot has other files ===");
+    eprintln!("=== a new start of the payload: /data follows its tag when psboot-ps5 has other files ===");
     drop(payload);
     fs::write(p("boot/uboot-shim"), shim(MIB)).unwrap();
     let payload = ps5.serve(&[]);

@@ -67,7 +67,7 @@ impl InstallMethod for DataDirBoot {
     }
 }
 
-/// New boot files from ps5boot wherever there are some: the USB drive and /data.
+/// New boot files from psboot-ps5 wherever there are some: the USB drive and /data.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct BootFiles {

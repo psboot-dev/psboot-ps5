@@ -22,9 +22,9 @@ pub fn cpio(name: &str, data: &[u8]) -> Vec<u8> {
 
 fn boot_ref(r: &str) -> String {
     match r.trim() {
-        "" => crate::ps5boot(None),
+        "" => crate::psboot_ps5(None),
         r if r.contains('/') => crate::images::normalize(r),
-        tag => crate::ps5boot(Some(tag)),
+        tag => crate::psboot_ps5(Some(tag)),
     }
 }
 
@@ -130,8 +130,8 @@ fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<Stri
     written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Beside /data's boot files: the ps5boot they are from and its [`registry::digests`].
-const GOT: &str = "ps5boot.txt";
+/// Beside /data's boot files: the psboot-ps5 artifact they are from and its [`registry::digests`].
+const GOT: &str = "psboot-ps5.txt";
 
 fn got(r: &str) -> Result<String, String> {
     let r = boot_ref(r);
@@ -219,7 +219,7 @@ pub enum M2 {
     Keep,
 }
 
-/// The boot files from ps5boot for `m2`.
+/// The boot files from psboot-ps5 for `m2`.
 pub fn run(m2: M2) -> Result<(), String> {
     let files = boot_files(get(&conf(), "boot").unwrap_or(""))?;
     let (image, fit): (_, fn(&str) -> String) = match m2 {

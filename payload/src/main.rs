@@ -42,11 +42,11 @@ pub fn repo() -> (String, String) {
     (owner.to_lowercase(), name.to_string())
 }
 
-/// The boot files, ghcr.io/<owner>/ps5boot (boot.yml): at `tag`, else PSBOOT_BOOT_TAG at build time (a pull
+/// The boot files, ghcr.io/<owner>/psboot-ps5 (boot.yml): at `tag`, else PSBOOT_BOOT_TAG at build time (a pull
 /// request's), else latest.
-pub fn ps5boot(tag: Option<&str>) -> String {
+pub fn psboot_ps5(tag: Option<&str>) -> String {
     let tag = tag.unwrap_or(option_env!("PSBOOT_BOOT_TAG").filter(|t| !t.is_empty()).unwrap_or("latest"));
-    format!("ghcr.io/{}/ps5boot:{tag}", repo().0)
+    format!("ghcr.io/{}/psboot-ps5:{tag}", repo().0)
 }
 
 /// A file on the Pages site: PSBOOT_SITE (tests), else PSBOOT_SITE at build time (loader.yml's, a custom domain where

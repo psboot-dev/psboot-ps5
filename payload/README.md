@@ -5,7 +5,7 @@ A PS5 payload that installs Linux from an image list and starts it with psboot. 
 the PS5 browser, also at `http://<PS5>:8085/` on the LAN, where it needs the code in the address the page in
 the PS5 browser shows (`?token=`, also as a QR code; Advanced → Phones and PCs on the PS5 turns it off,
 `lan_token=0` in `/data/psboot.conf`). It reinstalls the USB drive from
-the image list's images, puts the boot files (this repository's `ghcr.io/<owner>/ps5boot`) for the M.2 SSD into
+the image list's images, puts the boot files (this repository's `ghcr.io/<owner>/psboot-ps5`) for the M.2 SSD into
 `/data/ps5-linux/`, edits `cmdline.txt`,
 and starts Linux with the built-in ps5-linux-loader. The payload finds the boot files (`psboot/uboot-shim` and
 `EFI/BOOT/BOOTX64.EFI`, else `bzImage` with `initrd.img`; on a USB drive, else in `data_dir`, or as

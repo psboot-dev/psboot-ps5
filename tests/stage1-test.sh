@@ -183,10 +183,10 @@ expect "the FAT on /boot/efi" \
 mount -o ro "$FATDEV" "$W/mnt"
 uuid="$(blkid -o value -s UUID "$LOOP")"
 want="$(printf 'UUID=%s\t%s\tc0ffee.0\tFedora Linux 44 (ostree:0)\nUUID=%s\t%s\tostree-1\tFedora Linux 44 (ostree:1)' "$uuid" "$LABEL" "$uuid" "$LABEL")"
-if grep -F -x -A1 "$(echo "$want" | head -n 1)" "$W/mnt/ps5boot-entries.txt" | diff -q - <(echo "$want") >/dev/null; then
+if grep -F -x -A1 "$(echo "$want" | head -n 1)" "$W/mnt/psboot-ps5-entries.txt" | diff -q - <(echo "$want") >/dev/null; then
     echo "ok   entries of the root on the FAT"
 else
-    echo "FAIL entries: $(cat "$W/mnt/ps5boot-entries.txt" 2>&1)"; fail=1
+    echo "FAIL entries: $(cat "$W/mnt/psboot-ps5-entries.txt" 2>&1)"; fail=1
 fi
 umount "$W/mnt"
 losetup -d "$FATDEV"

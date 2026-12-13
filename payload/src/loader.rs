@@ -24,7 +24,7 @@ pub enum Source {
 }
 
 /// What the patched loader reads after itself (payload/loader/handoff.patch): this header, the kernel, the initrd.
-const MAGIC: &[u8; 8] = b"PS5BOOT1";
+const MAGIC: &[u8; 8] = b"PSBPS5-1";
 const CMDLINE_MAX: usize = 2048;
 const KERNEL_MAX: usize = 64 << 20;
 const INITRD_MAX: usize = 512 << 20;

@@ -254,7 +254,7 @@ fn status(from_ps5: bool) -> Value {
     json!({
         "version": VERSION,
         "default_image": default_image,
-        "boot_repo": crate::ps5boot(Some("")).trim_end_matches(':').to_string(),
+        "boot_repo": crate::psboot_ps5(Some("")).trim_end_matches(':').to_string(),
         "ip": local_ip(),
         "lan_qr": lan.as_deref().filter(|_| on).and_then(crate::qr::svg),
         "lan": lan,
