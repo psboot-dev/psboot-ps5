@@ -11,9 +11,7 @@ pub mod usb;
 
 use ps5_platform::mounts::mount_points;
 use ps5_platform::root::INSTALLER;
-use ps5_platform::{
-    CMDLINE_TXT, DEFAULT_CMDLINE, PSBOOT_STUB, SHIM, UBOOT_SHIM, UKI, cmdline, dev_name, replace, write_boot_files,
-};
+use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, UBOOT_SHIM, cmdline, dev_name, replace, write_boot_files};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
@@ -123,24 +121,6 @@ pub fn me() -> std::path::PathBuf {
     std::env::current_exe().unwrap_or_else(|_| Path::new("/").join(INSTALLER))
 }
 
-/// The loader's kernel and the UKI it starts, so that the OS boots on UEFI: U-Boot (uboot-shim), and the kernel
-/// and stage-1 on psboot-stub.efi. Both are beside stage-1.
-pub fn built(kernel: &Path, stage1: &Path) -> Res<[Vec<u8>; 2]> {
-    let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
-    let (shim, stub) = (stage1.with_file_name(UBOOT_SHIM), stage1.with_file_name(PSBOOT_STUB));
-    if !(shim.is_file() && stub.is_file()) {
-        return Err(format!("{}: no {UBOOT_SHIM} and {PSBOOT_STUB} beside it", stage1.display()));
-    }
-    let (initrd, linux) = (read(stage1)?, read(kernel)?);
-    let version = ps5_platform::build_version().unwrap_or_default();
-    let mut parts = vec![(".initrd", &initrd[..]), (".linux", &linux[..])];
-    if !version.is_empty() {
-        parts.insert(0, (psboot_core::uki::VERSION, version.as_bytes()));
-    }
-    let uki = psboot_core::uki::build(&read(&stub)?, &parts).map_err(|e| format!("{}: {e}", stub.display()))?;
-    Ok([read(&shim)?, uki])
-}
-
 /// An image's psboot, [`ps5_platform::root::PSBOOT_EFI`] and uboot-shim beside it, into dir as the boot files.
 pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
@@ -148,31 +128,6 @@ pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
     if write_boot_files(dir, &shim, &uki).map_err(|e| format!("{}: {e}", dir.display()))? {
         File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
         log(&format!("{}: boot files from {}", dir.display(), efi.display()));
-    }
-    Ok(())
-}
-
-/// Writes [`built`] into dir ([`write_boot_files`]). With was, only when dir holds what that kernel and stage-1
-/// make, or already part of the new files: files put there by hand (a test build) stay.
-pub fn boot_files(dir: &Path, kernel: &Path, stage1: &Path, was: Option<(&Path, &Path)>) -> Res {
-    let new = built(kernel, stage1)?;
-    let have = [SHIM, UKI].map(|f| fs::read(dir.join(f)).ok());
-    if have.iter().zip(&new).all(|(h, n)| h.as_ref() == Some(n)) {
-        return Ok(());
-    }
-    if let Some((k, s)) = was {
-        // A deployment without U-Boot made neither.
-        let was = built(k, s).ok();
-        let ours =
-            |i: usize| have[i].as_ref().is_some_and(|h| *h == new[i] || was.as_ref().is_some_and(|w| *h == w[i]));
-        if !(ours(0) && ours(1)) {
-            log(&format!("{}: boot files not made from {}; left alone", dir.display(), s.display()));
-            return Ok(());
-        }
-    }
-    if write_boot_files(dir, &new[0], &new[1]).map_err(|e| format!("{}: {e}", dir.display()))? {
-        File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
-        log(&format!("{}: boot files from {}", dir.display(), stage1.display()));
     }
     Ok(())
 }

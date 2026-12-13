@@ -34,7 +34,7 @@ An image ships `psboot.efi` and `uboot-shim` in `/usr/lib/ps5boot/`, `ps5boot` i
 the next deployment's, and `psbootctl --graceful update /usr/lib/ps5boot/psboot.efi` at every boot puts a newer
 one on the ESP (or the USB drive's FAT), never an older one, as systemd-boot-update.service does.
 
-Beside `initrd.img`: `ps5boot`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and `psboot-stub.efi`. With the installer too:
+Beside `initrd.img`: `ps5boot`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` beside them.
 
 `ps5boot`'s `display-debug` feature, off by default, adds the display register dump and traces:

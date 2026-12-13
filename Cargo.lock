@@ -763,7 +763,6 @@ dependencies = [
  "libc",
  "ps5-platform",
  "ps5-registry",
- "psboot-core",
  "psboot-net",
  "serde_json",
  "standin",

@@ -1,9 +1,8 @@
 //! ps5-install: the M.2 SSD's partitions and an install onto them, and stage-1's installer (`auto`).
 use ps5_install::root::{self, Root};
-use ps5_install::{Res, auto, boot_files, config, log, m2, net, target};
+use ps5_install::{Res, auto, config, log, m2, net, target};
 use ps5_platform::root::M2_ROOT;
 use ps5_registry::{disk, find_layer};
-use std::path::Path;
 use std::process::{Command, exit};
 
 const USAGE: &str = "\
@@ -97,11 +96,6 @@ fn main() {
                 println!("{k}={v}");
             }
             Ok(())
-        }
-        ["boot-files", dir, kernel, stage1] => boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1), None),
-        ["boot-files", dir, kernel, stage1, was_kernel, was_stage1] => {
-            let was = Some((Path::new(was_kernel), Path::new(was_stage1)));
-            boot_files(Path::new(dir), Path::new(kernel), Path::new(stage1), was)
         }
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),

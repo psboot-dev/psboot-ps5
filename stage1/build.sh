@@ -1,8 +1,8 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
-# Beside <out.img>: ps5boot, psbootctl, ps5-modprobe.conf, uboot-shim and psboot-stub.efi. <install.img>: stage-1
-# with the installer (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the
-# settings name none.
+# Beside <out.img>: ps5boot, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
+# them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. <install.img>: stage-1 with the installer
+# (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 # In test/ beside them: the tests' ps5boot and ps5-install, built with the test-hooks feature.
 set -euo pipefail
 
@@ -32,9 +32,8 @@ else
     cmd+=(/kmod)
 fi
 
-# From the psboot that Cargo.lock pins: psboot-build, which packs stage-1, U-Boot
-# behind a bzImage header (with shim/, the PS5's part), and psboot-stub, from which the UKI U-Boot
-# starts is made.
+# From the psboot that Cargo.lock pins: psboot-build, which packs stage-1 and makes the UKI U-Boot starts,
+# U-Boot behind a bzImage header (with shim/, the PS5's part), and psboot-stub, the UKI's stub.
 # UBOOT_SHIM=<file> and PSBOOT_STUB=<file> take ones already built. STAGE1_CACHE=<dir> keeps
 # them (by psboot rev and shim/) and cargo's downloads and builds between runs.
 SHIM="$(mktemp -d)"
@@ -88,6 +87,5 @@ fi
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
     docker.io/library/alpine:3.25 \
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
-# Beside stage-1: U-Boot for the loader, and the stub for a UKI of the kernel and stage-1, which
-# U-Boot starts, so the OS gets UEFI.
-install -m 0644 "$SHIM/uboot-shim" "$SHIM/psboot-stub.efi" "$(dirname "$OUT")/"
+# Beside stage-1: U-Boot for the loader, which starts psboot.efi.
+install -m 0644 "$SHIM/uboot-shim" "$(dirname "$OUT")/"

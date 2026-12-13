@@ -132,6 +132,17 @@ done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 pack "$R" "$1"
 
+# psboot.efi, which U-Boot starts, so the OS gets UEFI: the kernel and stage-1 on psboot-stub, with the version
+# psbootctl update orders builds by, <ps5-platform's version>+<PS5BOOT_BUILD>.
+if [ -n "${M:-}" ] && [ -e "$M/vmlinuz" ]; then
+    v=""
+    if [ -n "${PS5BOOT_BUILD:-}" ]; then
+        id="$(cargo pkgid --quiet --locked --manifest-path /src/Cargo.toml -p ps5-platform)"
+        v=".psbver:${id##*[#@]}+$PS5BOOT_BUILD"
+    fi
+    "$PSBOOT_BUILD" uki /shim/psboot-stub.efi "$(dirname "$1")/psboot.efi" ${v:+"$v"} ".initrd:@$1" ".linux:@$M/vmlinuz"
+fi
+
 # psboot's psbootctl, which an OS's update unit runs with this psboot.efi.
 build psbootctl /shim/p/Cargo.toml
 install -m 0755 "$T/psbootctl" "$(dirname "$1")/"
