@@ -67,15 +67,17 @@ pub fn run(root: &str) -> Res {
     let (fs, backend) = (get(conf, "filesystem").unwrap_or(""), get(conf, "backend").unwrap_or(""));
     let mut r = Root::parse(fs, label, backend, get(conf, "runtime").map(String::from))?;
     if dry {
-        log("dryrun: the drive, image stores, the network and ghcr.io only; nothing is written");
+        log("dryrun: image stores, the network and ghcr.io only; nothing is written");
     } else if root != format!("LABEL={label}") && root != format!("PARTLABEL={}", dest.name()) {
         return Err(format!("psboot.root is {root}, not LABEL={label}; not installing"));
     }
     let image = get(conf, "image").ok_or("no image= in the installer settings")?;
     load_modules();
     // Nothing is written before the image and the runtime are known to be there: the drive found now, made ready in
-    // finish.
-    dest.find(image, &r)?;
+    // finish. A dry run looks at no drive.
+    if !dry {
+        dest.find(image, &r)?;
+    }
     r.look_in_stores(image, &dest.parts())?;
     let _ = fs::write(FROM, r.stored.image_from(image));
     // Read at Start Linux: newer than time= from when the payload wrote the settings.
