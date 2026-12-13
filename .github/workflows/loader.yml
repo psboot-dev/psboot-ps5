@@ -94,14 +94,21 @@ jobs:
           site="${site%/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
           deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
+          # Pages already has this payload: nothing to do, or only the page to deploy, with the payload as it is (a
+          # new build would be a new version to every PS5 that has it).
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
-             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + (.page_commit // "") + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $psha $SDK" ]; then
-            echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK" ]; then
+            if [ "$(jq -r '.page_commit // ""' <<<"$deployed")" = "$psha" ]; then
+              echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Only the page changed: the payload on Pages stays." >> "$GITHUB_STEP_SUMMARY"
+              echo "page_only=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Install the SDK and Rust
-        if: steps.v.outputs.skip != 'true'
+        if: steps.v.outputs.skip != 'true' && steps.v.outputs.page_only != 'true'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xxd libclang-dev >/dev/null
           (cd self/payload && rustup toolchain install)
@@ -115,7 +122,7 @@ jobs:
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
 
       - name: Build
-        if: steps.v.outputs.skip != 'true'
+        if: steps.v.outputs.skip != 'true' && steps.v.outputs.page_only != 'true'
         env:
           CATALOG: ${{ vars.CATALOG }}
           PR: ${{ github.event.number }}
@@ -135,10 +142,6 @@ jobs:
           PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_CATALOG="$CATALOG" PSBOOT_SITE="$SITE" \
             PSBOOT_BOOT_TAG="$boot_tag" self/payload/build.sh
           mkdir site
-          # The site's page: how to get started.
-          cp self/web/index.html site/index.html
-          cp self/payload/icon.png site/icon.png
-          cp self/shim/logo.svg self/web/psboot-log.woff2 site/
           # Versioned for the catalog (no stale CDN cache), fixed name for socat.
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
           rversioned="psboot_${RVERSION//+/_}.elf"
@@ -198,6 +201,29 @@ jobs:
                   payload_commit: $rc, payload_version: $rv, page_commit: $pc,
                   payload_source: ("psboot_" + ($rv | sub("\\+"; "_")) + "-source.tar.gz")}' > site/build-info.json
           cat site/payloads.json
+
+      - name: Keep the deployed payload
+        if: steps.v.outputs.page_only == 'true'
+        env:
+          SITE: ${{ steps.v.outputs.site }}
+          PSHA: ${{ steps.v.outputs.psha }}
+        run: |
+          mkdir site
+          curl -fsSL "$SITE/SHA256SUMS" -o site/SHA256SUMS
+          for f in payloads.json icons.json LICENSE $(awk '{print $2}' site/SHA256SUMS); do
+            curl -fsSL "$SITE/$f" -o "site/$f"
+          done
+          (cd site && sha256sum -c SHA256SUMS)
+          curl -fsSL "$SITE/build-info.json" | jq --arg pc "$PSHA" '.page_commit = $pc' > site/build-info.json
+          ls -l site
+
+      - name: Page
+        if: steps.v.outputs.skip != 'true'
+        run: |
+          # The site's page: how to get started.
+          cp self/web/index.html site/index.html
+          cp self/payload/icon.png site/icon.png
+          cp self/shim/logo.svg self/web/psboot-log.woff2 site/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.v.outputs.skip != 'true'
