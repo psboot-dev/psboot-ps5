@@ -111,25 +111,29 @@ The method contract, version 2, is what a list's method may rely on:
 
 ## Offline installs
 
-An image store is `psboot/images/` at the top of a FAT, exFAT or ext4 file system: `catalog.json`, a catalog as the
-image list has it, and beside it one OCI image layout (`oci-layout`, `index.json`, `blobs/sha256/`) for each image
-and runtime, by the manifest digest the catalog gives it; the directories' names do not matter. With the image and
-the list's runtime in a store, `ps5-install` (stage-1's `auto`, `install`, and `method convert`) installs without
-the network:
+An image store is `psboot/images/` at the top of a FAT, exFAT or ext4 file system, with an OCI image layout
+(`oci-layout`, `index.json`, `blobs/sha256/`) for each image and runtime in a directory of any name. Beside an image's
+`index.json` is `catalog.json`, the catalog as it was when the image was stored: what names the image by that
+digest, and the runtime that installs it; a runtime's layout has none. Images stored on different days are each
+found by their own catalog. With the image and its runtime in a store, `ps5-install` (stage-1's `auto`, `install`,
+and `method convert`) installs without the network:
 
-- It looks at every partition, and every whole disk without any, of the drives attached, but the M.2 SSD and the
-  partitions the install is about to write (a USB drive's `ps5root` and `ps5boot`); a data partition that stays is
-  looked at. Each FAT, exFAT or ext4 file system is mounted read-only, in the order of their names (`sda1`, `sda2`,
-  `sdb1`).
-- The image comes from the first store whose catalog gives its digest (by its reference or an alias of it; or the
-  digest it names itself) and that holds a layout of that digest. That store's catalog is the catalog: its runtime
-  replaces the settings', and comes from the first store, in the same order, with a layout of its digest.
+- It looks at every partition, and every whole disk without any, of the drives attached, but the M.2 SSD and what
+  the install is about to write (a USB drive's `ps5root` and `ps5boot`, all of a drive it erases); a data partition
+  that stays is looked at. Each FAT, exFAT or ext4 file system is mounted read-only, in the order of their names
+  (`sda1`, `sda2`, `sdb1`).
+- The image comes from the first layout, stores in that order and a store's layouts by name, whose `index.json`
+  holds the digest the image names itself (`…@sha256:…`) or the digest its own `catalog.json` gives the image (by its
+  reference or an alias). The runtime is the one that catalog names (the settings' for a layout without one), from
+  the first layout in any store that holds its digest. A `catalog.json` that cannot be read leaves its layout out,
+  with one line in the log.
 - Every blob of both is read and checked against its digest and size before the root is written; a bad copy
   stops the install with the blob's name. The image's layout is bind-mounted read-only into the runtime for the method
   (`--source`), and the runtime is unpacked from its own layout.
 - What no store has comes from its registry, which takes the network. Without one and with something missing,
-  `auto` stops and says how to store it. The log and the progress page say where the
-  image comes from: from the image store on `/dev/sdb1`, or from `ghcr.io`.
+  `auto` stops and says how to store it. `auto` writes nothing (a blank USB drive is not partitioned, the M.2 SSD not
+  erased) before the image and the runtime are found. The log and the progress page say where the image comes from:
+  from the image store on `/dev/sdb1`, or from `ghcr.io`.
 
 A store is trusted as much as the drive it is on: the digests are checked, there are no signatures to check.
 
@@ -140,19 +144,21 @@ Three ways to fill one, each storing the image and the runtime by the digests th
   or exFAT, so the page keeps to FAT's 4 GiB a file.
 - In Linux, with the network: `sudo ps5-install store IMAGE --to /dev/sdb1` (a partition, or the directory one is
   mounted on), IMAGE a reference, an alias of one or a name the catalog has (`bazzite`). It checks that every file
-  fits the file system before it downloads, shows the total, leaves a layout it holds already as it is, and replaces
-  an older `catalog.json`; layouts the new catalog no longer names stay, and it says so. It refuses the M.2 SSD and
-  the drive the running system is on.
-- On a PC with skopeo, the drive mounted on `/mnt/usb`: the catalog, then the image's `image` and `digest` and the
-  list's `runtime` (which names its digest) from its `ps5` list, each copied into a directory of its own:
+  fits the file system and that there is room for what it downloads, before it downloads; a layout that holds the
+  image as this catalog names it is left as it is (one without a `catalog.json` gets it). Storing an image again
+  after it changed downloads only the layers that changed: the rest move over from the earlier copy, which is then
+  removed, and so is a `runtime-…` layout no stored catalog names any more; directories of other names stay. It
+  refuses the M.2 SSD and the drive the running system is on.
+- On a PC with skopeo, the drive mounted on `/mnt/usb`: for the image, its `image` (without the tag) and `digest`
+  from the catalog's `ps5` list, into a directory NAME of its own, then the catalog beside it:
 
   ```sh
-  mkdir -p /mnt/usb/psboot/images
-  curl -fo /mnt/usb/psboot/images/catalog.json https://images.psboot.dev/catalog.json
   skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
+  curl -fo /mnt/usb/psboot/images/NAME/catalog.json https://images.psboot.dev/catalog.json
   ```
 
-  `IMAGE@DIGEST` without its tag, as `ghcr.io/OWNER/ps5-bazzite@sha256:…`; the runtime as the catalog names it.
+  and the list's `runtime` (which names its digest) the same way into a directory of its own, without a catalog:
+  `skopeo copy --preserve-digests docker://RUNTIME oci:/mnt/usb/psboot/images/runtime`.
 
 ## psboot's version
 

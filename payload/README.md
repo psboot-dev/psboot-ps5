@@ -25,18 +25,20 @@ digest, gets one line saying so. Other platforms' lists sit beside it.
 
 "Download to the USB drive for an offline install" stores the picked image and the list's runtime, by those digests,
 in `psboot/images/` on a USB drive PS5 OS has mounted (`/mnt/usb0` to `/mnt/usb3`, not the one with psboot's boot
-files), with the catalog it read: an image store, which the installer installs from without the network (the
-repository's README, Offline installs). PS5 OS does not say whether the drive is FAT or exFAT, so a file over 4 GiB is
-refused before anything is downloaded. The store is trusted as much as the USB drive: digests are checked, there are
-no signatures.
+files), the catalog it read beside the image: an image store, which the installer installs from without the network
+(the repository's README, Offline installs). Downloading an image again replaces its earlier copy and fetches only
+the layers that changed. PS5 OS does not say whether the drive is FAT or exFAT, so a file over 4 GiB is refused
+before anything is downloaded. The store is trusted as much as the USB drive: digests are checked, there are no
+signatures.
 The same store comes from `sudo ps5-install store IMAGE --to /dev/sdb1` in Linux, or from a PC with skopeo, the drive
-mounted on `/mnt/usb`, IMAGE@DIGEST the image's from the catalog's `ps5` list, and again for its `runtime`:
+mounted on `/mnt/usb`, IMAGE@DIGEST the image's from the catalog's `ps5` list, NAME a directory of its own:
 
 ```sh
-mkdir -p /mnt/usb/psboot/images
-curl -fo /mnt/usb/psboot/images/catalog.json https://images.psboot.dev/catalog.json
 skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
+curl -fo /mnt/usb/psboot/images/NAME/catalog.json https://images.psboot.dev/catalog.json
 ```
+
+and the list's `runtime` copied the same way into a directory of its own, without a catalog.
 
 Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory),
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`), `usb_data_gib=` (a data partition, exFAT, at the end of a USB
