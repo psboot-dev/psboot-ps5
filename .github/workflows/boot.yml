@@ -1,9 +1,9 @@
 name: boot
 
 # psboot's PS5 kernel (ps5boot-kernel, built when kernel/ changes) and ps5boot: the boot files a payload puts
-# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with ps5boot, ps5-install, psbootctl, the
+# on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
 # PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar). Under the tag
-# test-<tag>: what an image list's install tests run (ps5-install with test-hooks, ps5boot's unit tests).
+# test-<tag>: what an image list's install tests run (ps5-install with test-hooks, psboot-ps5's unit tests).
 
 on:
   push:
@@ -83,11 +83,11 @@ jobs:
             bash stage1/build.sh out/initrd.img out/install.img "work/kmod/lib/modules/$kver"
           sudo cp "work/kmod/lib/modules/$kver/vmlinuz" out/bzImage
           ls -l out
-      - name: ps5boot's unit tests, for the test tag
+      - name: psboot-ps5's unit tests, for the test tag
         run: |
-          tests="$(cargo test --quiet --locked -p ps5boot --no-run --message-format=json |
-            jq -r 'select(.profile.test and .executable != null and .target.name == "ps5boot") | .executable')"
-          sudo install -m 0755 "$tests" out/test/ps5boot-tests
+          tests="$(cargo test --quiet --locked -p psboot-ps5 --no-run --message-format=json |
+            jq -r 'select(.profile.test and .executable != null and .target.name == "psboot-ps5") | .executable')"
+          sudo install -m 0755 "$tests" out/test/psboot-ps5-tests
       - name: Push
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
@@ -105,14 +105,14 @@ jobs:
           cd out
           for t in $tags; do
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
-              ps5boot ps5-install psbootctl ps5-modprobe.conf rootfs.tar
+              psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar
             sudo podman artifact push "$image:$t"
             # In ps5boot's package, so as public as it is.
-            sudo podman artifact add "$image:test-$t" test/ps5-install test/ps5boot-tests
+            sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
             sudo podman artifact push "$image:test-$t"
           done
       - name: Stage-1 with a stub kexec
-        run: sudo bash tests/stage1-test.sh out/initrd.img out/test/ps5boot
+        run: sudo bash tests/stage1-test.sh out/initrd.img out/test/psboot-ps5
       - name: What the installer carries runs
         env:
           # An image whose disk image is on a registry, for the installer's dry run.

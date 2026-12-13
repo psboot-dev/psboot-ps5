@@ -17,8 +17,8 @@ use std::sync::OnceLock;
 const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 
 /// Where the root is mounted when the entries came from another file system (composefs: the ESP).
-const ROOT: &str = "/run/ps5boot-root";
-const ROOT_C: &std::ffi::CStr = c"/run/ps5boot-root";
+const ROOT: &str = "/run/psboot-ps5-root";
+const ROOT_C: &std::ffi::CStr = c"/run/psboot-ps5-root";
 /// The handed pairings, which the image's ps5-bt-sync-stage1.service imports into BlueZ.
 pub const KEPT_PAIRINGS: &str = "lib/ps5boot/ps5-bt-sync.json";
 /// An older stage-1's copy of the handed connection.json, with the Wi-Fi passphrases.
@@ -99,7 +99,7 @@ fn keep_from(var: Option<&Path>, what: &str, from: impl io::Read, to: &str, mode
 }
 
 fn is_pro() -> bool {
-    let dir = crate::test_hook("PS5BOOT_PCI").unwrap_or_else(|| pci::DEVICES.into());
+    let dir = crate::test_hook("PSBOOT_PS5_PCI").unwrap_or_else(|| pci::DEVICES.into());
     pci::find(dir, |d| pci::is(d, pci::AMD, &pci::VIOLA)).is_some()
 }
 
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn var_as_before() {
-        let t = std::env::temp_dir().join(format!("ps5boot-var-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("psboot-ps5-var-{}", std::process::id()));
         let (ostree, cfs, other) = (t.join("ostree"), t.join("cfs"), t.join("other"));
         for d in ["ostree/deploy/default/var", "ostree/deploy/fedora/var", "ostree/boot.1/fedora/cd/0"] {
             fs::create_dir_all(ostree.join(d)).unwrap();
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn copy_stays_in_var() {
-        let t = std::env::temp_dir().join(format!("ps5boot-copy-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("psboot-ps5-copy-{}", std::process::id()));
         let (var, out) = (t.join("var"), t.join("out"));
         fs::create_dir_all(var.join("lib")).unwrap();
         fs::create_dir_all(&out).unwrap();
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn viola_in_front() {
-        let t = std::env::temp_dir().join(format!("ps5boot-viola-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("psboot-ps5-viola-{}", std::process::id()));
         let (fw, initrd) = viola_dir(&t);
         viola_initrd(&fw, &initrd, &t.join("out")).unwrap();
         let got = fs::read(t.join("out")).unwrap();
@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn only_the_pairings_are_kept() {
-        let var = std::env::temp_dir().join(format!("ps5boot-pairings-{}", std::process::id()));
+        let var = std::env::temp_dir().join(format!("psboot-ps5-pairings-{}", std::process::id()));
         fs::create_dir_all(var.join("lib/ps5boot")).unwrap();
         fs::write(var.join(OLD_CONNECTION), HANDED).unwrap();
         keep_pairings(Some(&var), Some(HANDED.as_bytes()));
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn old_networks_removed_only_in_var() {
-        let t = std::env::temp_dir().join(format!("ps5boot-forget-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("psboot-ps5-forget-{}", std::process::id()));
         let (var, out) = (t.join("var"), t.join("out"));
         fs::create_dir_all(var.join("lib")).unwrap();
         fs::create_dir_all(&out).unwrap();

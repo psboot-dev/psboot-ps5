@@ -1,4 +1,4 @@
-# Boot counting learns this deployment is good: `ps5boot load` gives it no tries again. After psboot-bless.service
+# Boot counting learns this deployment is good: `psboot-ps5 load` gives it no tries again. After psboot-bless.service
 # took the counter off, and not when that failed; also on a boot that was not counted (no psboot.counted=, which
 # psboot-bless.service is skipped without). No default dependencies, as systemd-bless-boot: multi-user.target
 # would otherwise wait for it, and so for boot-complete.target, which comes after it.
@@ -13,7 +13,7 @@ Before=shutdown.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/libexec/ps5/ps5boot blessed
+ExecStart=/usr/libexec/ps5/psboot-ps5 blessed
 
 [Install]
 WantedBy=multi-user.target

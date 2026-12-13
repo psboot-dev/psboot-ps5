@@ -1,4 +1,4 @@
-//! Boot counting, as systemd-boot does it, for a deployment not blessed yet: `ps5boot load` gives its entry tries
+//! Boot counting, as systemd-boot does it, for a deployment not blessed yet: `psboot-ps5 load` gives its entry tries
 //! (`x+3.conf`), psboot takes one off at each boot (`x+2-1.conf`) and boots another entry first once none are
 //! left, and `psbootctl bless good` (psboot-bless.service), after boot-complete.target, takes the counter off.
 //! systemd-bless-boot can't: it leaves kexec boots alone, and ostree's entries are on the root, not an ESP.
@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TRIES: u32 = 3;
-/// Where `ps5boot load` binds an entries directory whose mount is read-only.
-const ENTRIES: &str = "/run/ps5boot-entries";
+/// Where `psboot-ps5 load` binds an entries directory whose mount is read-only.
+const ENTRIES: &str = "/run/psboot-ps5-entries";
 /// psboot's unit that takes the counter off.
 const BLESS_UNIT: &str = "usr/lib/systemd/system/psboot-bless.service";
 /// The deployments that had a good boot as the default entry, the latest last.
@@ -168,7 +168,7 @@ fn with(list: Vec<String>, me: &str, there: impl Fn(&str) -> bool) -> String {
     list.join("\n") + "\n"
 }
 
-/// `ps5boot blessed`, after psboot-bless.service took the counter off (or found none to take): this deployment
+/// `psboot-ps5 blessed`, after psboot-bless.service took the counter off (or found none to take): this deployment
 /// joins [`BLESSED`] when it is the default entry's (not one picked in the menu while another is).
 pub fn bless() -> Result<(), String> {
     let Some((Some(me), true)) = next::default_entry().map(|(d, running)| (d.id(), running)) else {
@@ -189,7 +189,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn tmp(name: &str) -> PathBuf {
-        let t = std::env::temp_dir().join(format!("ps5boot-{name}-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("psboot-ps5-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();
         t
@@ -280,10 +280,10 @@ mod tests {
         fs::remove_dir_all(&t).unwrap();
     }
 
-    /// The disk tests/bootc-test.sh installed with the ostree backend, mounted at $PS5BOOT_INSTALLED as ostree
+    /// The disk tests/bootc-test.sh installed with the ostree backend, mounted at $PSBOOT_PS5_INSTALLED as ostree
     /// mounts /sysroot (read-only).
     fn installed() -> Option<PathBuf> {
-        std::env::var_os("PS5BOOT_INSTALLED").map(PathBuf::from)
+        std::env::var_os("PSBOOT_PS5_INSTALLED").map(PathBuf::from)
     }
 
     fn one<T>(mut all: Vec<T>) -> T {
@@ -309,10 +309,13 @@ mod tests {
         let t = tmp("counts");
         let blessed = ["default/ab.0".to_string()];
         assert!(!counts(Some("default/cd.0"), &blessed, &t), "an image without the unit");
-        let old = t.join("usr/lib/systemd/system/ps5boot-bless.service");
+        let old = t.join("usr/lib/systemd/system/psboot-ps5-bless.service");
         fs::create_dir_all(old.parent().unwrap()).unwrap();
         fs::write(&old, "").unwrap();
-        assert!(!counts(Some("default/cd.0"), &blessed, &t), "one with ps5boot's own unit from before psbootctl's");
+        assert!(
+            !counts(Some("default/cd.0"), &blessed, &t),
+            "one with the psboot-ps5 command's own unit from before psbootctl's"
+        );
         fs::create_dir_all(t.join(BLESS_UNIT).parent().unwrap()).unwrap();
         fs::write(t.join(BLESS_UNIT), "").unwrap();
         assert!(counts(Some("default/cd.0"), &blessed, &t));

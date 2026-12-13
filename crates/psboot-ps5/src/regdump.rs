@@ -1,6 +1,6 @@
 //! The GPU's display registers as `<block> <dword offset> <value>` lines, read through
 //! BAR5: the DCN 2.0.1 blocks of a picture and MMHUB's apertures. For the picture U-Boot is to show
-//! (`ps5boot dump-display <file>` in the OS; stage-1 takes them before amdgpu loads with
+//! (`psboot-ps5 dump-display <file>` in the OS; stage-1 takes them before amdgpu loads with
 //! psboot.ps5.dump_display=1). Only registers Linux names: reading others has powered the PS5 off.
 //! Each block is synced to the file, so a dump that stops shows the block it stopped in.
 use ps5_platform::pci;

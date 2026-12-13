@@ -3,7 +3,7 @@
 Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no
 WantsMountsFor=/boot/efi /boot /sysroot
-# Stopped before psboot's saver of the EFI variables, which then writes them as `ps5boot load` left them.
+# Stopped before psboot's saver of the EFI variables, which then writes them as `psboot-ps5 load` left them.
 After=local-fs.target psboot-efivars.service
 # Stopped after them: the next deployment's entry is there then, to get its tries.
 Before=shutdown.target ostree-finalize-staged.service bootc-finalize-staged.service
@@ -13,7 +13,7 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/true
-ExecStop=/usr/libexec/ps5/ps5boot load
+ExecStop=/usr/libexec/ps5/psboot-ps5 load
 
 [Install]
 WantedBy=multi-user.target

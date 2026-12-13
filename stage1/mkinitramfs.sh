@@ -49,14 +49,14 @@ build_test() { # <binary>
     install -D -m 0755 "$T/$1" "$TEST/$1"
 }
 TEST="$(dirname "$1")/test"
-build ps5boot
-PS5BOOT="$(dirname "$1")/ps5boot"
-install -m 0755 "$T/ps5boot" "$PS5BOOT"
-build_test ps5boot
+build psboot-ps5
+PSBOOT_PS5="$(dirname "$1")/psboot-ps5"
+install -m 0755 "$T/psboot-ps5" "$PSBOOT_PS5"
+build_test psboot-ps5
 # psboot's, for the rev Cargo.lock pins (build.sh's): it packs the initramfs.
 PSBOOT_BUILD=/shim/psboot-build
 
-# What goes in besides busybox, ps5boot (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
+# What goes in besides busybox, psboot-ps5 (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
 # with which psboot gives the OS UEFI (psboot.uefi=0: not), and its keymaps.
 R="$(mktemp -d)"
 mkdir -p "$R/modules"
@@ -66,7 +66,7 @@ pack() { # <root> <out>
     : > "$sets/base/set"
     cp -a "$1" "$sets/base/files"
     SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
-        UBOOT_SHIM=/shim/uboot-shim "$PSBOOT_BUILD" "$PS5BOOT" "$tree" "$o" | grep -v "^base\|: 0 modules"
+        UBOOT_SHIM=/shim/uboot-shim "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | grep -v "^base\|: 0 modules"
     mv "$o/stage1.initrd" "$2"
     rm -rf "$sets" "$o" "$tree"
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"
@@ -132,12 +132,12 @@ done
 pack "$R" "$1"
 
 # psboot.efi, which U-Boot starts, so the OS gets UEFI: the kernel and stage-1 on psboot-stub, with the version
-# psbootctl update orders builds by, <ps5-platform's version>+<PS5BOOT_BUILD>.
+# psbootctl update orders builds by, <ps5-platform's version>+<PSBOOT_PS5_BUILD>.
 if [ -n "${M:-}" ] && [ -e "$M/vmlinuz" ]; then
     v=""
-    if [ -n "${PS5BOOT_BUILD:-}" ]; then
+    if [ -n "${PSBOOT_PS5_BUILD:-}" ]; then
         id="$(cargo pkgid --quiet --locked --manifest-path /src/Cargo.toml -p ps5-platform)"
-        v=".psbver:${id##*[#@]}+$PS5BOOT_BUILD"
+        v=".psbver:${id##*[#@]}+$PSBOOT_PS5_BUILD"
     fi
     "$PSBOOT_BUILD" uki /shim/psboot-stub.efi "$(dirname "$1")/psboot.efi" ${v:+"$v"} ".initrd:@$1" ".linux:@$M/vmlinuz"
 fi

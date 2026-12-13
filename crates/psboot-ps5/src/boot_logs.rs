@@ -90,7 +90,7 @@ mod tests {
 
     #[test]
     fn a_kept_log_readable_by_all_is_kept_again() {
-        let d = std::env::temp_dir().join(format!("ps5boot-logs-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-ps5-logs-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let (tmp, kept) = (d.join("tmp"), d.join("kept"));
         fs::write(&tmp, "log").unwrap();

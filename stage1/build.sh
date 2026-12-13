@@ -1,10 +1,10 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
-# Beside <out.img>: ps5boot, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
+# Beside <out.img>: psboot-ps5, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
 # them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. <install.img>: stage-1 with the installer
 # (ps5-install, beside it too); PS5_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 # With <install.img> and psboot.efi: rootfs.tar, what an OS image takes from here (stage1/rootfs.sh).
-# In test/ beside them: the tests' ps5boot and ps5-install, built with the test-hooks feature.
+# In test/ beside them: the tests' psboot-ps5 and ps5-install, built with the test-hooks feature.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -101,11 +101,11 @@ else
     fi
 fi
 args+=(-v "$SHIM:/shim:ro")
-# Which stage-1 this is, for ps5boot: one started from /data boots a newer one on the M.2 SSD's ESP.
+# Which stage-1 this is, for psboot-ps5: one started from /data boots a newer one on the M.2 SSD's ESP.
 # nightly.<commit's UTC time>-g<commit>: a shallow checkout has no commit count.
 if build="$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M%S --format=nightly.%cd-g%h 2>/dev/null)"; then
     git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null || build="$build-dirty"
-    args+=(-e "PS5BOOT_BUILD=$build")
+    args+=(-e "PSBOOT_PS5_BUILD=$build")
 fi
 
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \

@@ -9,7 +9,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const MNT: &str = "/run/ps5boot-next";
+const MNT: &str = "/run/psboot-ps5-next";
 const DEPLOY: &str = "/sysroot/ostree/deploy";
 const IMAGES: &str = "/sysroot/composefs/images";
 
@@ -22,7 +22,7 @@ pub enum Deployment {
 }
 
 impl Deployment {
-    /// Its name in ps5boot's state: `<stateroot>/<checksum>.<serial>`, or the digest.
+    /// Its name in psboot-ps5's state: `<stateroot>/<checksum>.<serial>`, or the digest.
     pub fn id(&self) -> Option<String> {
         match self {
             Deployment::Ostree(p) => {
@@ -209,7 +209,7 @@ mod tests {
 
     #[test]
     fn default_entry() {
-        let t = std::env::temp_dir().join(format!("ps5boot-next-{}", std::process::id()));
+        let t = std::env::temp_dir().join(format!("psboot-ps5-next-{}", std::process::id()));
         let _ = fs::remove_dir_all(&t);
         let (dir, sysroot) = (t.join("boot/loader/entries"), t.join("sysroot"));
         let (old, new) = (sysroot.join("ostree/deploy/d/deploy/a.0"), sysroot.join("ostree/deploy/d/deploy/b.0"));

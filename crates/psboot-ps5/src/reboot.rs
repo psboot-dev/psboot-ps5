@@ -1,4 +1,4 @@
-//! `ps5boot load`, before a reboot: the kernel it kexecs into.
+//! `psboot-ps5 load`, before a reboot: the kernel it kexecs into.
 use crate::firmware::{KEPT_PAIRINGS, bt_sync, in_front};
 use crate::{count, next};
 use ps5_platform::boot_files;
@@ -140,7 +140,7 @@ pub fn load() -> Result<(), String> {
         args = with_param(&args, &format!("menu={}", u64::MAX)).unwrap_or(args);
     }
     let kept = Path::new("/var").join(KEPT_PAIRINGS);
-    let joined = Path::new("/run/ps5boot-initrd.img");
+    let joined = Path::new("/run/psboot-ps5-initrd.img");
     let loaded = kexec::load(&kernel, &with_pairings(&initrd, &kept, joined), &args);
     // The kernel has its copy: the link keys stay in no other file.
     let _ = fs::remove_file(joined);
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn firmware_setup_asked() {
-        let d = std::env::temp_dir().join(format!("ps5boot-efivars-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-ps5-efivars-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let var = d.join(format!("OsIndications-{}", efivar::GLOBAL));
         let value = |n: u64| [&efivar::NV_BS_RT.to_le_bytes()[..], &n.to_le_bytes()].concat();
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn pairings_in_front() {
-        let d = std::env::temp_dir().join(format!("ps5boot-reboot-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("psboot-ps5-reboot-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let (initrd, kept, out) = (d.join("initrd.img"), d.join("ps5-bt-sync.json"), d.join("out.img"));
         fs::write(&initrd, b"MZ rest").unwrap();

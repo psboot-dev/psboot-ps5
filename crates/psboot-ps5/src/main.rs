@@ -1,4 +1,4 @@
-//! PS5 stage-1: psboot with what the PS5 needs (README). `ps5boot load`
+//! PS5 stage-1: psboot with what the PS5 needs (README). `psboot-ps5 load`
 //! loads it for warm reboots.
 use ps5_platform::cmdline;
 use psboot::disk::Root;
@@ -23,7 +23,7 @@ mod regdump;
 #[cfg(feature = "display-debug")]
 mod regtrace;
 
-const PREFIX: &str = "ps5boot";
+const PREFIX: &str = "psboot-ps5";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
 const PAD: &str = "\
 id 054c:*
@@ -90,7 +90,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "display-debug")]
         Some("dump-display") => {
-            let Some(to) = std::env::args().nth(2) else { fail("usage: ps5boot dump-display <file>") };
+            let Some(to) = std::env::args().nth(2) else { fail("usage: psboot-ps5 dump-display <file>") };
             return regdump::dump(Path::new(&to)).unwrap_or_else(|e| fail(format!("dump-display: {e}")));
         }
         Some("load") => return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec"))),

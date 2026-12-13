@@ -1,5 +1,5 @@
 # What display-replay.txt's 3840x2160 60 Hz becomes in other modes, from amdgpu setting each mode on the same
-# TV (ps5boot's psboot.ps5.trace_modes=1). psboot.ps5.shim_mode=<mode> picks one; a line is <mode> <op> <fields>:
+# TV (the psboot-ps5 command's psboot.ps5.trace_modes=1). psboot.ps5.shim_mode=<mode> picks one; a line is <mode> <op> <fields>:
 #   m <width> <height> <Hz> <VIC> <kHz>  the mode, as the TV's EDID lists it, and its pixel clock
 #   w <reg> <value>   in place of the data's last write to reg
 #   i <message>       in place of its `video` messages in turn (the bridge's video and output settings)

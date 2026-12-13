@@ -1,7 +1,7 @@
 #!/bin/bash
-# The initramfs' init (psboot-build's) and ps5boot (/bin/psboot) in an Alpine container with a stub
+# The initramfs' init (psboot-build's) and psboot-ps5 (/bin/psboot) in an Alpine container with a stub
 # kexec (no CAP_SYS_BOOT).
-# Usage: sudo tests/stage1-test.sh <initrd.img from stage1/build.sh> <test/ps5boot beside it>
+# Usage: sudo tests/stage1-test.sh <initrd.img from stage1/build.sh> <test/psboot-ps5 beside it>
 set -euo pipefail
 
 PODMAN="${PODMAN:-podman}"
@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 mkdir -p "$W/initrd"
 zstd -q -d -c "$1" | (cd "$W/initrd" && cpio -id --quiet init)
-# Its ps5boot, built with the environment hooks the tests use (PS5BOOT_PCI).
+# Its psboot-ps5, built with the environment hooks the tests use (PSBOOT_PS5_PCI).
 install -D -m 0755 "$2" "$W/initrd/bin/psboot"
 
 # ostree layout with /boot on the root filesystem. Two deployments: the
@@ -40,7 +40,7 @@ ln -s loader.1 "$B/loader"
 # The default entry's ostree= link to its deployment, as ostree makes it.
 mkdir -p "$W/mnt/ostree/boot.1/default/new" "$W/mnt/ostree/deploy/default/deploy/c0ffee.0"
 ln -s ../../../deploy/default/deploy/c0ffee.0 "$W/mnt/ostree/boot.1/default/new/0"
-# An ostree deployment: ps5boot keeps files only in its /var.
+# An ostree deployment: psboot-ps5 keeps files only in its /var.
 mkdir -p "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5boot"
 touch "$W/mnt/ostree/deploy/default/deploy/c0ffee.0/usr/lib/ps5boot/psboot.efi"
 for d in new old; do
@@ -77,10 +77,10 @@ done
 EOF
 chmod +x "$W/kexec"
 
-# One pass: the shell gets no input here, and its end would start ps5boot again. What it prints stays on
+# One pass: the shell gets no input here, and its end would start psboot-ps5 again. What it prints stays on
 # stdout, for init.log, instead of going to the console. With cttyhack (the container's busybox may have it)
 # the shell would wait on the host's console: it runs nothing instead. No securityfs: it would show the host
-# kernel's lockdown, under which ps5boot does not use the stub kexec.
+# kernel's lockdown, under which psboot-ps5 does not use the stub kexec.
 sed -e "s/^while :; do\$/for _ in 1; do/" -e 's|<>"$tty" >&0 2>&1$|</dev/null|' \
     -e 's|setsid cttyhack sh$|setsid cttyhack sh -c :|' -e '/^exec <\/dev\/console >\/dev\/console 2>&1$/d' \
     -e '/^mount -t securityfs /d' "$W/initrd/init" > "$W/init"
@@ -243,7 +243,7 @@ check_viola() { # <name>
     fi
 }
 rm -f "$W/initrd.list"
-run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PS5BOOT_PCI=/out/pci-13da "${viola[@]}"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PSBOOT_PS5_PCI=/out/pci-13da "${viola[@]}"
 expect "Pro: boots the combined initramfs" "--initrd=/initrd.img"
 check_viola "Pro"
 mount -o ro "$LOOP" "$W/mnt"
@@ -254,10 +254,10 @@ else
 fi
 umount "$W/mnt"
 rm -f "$W/initrd.list"
-run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PS5BOOT_PCI=/out/pci-13da
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PSBOOT_PS5_PCI=/out/pci-13da
 check_viola "Pro without it in the initramfs (warm reboot), from /var"
 rm -f "$W/initrd.list"
-run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PS5BOOT_PCI=/out/pci-13c0 "${viola[@]}"
+run "psboot.root=LABEL=$LABEL psboot.wait=3" -e PSBOOT_PS5_PCI=/out/pci-13c0 "${viola[@]}"
 expect "not a Pro: deployment's initramfs as it is" "--initrd=/mnt/boot/ostree/default-new/initramfs-7.3.3.img"
 
 # The IW620 Wi-Fi firmware the loader put into the initramfs (from
@@ -393,7 +393,7 @@ else
     echo "ok   no installer without /ps5-install.conf"
 fi
 
-# ps5boot load, before a reboot: the FAT's files, cmdline.txt on one line;
+# psboot-ps5 load, before a reboot: the FAT's files, cmdline.txt on one line;
 # without a FAT, nothing here to load.
 mkdir -p "$W/efi/EFI/BOOT"
 echo k > "$W/efi/bzImage"
@@ -404,8 +404,8 @@ printf 'a=1  b\r\nc\n' > "$W/efi/cmdline.txt"
 load() { # [podman args]
     rm -f "$W/kexec.log"
     "$PODMAN" run --rm --platform linux/amd64 -e PSBOOT_KEXEC=/bin/kexec "$@" \
-        -v "$W/initrd/bin/psboot:/bin/ps5boot:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
-        docker.io/library/alpine:3.25 /bin/ps5boot load
+        -v "$W/initrd/bin/psboot:/bin/psboot-ps5:ro" -v "$W/kexec:/bin/kexec:ro" -v "$W:/out" \
+        docker.io/library/alpine:3.25 /bin/psboot-ps5 load
 }
 load -v "$W/efi:/boot/efi:ro"
 expect "load: the FAT's U-Boot, UKI and arguments" \
