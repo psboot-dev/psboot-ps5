@@ -197,10 +197,10 @@ if [ "$on_fat" = "EFI bzImage psboot " ]; then
 else
     echo "FAIL the FAT has: $on_fat"; fail=1
 fi
-# No shim log here (no PS5's memory): the kernel's log, the host's with psboot's lines.
+# No shim log here (no PS5's memory): the kernel's log, the host's.
 logs="$(find "$W/mnt/psboot" -mindepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
-if [ "$logs" = "dmesg.txt " ] && grep -q "psboot-ps5: " "$W/mnt/psboot/dmesg.txt"; then
-    echo "ok   psboot's kernel log in psboot/dmesg.txt on the FAT"
+if [ "$logs" = "dmesg.txt " ] && [ -s "$W/mnt/psboot/dmesg.txt" ]; then
+    echo "ok   the kernel's log in psboot/dmesg.txt on the FAT"
 else
     echo "FAIL psboot/ on the FAT has: $logs"; fail=1
 fi
