@@ -23,9 +23,10 @@ use uboot_shim::{bda, bp, rd, si, wr};
 // logo.bmp, an 8-bit BMP, RLE8 or not, a quarter of a 4K screen's height (logo.rs): `rsvg-convert -h 739 -b
 // black logo.svg | convert - -trim +repage -dither None -colors 128 -compress RLE BMP3:logo.bmp`. bgrt.svg is psboot
 // as psboot.dev's title draws it, Terminus Bold 10x18's 'p' 's' 'b' 'o' 'o' 't' (psboot's
-// crates/psboot-ui/fonts/terminus/ter-u18b.bin) side by side, cropped, a pixel a unit square. bgrt.bmp, 27% of a 4K
-// screen's width, has 18 pixels to each, so they stay whole at 1080p and 720p too: `rsvg-convert -w 1026 bgrt.svg
-// | convert - -background black -flatten -type Palette -compress RLE BMP3:bgrt.bmp`.
+// crates/psboot-ui/fonts/terminus/ter-u18b.bin) side by side, cropped, a pixel a unit square, "ps" in the logo's
+// amber (psboot.dev's #fbbf24) and "boot" white. bgrt.bmp, 27% of a 4K screen's width, has 18 pixels to each, so
+// they stay whole at 1080p and 720p too: `rsvg-convert -w 1026 bgrt.svg | convert - -background black -flatten
+// -type Palette -compress RLE BMP3:bgrt.bmp`.
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;

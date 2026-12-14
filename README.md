@@ -196,7 +196,7 @@ The boot logo (`shim/logo.svg`) is [psboot](https://github.com/psboot-dev/psboot
 Tux is Larry Ewing's, drawn in vector by Garrett LeSage ([garrett/Tux](https://github.com/garrett/Tux), CC0). The
 BGRT's picture (`shim/bgrt.svg`) is the word psboot as psboot.dev's title draws it, in
 [Terminus Font](https://terminus-font.sourceforge.net/) Bold (SIL OFL 1.1), psboot's 10x18 `ter-u18b`, its pixels
-as squares.
+as squares, "ps" in the logo's amber.
 
 ## License
 
