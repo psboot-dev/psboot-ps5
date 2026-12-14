@@ -166,8 +166,8 @@ expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinu
 expect "other args appended once, root/rw/init/-- dropped, quiet after -- kept" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 quiet systemd.unit=multi-user.target\$"
 
-# A FAT with the boot files: Linux mounts it. An older stage-1's boot logs in /var are removed, and none are kept:
-# with psboot.ps5.boot_logs=1 they go to psboot's directory on the FAT.
+# A FAT with the boot files: Linux mounts it, and no boot logs are kept: with psboot.ps5.boot_logs=1 they go to
+# psboot's directory on the FAT.
 truncate -s 40M "$W/fat.img"
 mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
 FATDEV="$(losetup --show -f "$W/fat.img")"
@@ -175,12 +175,6 @@ mount "$FATDEV" "$W/mnt"
 mkdir -p "$W/mnt/EFI/BOOT"
 echo k > "$W/mnt/bzImage"
 echo '#### LoaderInfo: psboot-stub 0.1.0 ####' > "$W/mnt/EFI/BOOT/BOOTX64.EFI"
-umount "$W/mnt"
-v="$W/mnt/ostree/deploy/default/var/lib/psboot-ps5"
-mount "$LOOP" "$W/mnt"
-mkdir -p "$v"
-echo old > "$v/shim.log"
-echo old > "$v/psboot-dmesg.txt"
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
@@ -193,13 +187,6 @@ if [ "$on_fat" = "EFI bzImage " ]; then
     echo "ok   nothing written to the FAT"
 else
     echo "FAIL the FAT has: $on_fat"; fail=1
-fi
-umount "$W/mnt"
-mount -o ro "$LOOP" "$W/mnt"
-if [ ! -e "$v/shim.log" ] && [ ! -e "$v/psboot-dmesg.txt" ]; then
-    echo "ok   no boot logs in /var"
-else
-    echo "FAIL boot logs in /var: $(ls "$v")"; fail=1
 fi
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.ps5.boot_logs=1"

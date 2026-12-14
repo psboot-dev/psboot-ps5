@@ -1,6 +1,6 @@
 //! psboot.ps5.boot_logs=1: the shim's log and psboot's kernel log, kept in psboot's directory on the FAT with the
 //! boot files at each boot: the OS reads them after the kexec, and so does a computer the USB drive is put into.
-use crate::{fat, firmware};
+use crate::fat;
 use psboot::disk::{hibernated, mount_at, umount};
 use psboot::{Boot, Plugin, log};
 use std::ffi::CStr;
@@ -19,8 +19,6 @@ const DMESG_MAX: usize = 256 << 10;
 /// Where the FAT is mounted to keep them.
 const AT: &str = "/run/psboot-ps5-logs";
 const AT_C: &CStr = c"/run/psboot-ps5-logs";
-/// Where an older stage-1 kept them, in the deployment's /var.
-const OLD: [&str; 2] = ["lib/psboot-ps5/shim.log", "lib/psboot-ps5/psboot-dmesg.txt"];
 const FLAGS: libc::c_ulong = libc::MS_NODEV | libc::MS_NOSUID | libc::MS_NOEXEC;
 
 /// This kernel's log as dmesg prints it, from /dev/kmsg ("<prio>,<seq>,<usec>,<flags>;<text>").
@@ -203,10 +201,7 @@ impl Plugin for BootLogs {
         &["ps5.boot_logs"]
     }
 
-    fn prepare(&self, b: &mut Boot) {
-        if let Some(var) = firmware::var(&b.options) {
-            firmware::forget(&var, &OLD, "the boot logs");
-        }
+    fn prepare(&self, _: &mut Boot) {
         if psboot_core::option("ps5.boot_logs").as_deref() != Some("1") {
             return;
         }
@@ -319,18 +314,5 @@ mod tests {
         fs::copy(dir.join(SHIM_KEPT), dir.join(".shim.log.new")).unwrap();
         assert!(shared(&dir, SHIM_KEPT) && !shared(&dir, DMESG_KEPT));
         fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn the_old_ones_leave_var() {
-        let var = std::env::temp_dir().join(format!("psboot-ps5-old-logs-{}", std::process::id()));
-        fs::create_dir_all(var.join("lib/psboot-ps5")).unwrap();
-        for f in OLD.iter().chain(&[firmware::KEPT_PAIRINGS]) {
-            fs::write(var.join(f), "x").unwrap();
-        }
-        firmware::forget(&var, &OLD, "the boot logs");
-        assert!(OLD.iter().all(|f| !var.join(f).exists()));
-        assert!(var.join(firmware::KEPT_PAIRINGS).exists(), "the rest of /var/lib/psboot-ps5 stays");
-        fs::remove_dir_all(&var).unwrap();
     }
 }

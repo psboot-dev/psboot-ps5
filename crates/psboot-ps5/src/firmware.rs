@@ -209,19 +209,12 @@ fn keep_pairings(var: Option<&Path>, handed: Option<&[u8]>) {
 
 /// Removes the copy of connection.json an older stage-1 kept: it has the PS5 OS's Wi-Fi passphrases.
 fn forget_networks(var: &Path) {
-    forget(var, &[OLD_CONNECTION], "the Wi-Fi networks");
-}
-
-/// Removes `files`, which an older stage-1 kept in `var`, not through a symlink out of it; a line about `what` when
-/// there are any.
-pub fn forget(var: &Path, files: &[&str], what: &str) {
-    let old: Vec<PathBuf> = files.iter().map(|f| var.join(f)).filter(|f| fs::symlink_metadata(f).is_ok()).collect();
-    if old.is_empty() {
+    let old = var.join(OLD_CONNECTION);
+    if fs::symlink_metadata(&old).is_err() {
         return;
     }
-    let gone = |f: &PathBuf| inside(var, f.parent().unwrap()).is_ok() && fs::remove_file(f).is_ok();
-    let ok = writable(var) && old.iter().filter(|f| !gone(f)).count() == 0;
-    log!("{} {what} an older stage-1 kept in /var", if ok { "removed" } else { "could not remove" });
+    let ok = inside(var, old.parent().unwrap()).is_ok() && writable(var) && fs::remove_file(&old).is_ok();
+    log!("{} the Wi-Fi networks an older stage-1 kept in /var", if ok { "removed" } else { "could not remove" });
 }
 
 /// Keeps what the loader handed over in /var, last of the plugins that keep files: it unmounts the root it
