@@ -2,9 +2,9 @@
 //! spcie's probe and amdgpu did in psboot's stage, recorded in display-replay.txt. Its register writes at their
 //! pace, its DP AUX transactions and ICC messages with the HDMI bridge, and the PSP message from an SVM guest, as
 //! the PS5's transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
-//! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
-//! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is, and quiet loglevel=3,
-//! unless psboot.ps5.shim_quiet=0.
+//! uboot-shim makes it U-Boot's framebuffer and GOP, and ACPI (bgrt.rs) hands the logo on to psboot and the word
+//! psboot, the BGRT's picture, to the OS after it. psboot's kernel gets spcie.keep_display=1 and amdgpu.seamless=1,
+//! so it takes the screen over as it is, and quiet loglevel=3, unless psboot.ps5.shim_quiet=0.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. The bridge's HDCP is stopped only on event 4, as Linux
 //! does.
@@ -21,7 +21,11 @@ use core::ptr;
 use uboot_shim::{bda, bp, rd, si, wr};
 
 // logo.bmp, an 8-bit BMP, RLE8 or not, a quarter of a 4K screen's height (logo.rs): `rsvg-convert -h 739 -b
-// black logo.svg | convert - -trim +repage -dither None -colors 128 -compress RLE BMP3:logo.bmp`.
+// black logo.svg | convert - -trim +repage -dither None -colors 128 -compress RLE BMP3:logo.bmp`. bgrt.svg is psboot
+// as psboot.dev's title draws it, Terminus Bold 10x18's 'p' 's' 'b' 'o' 'o' 't' (psboot's
+// crates/psboot-ui/fonts/terminus/ter-u18b.bin) side by side, cropped, a pixel a unit square. bgrt.bmp, 27% of a 4K
+// screen's width, has 18 pixels to each, so they stay whole at 1080p and 720p too: `rsvg-convert -w 1026 bgrt.svg
+// | convert - -background black -flatten -type Palette -compress RLE BMP3:bgrt.bmp`.
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;
@@ -355,7 +359,7 @@ unsafe fn logo(fb: u64, pitch: u64, w: u64, h: u64) -> Option<Place> {
     for p in 0..h * pitch {
         _mm_stream_si32((fb + p * 4) as *mut i32, 0);
     }
-    let p = logo::place(w, h);
+    let p = logo::place(logo::LOGO, w, h);
     if let Some(p) = &p {
         logo::paint(p, |c, r, v| {
             let at = fb + ((p.y + r) * pitch + p.x + c) * 4;
@@ -897,13 +901,13 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     if drawn.is_none() {
         return 0;
     }
-    // The BGRT's logo is for the screen the OS will have: amdgpu sets the TV's preferred mode, and Plymouth draws
-    // the logo as it is, not scaled.
+    // The BGRT's picture and the logo are for the screen the OS will have: amdgpu sets the TV's preferred mode, and
+    // Plymouth draws the picture as it is, not scaled.
     let edid = &icc.edid[..icc.edid_n];
     let (w, h) = edid.get(54..72).and_then(dtd).map_or((w, h), |d| (d.0, d.1));
-    let Some(p) = logo::place(w, h) else { return 0 };
-    log.at().s("BGRT logo for ").dec(w).s("x").dec(h);
-    let r = bgrt::add(bp, &p);
+    let (Some(word), Some(p)) = (logo::place(logo::WORD, w, h), logo::place(logo::LOGO, w, h)) else { return 0 };
+    log.at().s("BGRT for ").dec(w).s("x").dec(h);
+    let r = bgrt::add(bp, &word, &p);
     match r {
         0 => log.at().s("no BGRT"),
         r => log.at().s("BGRT, RSDP ").hex(r, 10),
