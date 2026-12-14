@@ -3,10 +3,10 @@
 //! sends the Salina (104d:9107) the ICC message of Linux's ps5_led_set_raw.
 //! It lights the screen first: display.rs.
 
-use crate::{bgrt, display};
+use crate::display;
 use core::arch::asm;
 use core::ptr;
-use uboot_shim::{Platform, bda, bp, hook, rd, wr};
+use uboot_shim::{Platform, bda, bgrt, bp, hook, rd, wr};
 
 uboot_shim::shim!(platform);
 

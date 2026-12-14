@@ -10,7 +10,7 @@ installer and the payload that starts it all. Images come from an image list, su
 | `crates/psboot-ps5` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `psboot-ps5 load` and `blessed` in the OS |
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt` |
 | `crates/ps5-install` | the installer: psboot's psboot-install (the runtime that makes every root, stage-1's `auto`, image stores and `store`) with the PS5's targets, the M.2 SSD's partitions and a USB drive's (a blank one's by its size), and its boot files; a library an image list's installer builds on |
-| `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes, the boot logo and the BGRT |
+| `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes; it draws psboot's boot logo and adds uboot-shim's BGRT, the word psboot |
 | `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches`), which an image list's PS5 kernel starts from too; psboot's kernel is it with `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
@@ -192,11 +192,8 @@ once psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which sta
 
 ## Credits
 
-The boot logo (`shim/logo.svg`) is [psboot](https://github.com/psboot-dev/psboot)'s without its background. Its
-Tux is Larry Ewing's, drawn in vector by Garrett LeSage ([garrett/Tux](https://github.com/garrett/Tux), CC0). The
-BGRT's picture (`shim/bgrt.svg`) is the word psboot as psboot.dev's title draws it, in
-[Terminus Font](https://terminus-font.sourceforge.net/) Bold (SIL OFL 1.1), psboot's 10x18 `ter-u18b`, its pixels
-as squares, "ps" in the logo's amber.
+The boot logo and the BGRT's word psboot are [psboot](https://github.com/psboot-dev/psboot)'s (`crates/psboot-logo`
+there, with their credits: Tux by Larry Ewing and Garrett LeSage, CC0; Terminus Font, SIL OFL 1.1).
 
 ## License
 
