@@ -166,7 +166,8 @@ expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinu
 expect "other args appended once, root/rw/init/-- dropped, quiet after -- kept" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 quiet systemd.unit=multi-user.target\$"
 
-# A FAT with the boot files: Linux mounts it.
+# A FAT with the boot files: Linux mounts it, and no boot logs are kept: with psboot.ps5.boot_logs=1 they go to
+# psboot's directory on the FAT.
 truncate -s 40M "$W/fat.img"
 mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
 FATDEV="$(losetup --show -f "$W/fat.img")"
@@ -186,6 +187,22 @@ if [ "$on_fat" = "EFI bzImage " ]; then
     echo "ok   nothing written to the FAT"
 else
     echo "FAIL the FAT has: $on_fat"; fail=1
+fi
+umount "$W/mnt"
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.ps5.boot_logs=1"
+mount -o ro "$FATDEV" "$W/mnt"
+on_fat="$(find "$W/mnt" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
+if [ "$on_fat" = "EFI bzImage psboot " ]; then
+    echo "ok   nothing but psboot/ written to the FAT"
+else
+    echo "FAIL the FAT has: $on_fat"; fail=1
+fi
+# No shim log here (no PS5's memory): the kernel's log, the host's.
+logs="$(find "$W/mnt/psboot" -mindepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
+if [ "$logs" = "dmesg.txt " ] && [ -s "$W/mnt/psboot/dmesg.txt" ]; then
+    echo "ok   the kernel's log in psboot/dmesg.txt on the FAT"
+else
+    echo "FAIL psboot/ on the FAT has: $logs"; fail=1
 fi
 umount "$W/mnt"
 losetup -d "$FATDEV"

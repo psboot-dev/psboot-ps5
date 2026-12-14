@@ -50,6 +50,14 @@ such as a local psboot's. `uboot-shim` is built from psboot's source at that com
 The psboot-ps5 command's `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `psboot-ps5 dump-display <file>`.
 
+With `psboot.ps5.boot_logs=1` (the kernel's command line, or `set` in psboot's), stage-1 keeps the shim's log and
+psboot's kernel log (its last 256 KiB) at each boot in psboot's directory on the FAT with the boot files,
+`psboot/shim.log` and `psboot/dmesg.txt` beside them, each written only when it changed; by default none are kept.
+Anyone holding the USB drive can read them, and they name the Wi-Fi networks and Bluetooth pads psboot met, with
+their addresses, as the kernel's log does. Without such a FAT (boot files from `/data`) none are kept. In the OS
+that FAT is on `/boot/efi` (`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not
+mounted there when the root's own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
+
 ## Reboots
 
 `psboot-ps5 load`, as the OS shuts down, makes a reboot a kexec into stage-1, so it stays in Linux. What systemd asks
