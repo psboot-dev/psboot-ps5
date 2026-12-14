@@ -177,7 +177,7 @@ fn m2() {
 }
 
 const UKI: &str = "EFI/BOOT/BOOTX64.EFI";
-const RUNTIME: &str = "ghcr.io/test/ps5-install-runtime:1";
+const RUNTIME: &str = "ghcr.io/test/psboot-install-runtime:1";
 
 /// A runtime whose method makes ext4 on the root of the tree in the test's tree/, mounted on /target, as the image
 /// list's method installs an image.

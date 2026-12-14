@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MIB: usize = 1 << 20;
+/// The installer runtime's repository, as images publishes it.
+pub const RUNTIME_REPO: &str = "test/psboot-install-runtime";
+const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 
 pub struct State {
     pub blob: Vec<u8>,
@@ -27,12 +31,14 @@ pub struct State {
     /// Served as /ps5-linux-loader.elf.
     pub loader: Vec<u8>,
     /// OCI images by repository, tag and digest, before any other name's manifest; a tag names the first that has it.
+    /// An index's manifests are served by their digests.
     pub oci: Vec<Oci>,
     /// Blobs asked for by digest.
     pub blobs_asked: Vec<String>,
 }
 
-/// An OCI image as podman pushes one: a config, its layers and the manifest naming them.
+/// An OCI image as podman pushes one: a config, its layers and the manifest naming them. Or an index over such
+/// manifests, one for each architecture ([`Oci::runtime_index`]).
 #[derive(Clone)]
 pub struct Oci {
     pub repo: String,
@@ -40,6 +46,14 @@ pub struct Oci {
     pub manifest: Vec<u8>,
     pub digest: String,
     pub blobs: Vec<(String, Vec<u8>)>,
+    /// The manifest's media type, its Content-Type.
+    pub media_type: &'static str,
+    /// An index's manifests, in its order.
+    pub children: Vec<Oci>,
+}
+
+fn desc(t: &str, b: &[u8]) -> serde_json::Value {
+    json!({"mediaType": t, "digest": sha256(b), "size": b.len()})
 }
 
 impl Oci {
@@ -47,17 +61,58 @@ impl Oci {
     pub fn new(repo: &str, tag: &str, layers: &[Vec<u8>]) -> Oci {
         let config =
             json!({"architecture": "amd64", "os": "linux", "rootfs": {"type": "layers"}}).to_string().into_bytes();
-        let desc = |t: &str, b: &[u8]| json!({"mediaType": t, "digest": sha256(b), "size": b.len()});
         let manifest = json!({
             "schemaVersion": 2,
-            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "mediaType": MANIFEST,
             "config": desc("application/vnd.oci.image.config.v1+json", &config),
             "layers": layers.iter().map(|l| desc("application/vnd.oci.image.layer.v1.tar+zstd", l)).collect::<Vec<_>>(),
         })
         .to_string()
         .into_bytes();
         let blobs = std::iter::once(&config).chain(layers).map(|b| (sha256(b), b.clone())).collect();
-        Oci { repo: repo.into(), tag: tag.into(), digest: sha256(&manifest), manifest, blobs }
+        Oci::of(repo, tag, manifest, blobs, MANIFEST, vec![])
+    }
+
+    fn of(
+        repo: &str,
+        tag: &str,
+        manifest: Vec<u8>,
+        blobs: Vec<(String, Vec<u8>)>,
+        media_type: &'static str,
+        children: Vec<Oci>,
+    ) -> Oci {
+        Oci { repo: repo.into(), tag: tag.into(), digest: sha256(&manifest), manifest, blobs, media_type, children }
+    }
+
+    /// One architecture's installer runtime as images publishes it: an artifact manifest of `layer`, an empty config.
+    pub fn artifact(repo: &str, layer: Vec<u8>) -> Oci {
+        let config = b"{}".to_vec();
+        let manifest = json!({
+            "schemaVersion": 2,
+            "mediaType": MANIFEST,
+            "artifactType": "application/vnd.psboot.install-runtime.v1",
+            "config": desc("application/vnd.oci.empty.v1+json", &config),
+            "layers": [desc("application/vnd.oci.image.layer.v1.tar+zstd", &layer)],
+        })
+        .to_string()
+        .into_bytes();
+        let blobs = vec![(sha256(&config), config), (sha256(&layer), layer)];
+        Oci::of(repo, "", manifest, blobs, MANIFEST, vec![])
+    }
+
+    /// The installer runtime as images publishes it, [`RUNTIME_REPO`]:`tag` named by its index's digest: the index
+    /// over an amd64 artifact of `layer` and an arm64 one of other bytes.
+    pub fn runtime_index(tag: &str, layer: Vec<u8>) -> Oci {
+        let arm64 = [b"arm64 ".as_slice(), &layer].concat();
+        let children = vec![Oci::artifact(RUNTIME_REPO, layer), Oci::artifact(RUNTIME_REPO, arm64)];
+        let manifests: Vec<_> = (children.iter().zip(["amd64", "arm64"]))
+            .map(|(m, arch)| {
+                let platform = json!({"architecture": arch, "os": "linux"});
+                json!({"mediaType": MANIFEST, "digest": m.digest, "size": m.manifest.len(), "platform": platform})
+            })
+            .collect();
+        let index = json!({"schemaVersion": 2, "mediaType": INDEX, "manifests": manifests}).to_string().into_bytes();
+        Oci::of(RUNTIME_REPO, tag, index, vec![], INDEX, children)
     }
 }
 
@@ -154,20 +209,22 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
             (_, Some((repo, r))) => (repo, "b", r),
             _ => return None,
         };
-        let mut ours = s.oci.iter().filter(|i| i.repo == repo);
+        let mut ours = s.oci.iter().flat_map(|i| std::iter::once(i).chain(&i.children)).filter(|i| i.repo == repo);
         match kind {
-            "m" => Some((true, ours.find(|i| i.tag == r || i.digest == r)?.manifest.clone())),
-            _ => Some((false, ours.flat_map(|i| &i.blobs).find(|b| b.0 == r)?.1.clone())),
+            "m" => ours
+                .find(|i| (!i.tag.is_empty() && i.tag == r) || i.digest == r)
+                .map(|i| (Some(i.media_type), i.manifest.clone())),
+            _ => Some((None, ours.flat_map(|i| &i.blobs).find(|b| b.0 == r)?.1.clone())),
         }
     });
-    if let Some((manifest, body)) = oci.filter(|_| auth) {
-        if !manifest {
+    if let Some((media_type, body)) = oci.filter(|_| auth) {
+        if media_type.is_none() {
             s.blobs_asked.push(path.rsplit('/').next().unwrap_or("").into());
         }
         drop(s);
-        let kind = if manifest { "Content-Type: application/vnd.oci.image.manifest.v1+json\r\n" } else { "" };
+        let kind = media_type.map_or(String::new(), |t| format!("Content-Type: {t}\r\n"));
         let status = if start > 0 { "206 Partial Content" } else { "200 OK" };
-        return head(&mut c, status, body.len() - start, kind)?.write_all(&body[start..]);
+        return head(&mut c, status, body.len() - start, &kind)?.write_all(&body[start..]);
     }
     let body = if path == "/images.json" && !s.images.is_empty() {
         s.images.clone().into_bytes()

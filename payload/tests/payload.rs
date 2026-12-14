@@ -128,7 +128,7 @@ impl Ps5 {
         fs::write(w.p("boot/rootfs.tar"), b"not a boot file").unwrap();
         fs::create_dir_all(w.p("fs/dev")).unwrap();
         let reg = Registry::start(b"no disk image".to_vec(), Some(w.p("boot")));
-        let runtime = ghcr(&format!("install-runtime@{}", reg.with(|s| sha256(&s.manifest()))));
+        let runtime = runtime_ref(&reg.with(|s| sha256(&s.manifest())));
         reg.with(|s| s.images = catalog(&runtime).to_string());
         Ps5 { w, reg, runtime }
     }
@@ -204,7 +204,7 @@ impl Ps5 {
 
     /// Whether the installer runtime's manifest `reference` was asked for.
     fn asked_runtime(&self, reference: &str) -> bool {
-        let path = format!("/ps5-install-runtime/manifests/{reference}");
+        let path = format!("/psboot-install-runtime/manifests/{reference}");
         self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&path)))
     }
 
@@ -295,6 +295,11 @@ fn origin(dir: &Path, name: &str, reference: &str, time: Option<u64>) {
 /// ghcr.io/test/ps5-<name>: the stand-in image list's.
 fn ghcr(name: &str) -> String {
     format!("ghcr.io/test/ps5-{name}")
+}
+
+/// The installer runtime by its digest, as the catalog names it.
+fn runtime_ref(digest: &str) -> String {
+    format!("ghcr.io/{RUNTIME_REPO}@{digest}")
 }
 
 /// The stand-in image list, version 3: four images, and a release list with the releases its registry has.
@@ -970,8 +975,8 @@ fn boot_files_from_ghcr() {
 fn an_image_store_on_a_usb_drive() {
     let ps5 = Ps5::new("psboot-store");
     let image = Oci::new("test/ps5-bazzite", "latest", &[random(2 * MIB), random(5000)]);
-    let runtime = Oci::new("test/ps5-install-runtime", "1", &[random(MIB)]);
-    let mut c = catalog(&ghcr(&format!("install-runtime@{}", runtime.digest)));
+    let runtime = Oci::new(RUNTIME_REPO, "1", &[random(MIB)]);
+    let mut c = catalog(&runtime_ref(&runtime.digest));
     c["platforms"]["ps5"]["images"][0]["digest"] = json!(image.digest);
     ps5.reg.with(|s| {
         s.oci = vec![image.clone(), runtime.clone()];
@@ -1003,8 +1008,10 @@ fn an_image_store_on_a_usb_drive() {
     }
     let (found, bad) = s.image(&ghcr("bazzite:latest"));
     let (dir, stored) = found.unwrap();
-    let runtime_ref = ghcr(&format!("install-runtime@{}", runtime.digest));
-    assert_eq!((stored.digest, stored.runtime, bad.len()), (image.digest.clone(), Some(runtime_ref), 0));
+    assert_eq!(
+        (stored.digest, stored.runtime, bad.len()),
+        (image.digest.clone(), Some(runtime_ref(&runtime.digest)), 0)
+    );
     assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), c.to_string());
     assert!(!top.join("psboot/images/catalog.json").exists());
     assert!(payload.log().contains("/mnt/usb1: taken for FAT"));
@@ -1020,6 +1027,38 @@ fn an_image_store_on_a_usb_drive() {
     eprintln!("=== an image the catalog has no digest for yet ===");
     assert!(!payload.job("store", r#"{"image":"bluefin:lts","to":"/mnt/usb1"}"#));
     assert!(payload.log().contains("the catalog has no digest for it yet"));
+}
+
+/// The runtime as images publishes it, named by its index's digest: "Download to the USB drive" stores the index, its
+/// amd64 manifest and that one's blobs, found and checked by the index's digest.
+#[test]
+fn an_image_store_with_the_runtime_by_its_index() {
+    let ps5 = Ps5::new("psboot-store-index");
+    let image = Oci::new("test/ps5-bazzite", "latest", &[random(MIB)]);
+    let runtime = Oci::runtime_index("1", random(MIB));
+    let amd64 = &runtime.children[0];
+    let mut c = catalog(&runtime_ref(&runtime.digest));
+    c["platforms"]["ps5"]["images"][0]["digest"] = json!(image.digest);
+    ps5.reg.with(|s| {
+        s.oci = vec![image.clone(), runtime.clone()];
+        s.images = c.to_string();
+    });
+    fs::create_dir_all(ps5.p("fs/mnt/usb1")).unwrap();
+    let payload = ps5.serve(&[]);
+    assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
+    let s = psboot_registry::store::Store::open(&ps5.p("fs/mnt/usb1"), "ps5").unwrap();
+    let dir = s.holding(&runtime.digest).unwrap();
+    assert_eq!(dir.file_name().unwrap().to_str().unwrap(), format!("runtime-{}", &runtime.digest[7..19]));
+    psboot_registry::store::check(&dir, &runtime.digest).unwrap();
+    let blob = |d: &str| dir.join(format!("blobs/sha256/{}", &d[7..]));
+    assert!(blob(&amd64.digest).exists() && !blob(&runtime.children[1].digest).exists());
+    let (found, _) = s.image(&ghcr("bazzite:latest"));
+    assert_eq!(found.unwrap().1.runtime, Some(runtime_ref(&runtime.digest)));
+    let mut want: Vec<String> = image.blobs.iter().chain(&amd64.blobs).map(|b| b.0.clone()).collect();
+    let mut asked = ps5.reg.with(|s| std::mem::take(&mut s.blobs_asked));
+    want.sort();
+    asked.sort();
+    assert_eq!(asked, want, "the image's and the amd64 runtime's blobs only");
 }
 
 #[test]

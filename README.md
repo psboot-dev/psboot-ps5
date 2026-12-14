@@ -132,8 +132,10 @@ and `method convert`) installs without the network:
 - The image comes from the first layout, stores in that order and a store's layouts by name, whose `index.json`
   holds the digest the image names itself (`…@sha256:…`) or the digest its own `catalog.json` gives the image (by its
   reference or an alias). The runtime is the one that catalog names (the settings' for a layout without one), from
-  the first layout in any store that holds its digest. A `catalog.json` that cannot be read leaves its layout out,
-  with one line in the log.
+  the first layout in any store that holds its digest. images names it by its index's digest (amd64 and arm64): a
+  layout holds that for the PS5 with the index's amd64 manifest beside it, as `store` puts it there; one stored on an
+  arm64 machine only is passed, with a line in the log, and the runtime comes from its registry. A `catalog.json`
+  that cannot be read leaves its layout out, with one line in the log.
 - Every blob of both is read and checked against its digest and size before the root is written; a bad copy
   stops the install with the blob's name. The image's layout is bind-mounted read-only into the runtime for the method
   (`--source`), and the runtime is unpacked from its own layout.
@@ -170,7 +172,9 @@ Four ways to fill one, each storing the image and the runtime by the digests the
   ```
 
   and the list's `runtime` (which names its digest) the same way into a directory of its own, without a catalog:
-  `skopeo copy --preserve-digests docker://RUNTIME oci:/mnt/usb/psboot/images/runtime`.
+  `skopeo copy --preserve-digests docker://RUNTIME oci:/mnt/usb/psboot/images/runtime`. That holds a runtime named
+  by a manifest's digest; one named by its index's, as images names it, takes `ps5-install store`, which puts the
+  index's amd64 manifest beside it in `index.json`.
 
 ## psboot's version
 

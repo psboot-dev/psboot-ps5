@@ -127,7 +127,7 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "${TEST_IMAGE:-ghcr.io/$owner/ps5-bazzite:latest}" \
-            "${TEST_RUNTIME:-ghcr.io/$owner/ps5-install-runtime:latest}"
+            "${TEST_RUNTIME:-ghcr.io/$owner/psboot-install-runtime:latest}"
 
   boot-ok:
     if: ${{ !cancelled() }}

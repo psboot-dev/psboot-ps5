@@ -3,7 +3,8 @@
 //! (what it shares moved, the earlier copy and a runtime no catalog names removed), a file FAT cannot hold refused
 //! before any download. Then, as root (`cargo test -- --include-ignored`), on an ext4 loop disk standing in for a USB drive: an
 //! install from it with no registry to reach, a bad copy refused, a blank drive with a store not erased; and a loop disk
-//! named as psboot's "Install Linux…" names a USB drive.
+//! named as psboot's "Install Linux…" names a USB drive. The runtime is named by its index's digest too, as images
+//! publishes it, or by its manifest's.
 
 use psboot_install::store::pick;
 use psboot_registry::store::{self as st, Store};
@@ -11,6 +12,7 @@ use standin::*;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Mutex;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 const IMAGE: &str = "ghcr.io/test/ps5-test:latest";
@@ -35,7 +37,7 @@ fn catalog_of(image: Option<&Oci>, other: Option<&Oci>, runtime: &Oci) -> String
         format!(r#",{{"name":"other","base":"x","image":"{OTHER}","tag":"latest","digest":"{}"}}"#, o.digest)
     });
     format!(
-        r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/test/ps5-install-runtime@{}",
+        r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/test/psboot-install-runtime@{}",
           "images":[{{"name":"test","base":"x","image":"{IMAGE}","tag":"latest","aliases":["1"],"digest":{digest}}}{other}]}}}}}}"#,
         runtime.digest
     )
@@ -70,7 +72,7 @@ fn store_into_a_directory() {
     let w = Work::new("ps5-install-store");
     let reg = Registry::start(vec![], None);
     let image = Oci::new("test/ps5-test", "latest", &[layer(3 * MIB), layer(MIB), layer(5000)]);
-    let runtime = Oci::new("test/ps5-install-runtime", "1", &[layer(MIB)]);
+    let runtime = Oci::new("test/psboot-install-runtime", "1", &[layer(MIB)]);
     serve(&reg, &image, &runtime);
     fs::create_dir(w.p("usb")).unwrap();
     let url = reg.url.clone();
@@ -119,7 +121,7 @@ fn store_into_a_directory() {
     for i in [IMAGE, "ghcr.io/test/ps5-test:1"] {
         let p = pick(&[("/dev/sdb1", &s)], i, None);
         assert_eq!(p.image.as_ref().map(|i| i.1.clone()), Some(dir.clone()), "{i}");
-        assert_eq!(p.runtime, Some(format!("ghcr.io/test/ps5-install-runtime@{}", runtime.digest)));
+        assert_eq!(p.runtime, Some(format!("ghcr.io/test/psboot-install-runtime@{}", runtime.digest)));
         assert_eq!(p.runtime_layout.as_ref().map(|r| r.1.clone()), Some(images.join(&names[0])));
         st::check(&p.image.unwrap().1, &image.digest).unwrap();
         st::check(&p.runtime_layout.unwrap().1, &runtime.digest).unwrap();
@@ -189,7 +191,7 @@ fn store_into_a_directory() {
     let shared = image.blobs[1].clone();
     let (newer, rt2) = (
         Oci::new("test/ps5-test", "latest", &[shared.1.clone(), layer(MIB)]),
-        Oci::new("test/ps5-install-runtime", "2", &[layer(MIB)]),
+        Oci::new("test/psboot-install-runtime", "2", &[layer(MIB)]),
     );
     let newest = catalog_of(Some(&newer), Some(&other), &rt2);
     serve_all(&reg, &[&newer, &other, &rt2], newest.clone());
@@ -257,6 +259,54 @@ fn store_into_a_directory() {
     assert_eq!(fs::read_to_string(new_dir.join("catalog.json")).unwrap(), newest);
 }
 
+/// The runtime as images publishes it, named by its index's digest: the index, its amd64 manifest and that one's
+/// blobs stored, nothing of arm64's; found and checked by the index's digest; a tampered index refused.
+#[test]
+fn a_runtime_named_by_its_index() {
+    let w = Work::new("ps5-install-store-index");
+    let reg = Registry::start(vec![], None);
+    let image = Oci::new("test/ps5-test", "latest", &[layer(MIB)]);
+    let rt = Oci::runtime_index("1", layer(MIB));
+    let (amd64, arm64) = (&rt.children[0], &rt.children[1]);
+    serve(&reg, &image, &rt);
+    fs::create_dir(w.p("usb")).unwrap();
+    let cat = format!("{}/images.json", reg.url);
+    let e = [
+        ("PSBOOT_REGISTRY", reg.url.as_str()),
+        ("PSBOOT_INSTALL_CATALOG", cat.as_str()),
+        ("PSBOOT_INSTALL_STORE_FS", "vfat"),
+    ];
+    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    assert!(ok, "{out}");
+    assert!(out.contains(&format!("an index; its linux/amd64 manifest {}", amd64.digest)), "{out}");
+    let mut want: Vec<String> = image.blobs.iter().chain(&amd64.blobs).map(|b| b.0.clone()).collect();
+    want.sort();
+    want.dedup();
+    assert_eq!(blobs_asked(&reg), want, "the image's and the amd64 runtime's blobs only");
+    let top = w.p("usb");
+    let dir = top.join(format!("psboot/images/runtime-{}", &rt.digest[7..19]));
+    let blob = |d: &str| dir.join(format!("blobs/sha256/{}", &d[7..]));
+    for d in [&rt.digest, &amd64.digest].into_iter().chain(amd64.blobs.iter().map(|b| &b.0)) {
+        assert!(blob(d).exists(), "{d}");
+    }
+    assert!(!blob(&arm64.digest).exists() && !blob(&arm64.blobs[1].0).exists());
+    let s = Store::open(&top, "ps5").unwrap();
+    let p = pick(&[("/dev/sdb1", &s)], IMAGE, None);
+    assert_eq!(p.runtime, Some(format!("ghcr.io/{RUNTIME_REPO}@{}", rt.digest)));
+    assert_eq!((p.runtime_layout.map(|r| r.1), p.runtime_note), (Some(dir.clone()), None));
+    st::check(&dir, &rt.digest).unwrap();
+
+    eprintln!("=== again: left as it is ===");
+    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    assert!(ok && out.matches("already; left as it is").count() == 2, "{out}");
+    assert!(blobs_asked(&reg).is_empty());
+
+    eprintln!("=== a tampered index is refused ===");
+    let i = fs::read_to_string(blob(&rt.digest)).unwrap();
+    fs::write(blob(&rt.digest), i.replace("arm64", "amd64")).unwrap();
+    assert!(st::check(&dir, &rt.digest).unwrap_err().contains("the data's digest is"));
+}
+
 /// An install whose method checks that its --source is a read-only layout. It makes the root in a file of its own:
 /// the partition is the test's root.img, which is no device in the runtime. Not a file in the runtime's /tmp: the
 /// loop device lets go of it a moment after /target is unmounted, and /tmp, a mount, is busy until then.
@@ -270,6 +320,9 @@ fn runtime(w: &Work) -> Vec<u8> {
     fs::write(w.p("tree/data"), "installed\n").unwrap();
     standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount", "touch"], &[], Some("tree"))
 }
+
+/// One install at a time: each unpacks its runtime in /run/psboot-install-runtime.
+static INSTALLING: Mutex<()> = Mutex::new(());
 
 fn blkid(w: &Work, tag: &str, dev: &str) -> String {
     let out = Command::new("blkid").args(["-p", "-o", "value", "-s", tag, dev]).current_dir(&w.0).output().unwrap();
@@ -296,10 +349,11 @@ fn changed(w: &Work, dev: &str, f: impl FnOnce(&Path)) {
 #[test]
 #[ignore = "needs root"]
 fn install_from_a_store() {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let w = Work::new("ps5-install-store-root");
     let reg = Registry::start(vec![], None);
     let image = Oci::new("test/ps5-test", "latest", &[layer(2 * MIB)]);
-    let rt = Oci::new("test/ps5-install-runtime", "1", &[runtime(&w)]);
+    let rt = Oci::new("test/psboot-install-runtime", "1", &[runtime(&w)]);
     serve(&reg, &image, &rt);
     sized(&w.p("store.img"), 256 << 20);
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "store.img"]);
@@ -318,7 +372,7 @@ fn install_from_a_store() {
     let root = w.p("root.img").to_string_lossy().into_owned();
     let offline = [
         ("PSBOOT_REGISTRY", "http://127.0.0.1:1"),
-        ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/ps5-install-runtime:other"),
+        ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/psboot-install-runtime:other"),
         ("PSBOOT_INSTALL_PART", root.as_str()),
         ("PSBOOT_INSTALL_EFI", "none"),
         ("PSBOOT_INSTALL_USB", name.as_str()),
@@ -327,9 +381,10 @@ fn install_from_a_store() {
     assert!(ok, "{out}");
     let from = format!("from the image store on {} (psboot/images/test-latest-{})", usb.0, &image.digest[7..19]);
     assert!(out.contains(&format!("image {IMAGE} {from}")), "{out}");
-    assert!(
-        out.contains(&format!("installer runtime ghcr.io/test/ps5-install-runtime@{} from the image store", rt.digest))
-    );
+    assert!(out.contains(&format!(
+        "installer runtime ghcr.io/test/psboot-install-runtime@{} from the image store",
+        rt.digest
+    )));
     assert!(
         out.contains(&format!("method: install --image {IMAGE} --source oci:/run/psboot-install/source --part {root}"))
     );
@@ -387,7 +442,7 @@ fn install_from_a_store() {
     eprintln!("=== a stored runtime of another method contract: store the image again, it says ===");
     let image2 = Oci::new("test/ps5-test", "latest", &[layer(MIB)]);
     let old = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 1; exit 0; }\nexit 1\n";
-    let rt1 = Oci::new("test/ps5-install-runtime", "old", &[standin::runtime(&w, "rt1", old, &[], &[], None)]);
+    let rt1 = Oci::new("test/psboot-install-runtime", "old", &[standin::runtime(&w, "rt1", old, &[], &[], None)]);
     serve(&reg, &image2, &rt1);
     let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(ok, "{out}");
@@ -396,6 +451,55 @@ fn install_from_a_store() {
     assert!(!ok && out.contains("speaks method contract 1, this ps5-install 3"), "{out}");
     assert!(out.contains(&format!("; it is from the image store on {} (psboot/images/runtime-", usb.0)), "{out}");
     assert!(out.contains("store the image again with this ps5-install's catalog"), "{out}");
+}
+
+/// The runtime named by its index's digest, stored on a USB drive: an install with no registry to reach finds it
+/// there by that digest, and refuses a tampered index before anything is written.
+#[test]
+#[ignore = "needs root"]
+fn install_with_the_runtime_by_its_index() {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+    let w = Work::new("ps5-install-store-index-root");
+    let reg = Registry::start(vec![], None);
+    let image = Oci::new("test/ps5-test", "latest", &[layer(MIB)]);
+    let rt = Oci::runtime_index("1", runtime(&w));
+    serve(&reg, &image, &rt);
+    sized(&w.p("store.img"), 128 << 20);
+    cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "store.img"]);
+    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "store.img"]).trim().to_string());
+    let name = usb.0.trim_start_matches("/dev/").to_string();
+    let cat = format!("{}/images.json", reg.url);
+    let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_CATALOG", cat.as_str())];
+    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    assert!(ok, "{out}");
+
+    eprintln!("=== installed with no registry to reach: the runtime from the store, by its index's digest ===");
+    sized(&w.p("root.img"), 64 << 20);
+    let root = w.p("root.img").to_string_lossy().into_owned();
+    let offline = [
+        ("PSBOOT_REGISTRY", "http://127.0.0.1:1"),
+        ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/psboot-install-runtime:other"),
+        ("PSBOOT_INSTALL_PART", root.as_str()),
+        ("PSBOOT_INSTALL_EFI", "none"),
+        ("PSBOOT_INSTALL_USB", name.as_str()),
+    ];
+    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    assert!(ok, "{out}");
+    let rt_ref = format!("ghcr.io/{RUNTIME_REPO}@{}", rt.digest);
+    assert!(out.contains(&format!("installer runtime {rt_ref} from the image store on {}", usb.0)), "{out}");
+    assert!(out.contains("method: the layout is there, read-only") && out.contains("ps5-install: done"), "{out}");
+    assert!(!Path::new("/run/psboot-install-runtime").exists());
+
+    eprintln!("=== a tampered index: refused, nothing written ===");
+    sized(&w.p("root.img"), 64 << 20);
+    let index = format!("psboot/images/runtime-{}/blobs/sha256/{}", &rt.digest[7..19], &rt.digest[7..]);
+    changed(&w, &usb.0, |m| {
+        let i = fs::read_to_string(m.join(&index)).unwrap();
+        fs::write(m.join(&index), i.replace("arm64", "amd64")).unwrap();
+    });
+    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    assert!(!ok && out.contains(&format!("{index}: the data's digest is")), "{out}");
+    assert!(!out.contains("method:"), "{out}");
 }
 
 /// `auto` writes nothing before the image and the runtime are known to be there: a run that stops at the network
@@ -425,7 +529,7 @@ fn nothing_written_before_the_image_is_found() {
     let auto = |target: &str, root: &str, net: bool| {
         fs::write(
             w.p("install.conf"),
-            format!("image={IMAGE}\n{target}\nruntime=ghcr.io/test/ps5-install-runtime:1\n"),
+            format!("image={IMAGE}\n{target}\nruntime=ghcr.io/test/psboot-install-runtime:1\n"),
         )
         .unwrap();
         let mut c = Command::new("unshare");
@@ -492,7 +596,7 @@ fn the_menus_settings_for_a_usb_drive() {
         c.args(["--net", BIN, "auto", "LABEL=ps5root", "--settings", "menu.conf", "--net", "lo"]).current_dir(&w.0);
         c.envs([
             ("PSBOOT_REGISTRY", "http://127.0.0.1:1"),
-            ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/ps5-install-runtime:1"),
+            ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/psboot-install-runtime:1"),
             ("PSBOOT_INSTALL_USB", usb_drives),
         ]);
         let o = c.output().unwrap();
