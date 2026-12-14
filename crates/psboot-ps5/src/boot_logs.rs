@@ -59,49 +59,9 @@ fn shim_log() -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
-/// psboot's lines with "Wi-Fi" in them that name no network.
-const WIFI_SAID: [&str; 5] = [
-    "Wi-Fi: no wpa_supplicant",
-    "Looking for Wi-Fi networks…",
-    "kept the Wi-Fi firmware in /var",
-    "could not keep the Wi-Fi firmware in /var",
-    "removed the Wi-Fi networks an older stage-1 kept in /var",
-];
-
-/// Whether `t` is `<b><sep><b>…` six times, two hex digits each: a hardware address.
-fn address_at(t: &[u8]) -> bool {
-    t.len() >= 17
-        && (0..17).all(|i| if i % 3 == 2 { t[i] == t[2] && b":-".contains(&t[i]) } else { t[i].is_ascii_hexdigit() })
-}
-
-/// A line a FAT is not to have, which anyone holding the USB drive reads: one that names a Wi-Fi network (psboot's
-/// that ask for or join one, list the networks around or may name one; any other line with "Wi-Fi"), one with a
-/// hardware address (a Bluetooth adapter's or pad's, a Wi-Fi access point's), and the kernel's of a Bluetooth pad
-/// (bus 0005), which carry its name from the pairing.
-fn private(line: &str) -> bool {
-    let said = line.split_once("psboot-ps5: ").map(|(_, s)| s);
-    let wifi = line.contains("Wi-Fi") && !said.is_some_and(|s| WIFI_SAID.contains(&s) || interface_wifi(s));
-    let b = line.as_bytes();
-    wifi || line.contains("Passphrase for ")
-        || line.contains("Connecting to ")
-        || line.contains("0005:")
-        || (0..b.len()).any(|i| address_at(&b[i..]))
-}
-
-/// "Wi-Fi: no control socket for <interface>" and "Wi-Fi: <interface>, <n> networks known".
-fn interface_wifi(s: &str) -> bool {
-    let link = |l: &str| !l.is_empty() && l.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c));
-    if let Some(l) = s.strip_prefix("Wi-Fi: no control socket for ") {
-        return link(l);
-    }
-    let known =
-        s.strip_prefix("Wi-Fi: ").and_then(|r| r.strip_suffix(" networks known")).and_then(|r| r.split_once(", "));
-    known.is_some_and(|(l, n)| link(l) && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-}
-
-/// `text` without its [`private`] lines, at most `max` bytes of them: the last whole lines.
-fn public(text: &str, max: usize) -> Vec<u8> {
-    let mut out: String = text.lines().filter(|l| !private(l)).flat_map(|l| [l, "\n"]).collect();
+/// At most `max` bytes of `text`: its last whole lines.
+fn last(text: &str, max: usize) -> Vec<u8> {
+    let mut out: String = text.lines().flat_map(|l| [l, "\n"]).collect();
     if out.len() > max {
         let cut = out.len() - max;
         // A line that starts at the cut is whole.
@@ -210,10 +170,10 @@ impl Plugin for BootLogs {
         };
         let mut logs = vec![];
         if let Ok(text) = shim_log() {
-            logs.push((SHIM_KEPT, public(&String::from_utf8_lossy(&text), SHIM_LOG_SIZE)));
+            logs.push((SHIM_KEPT, last(&String::from_utf8_lossy(&text), SHIM_LOG_SIZE)));
         }
         if let Ok(text) = dmesg() {
-            logs.push((DMESG_KEPT, public(&text, DMESG_MAX)));
+            logs.push((DMESG_KEPT, last(&text, DMESG_MAX)));
         }
         match keep(&dev, &dir, &logs) {
             Ok(names) if names.is_empty() => {}
@@ -227,53 +187,15 @@ impl Plugin for BootLogs {
 mod tests {
     use super::*;
 
-    const LOG: &str = "\
-[    0.000000] Linux version 6.18.4
-[    1.500000] psboot-ps5: Wi-Fi: wlan0, 2 networks known
-[    1.600000] psboot-ps5: Wi-Fi networks: Home, Neighbours 5G, Other network…
-[    1.700000] psboot-ps5: Passphrase for Home?
-[    1.800000] psboot-ps5: Connecting to Home…
-[    1.900000] psboot-ps5: Wi-Fi: connected to Home
-[    2.000000] psboot-ps5: Wi-Fi: Home: Wrong passphrase (reason=15)
-[    2.100000] psboot-ps5: Wi-Fi: wpa_supplicant did not take Home
-[    2.200000] psboot-ps5: Wi-Fi: connected to wlan0, 2 networks known
-[    2.300000] psboot-ps5: Wi-Fi: no control socket for wlan0
-[    2.400000] psboot-ps5: Bluetooth: A0:5A:5E:01:02:03 paired, switch the pad on (adapter 00:11:22:33:44:55)
-[    2.500000] input: Wireless Controller as /devices/pci0000:00/hci0/hci0:256/0005:054C:0CE6.0001/input/input7
-[    2.600000] playstation 0005:054C:0CE6.0001: hidraw0: BLUETOOTH HID v1.00 Gamepad [Wireless Controller] on 00:11:22:33:44:55
-[    2.700000] wlan: Connected to bssid 0a-1b-2c-3d-4e-5f successfully
-[    2.800000] ps5-install: not joining the Wi-Fi Home: no such network
-[    2.900000] psboot-ps5: Looking for Wi-Fi networks…
-[    3.000000] psboot-ps5: Network name?
-[    3.100000] psboot-ps5: booting Fedora Linux 44 at 12:34:56
-";
-
-    #[test]
-    fn no_network_names_addresses_or_pads() {
-        let kept = String::from_utf8(public(LOG, usize::MAX)).unwrap();
-        let want = "\
-[    0.000000] Linux version 6.18.4
-[    1.500000] psboot-ps5: Wi-Fi: wlan0, 2 networks known
-[    2.300000] psboot-ps5: Wi-Fi: no control socket for wlan0
-[    2.900000] psboot-ps5: Looking for Wi-Fi networks…
-[    3.000000] psboot-ps5: Network name?
-[    3.100000] psboot-ps5: booting Fedora Linux 44 at 12:34:56
-";
-        assert_eq!(kept, want);
-        for s in ["Home", "Neighbours", "A0:5A", "00:11:22", "0a-1b", "Wireless Controller"] {
-            assert!(!kept.contains(s), "{s}");
-        }
-    }
-
     #[test]
     fn the_last_whole_lines() {
         let text = "one\ntwo\nthree\n";
-        assert_eq!(public(text, 100), text.as_bytes());
-        assert_eq!(public(text, 6), b"three\n");
-        assert_eq!(public(text, 9), b"three\n", "not part of two");
-        assert_eq!(public(text, 10), b"two\nthree\n");
-        assert_eq!(public(text, 4), b"");
-        assert_eq!(public("aé\nb\n", 3), b"b\n", "cut in a character");
+        assert_eq!(last(text, 100), text.as_bytes());
+        assert_eq!(last(text, 6), b"three\n");
+        assert_eq!(last(text, 9), b"three\n", "not part of two");
+        assert_eq!(last(text, 10), b"two\nthree\n");
+        assert_eq!(last(text, 4), b"");
+        assert_eq!(last("aé\nb\n", 3), b"b\n", "cut in a character");
     }
 
     #[test]

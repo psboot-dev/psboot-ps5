@@ -53,10 +53,10 @@ The psboot-ps5 command's `display-debug` feature, off by default, adds the displ
 With `psboot.ps5.boot_logs=1` (the kernel's command line, or `set` in psboot's), stage-1 keeps the shim's log and
 psboot's kernel log (its last 256 KiB) at each boot in psboot's directory on the FAT with the boot files,
 `psboot/shim.log` and `psboot/dmesg.txt` beside them, each written only when it changed; by default none are kept.
-Anyone holding the USB drive can read them: lines that name a Wi-Fi network, a hardware address or a Bluetooth pad
-are left out. Without such a FAT (boot files from `/data`) none are kept. In the OS that FAT is on `/boot/efi`
-(`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not mounted there when the root's
-own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
+Anyone holding the USB drive can read them, and they name the Wi-Fi networks and Bluetooth pads psboot met, with
+their addresses, as the kernel's log does. Without such a FAT (boot files from `/data`) none are kept. In the OS
+that FAT is on `/boot/efi` (`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not
+mounted there when the root's own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
 
 ## Reboots
 
