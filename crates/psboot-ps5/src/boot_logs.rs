@@ -118,6 +118,14 @@ fn changed<'a>(dir: &Path, logs: &'a [(&'a str, Vec<u8>)]) -> Vec<&'a (&'a str, 
     logs.iter().filter(|(name, data)| fs::read(dir.join(name)).ok().as_ref() != Some(data)).collect()
 }
 
+/// Whether `name` in `dir` may share its clusters with the copy it was renamed from, which is there too with the same
+/// text: vfat renames in two steps, the new name's entry first, and the power went between them. Removing either
+/// would free the other's clusters; only fsck.fat puts that right.
+fn shared(dir: &Path, name: &str) -> bool {
+    let new = dir.join(format!(".{name}.new"));
+    matches!((fs::read(new), fs::read(dir.join(name))), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Each of `logs` in `dir`, each beside the one there and renamed over it, synced with the directory.
 fn write(dir: &Path, logs: &[&(&str, Vec<u8>)]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
@@ -161,13 +169,17 @@ fn keep<'a>(dev: &Path, dir: &Path, logs: &'a [(&'a str, Vec<u8>)]) -> Result<Ve
     }
     fs::create_dir_all(AT).map_err(|e| format!("{AT}: {e}"))?;
     mount_at(dev, AT, libc::MS_RDONLY | FLAGS).map_err(|e| format!("{}: {e}", dev.display()))?;
-    let dir = Path::new(AT).join(dir);
-    let new = changed(&dir, logs);
+    let at = Path::new(AT).join(dir);
+    let (cut, new): (Vec<_>, Vec<_>) = changed(&at, logs).into_iter().partition(|l| shared(&at, l.0));
+    for (name, _) in cut {
+        let file = dir.join(name);
+        log!("{}: not written: it may share its clusters with .{name}.new; run fsck.fat", file.display());
+    }
     let r = match new.is_empty() {
         true => Ok(vec![]),
         // MS_SYNCHRONOUS: each change on the disk before the next, the rename too (FAT has no journal).
         false => remount(libc::MS_SYNCHRONOUS | FLAGS)
-            .and_then(|()| write(&dir, &new))
+            .and_then(|()| write(&at, &new))
             .map(|()| new.iter().map(|l| l.0).collect())
             .map_err(|e| format!("{}: {e}", dir.display())),
     };
@@ -287,6 +299,7 @@ mod tests {
         let before = fs::metadata(dir.join(SHIM_KEPT)).unwrap().ino();
         // What a power cut while writing leaves.
         fs::write(dir.join(".dmesg.txt.new"), "half").unwrap();
+        assert!(!shared(&dir, DMESG_KEPT));
         let logs = [(SHIM_KEPT, b"shim\n".to_vec()), (DMESG_KEPT, b"next boot\n".to_vec())];
         assert_eq!(names(&changed(&dir, &logs)), [DMESG_KEPT]);
         write(&dir, &changed(&dir, &logs)).unwrap();
@@ -295,6 +308,9 @@ mod tests {
         let mut there: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         there.sort();
         assert_eq!(there, [DMESG_KEPT, SHIM_KEPT]);
+        // And one cut off while renamed.
+        fs::copy(dir.join(SHIM_KEPT), dir.join(".shim.log.new")).unwrap();
+        assert!(shared(&dir, SHIM_KEPT) && !shared(&dir, DMESG_KEPT));
         fs::remove_dir_all(&d).unwrap();
     }
 
