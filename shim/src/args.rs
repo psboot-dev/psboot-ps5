@@ -80,6 +80,7 @@ mod tests {
         assert_eq!(add("x -- y", &["quiet", "a=1"]), "x quiet a=1 -- y");
         assert_eq!(add("-- quiet", &["quiet", "a=1"]), "quiet a=1 -- quiet");
         assert_eq!(add("x --", &["quiet", "a=1"]), "x quiet a=1 --");
+        assert_eq!(add("x loglevel=7 -- y", &["quiet", "loglevel=3"]), "x loglevel=7 quiet -- y");
         assert_eq!(add("x", &["quiet", "a=123456789012345678901234567890123456789012345678901234567890"]), "x quiet");
     }
 }

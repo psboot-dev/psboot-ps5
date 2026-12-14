@@ -3,8 +3,8 @@
 //! pace, its DP AUX transactions and ICC messages with the HDMI bridge, and the PSP message from an SVM guest, as
 //! the PS5's transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and a BGRT (bgrt.rs) hands the logo on. psboot's kernel
-//! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is, and quiet, unless
-//! psboot.ps5.shim_quiet=0.
+//! gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is, and quiet loglevel=3,
+//! unless psboot.ps5.shim_quiet=0.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. The bridge's HDCP is stopped only on event 4, as Linux
 //! does.
@@ -888,10 +888,12 @@ pub unsafe fn light(bp: u64, db: u64, mb: u64) -> u64 {
     wr(bp + si::CAPABILITIES, rd::<u32>(bp + si::CAPABILITIES) | si::CAPABILITY_64BIT_BASE);
     wr(bp + si::EXT_LFB_BASE, (fb >> 32) as u32);
     log.at().s("screen_info set");
-    // quiet: the logo stays (fbcon takes over only when written to), psboot's log under it (psboot.logo_log).
-    let words = [b"spcie.keep_display=1".as_slice(), b"amdgpu.seamless=1", b"printk.devkmsg=on", b"quiet"];
+    // quiet loglevel=3, as psboot's UKI has them: the logo stays (fbcon takes over only when written to), psboot's
+    // log under it (psboot.logo_log).
+    let words =
+        [b"spcie.keep_display=1".as_slice(), b"amdgpu.seamless=1", b"printk.devkmsg=on", b"quiet", b"loglevel=3"];
     let quiet = option(bp, b"psboot.ps5.shim_quiet=") != Some(b"0");
-    kernel_args(&words[..if quiet { 4 } else { 3 }]);
+    kernel_args(&words[..if quiet { 5 } else { 3 }]);
     if drawn.is_none() {
         return 0;
     }
