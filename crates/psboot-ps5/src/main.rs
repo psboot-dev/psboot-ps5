@@ -99,6 +99,7 @@ fn main() {
         Some("move-state") => return state::moved(Path::new("/var"), || true),
         _ => {}
     }
+    psboot::screen();
     ui::pad::add(PAD);
     // In this order: the display debug hooks run before the menu's drivers load and before files are kept;
     // Handed unmounts what they kept files on.
@@ -134,10 +135,10 @@ impl Plugin for Ps5 {
         &["ps5.keep_display"]
     }
 
-    /// The shim's, for this kernel: the entry's own options say how quiet its boot is (rhgb), and its programs'
-    /// writes to /dev/kmsg stay rate-limited.
+    /// The shim's, for this kernel: its programs' writes to /dev/kmsg stay rate-limited. psboot keeps its quiet and
+    /// loglevel= itself.
     fn not_passed(&self) -> &'static [&'static str] {
-        &["quiet", "printk.devkmsg"]
+        &["printk.devkmsg"]
     }
 
     /// No drivers for a menu in this initramfs.

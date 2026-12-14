@@ -91,7 +91,8 @@ if grep -q "^exec \|^mount -t securityfs \|cttyhack sh\$" "$W/init"; then exit 1
 
 run() { # <cmdline> [podman args]
     rm -f "$W/kexec.log"
-    local cmdline="$1"
+    # psboot.quiet=0: psboot's lines in init.log, which the checks read, not only in the kernel's log.
+    local cmdline="psboot.quiet=0 $1"
     shift
     "$PODMAN" run --rm -i --privileged --cap-drop SYS_BOOT --platform linux/amd64 --timeout 120 \
         -e PSBOOT_CMDLINE="$cmdline" -e PSBOOT_KEXEC=/bin/kexec "$@" \
@@ -154,10 +155,10 @@ else
 fi
 umount "$W/mnt"
 
-# quiet and printk.devkmsg= are the shim's, for this kernel alone.
-run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1 quiet printk.devkmsg=on loglevel=4"
-expect "psboot.<key> not passed on, nor quiet and printk.devkmsg=" \
-    "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 loglevel=4\$"
+# quiet, loglevel= and printk.devkmsg= are the shim's, for this kernel alone.
+run "psboot.root=LABEL=$LABEL psboot.wait=3 psboot.entry=ostree-1 quiet printk.devkmsg=on loglevel=3 rhgb"
+expect "psboot.<key> not passed on, nor quiet, loglevel= and printk.devkmsg=" \
+    "--command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/old/0 console=tty0 rhgb\$"
 
 # The loader's built-in fallback has root=/dev/sda2 (the FAT partition).
 run "root=/dev/sda2 rw rootwait console=tty0 psboot.root=LABEL=$LABEL psboot.wait=3 usbcore.autosuspend=-1 init=/bin/sh -- quiet systemd.unit=multi-user.target"
