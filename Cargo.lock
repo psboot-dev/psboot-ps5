@@ -779,7 +779,7 @@ dependencies = [
 [[package]]
 name = "psboot"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "libc",
  "psboot-blk",
@@ -804,12 +804,12 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-bootc-layout"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "psboot-core",
 ]
@@ -817,12 +817,12 @@ dependencies = [
 [[package]]
 name = "psboot-bootcfg"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-bt"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "libc",
 ]
@@ -830,12 +830,12 @@ dependencies = [
 [[package]]
 name = "psboot-chain"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-core"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "flate2",
  "libc",
@@ -851,7 +851,7 @@ dependencies = [
 [[package]]
 name = "psboot-dm"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "aes",
  "argon2",
@@ -868,7 +868,7 @@ dependencies = [
 [[package]]
 name = "psboot-efi"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "fatfs",
  "libc",
@@ -879,12 +879,12 @@ dependencies = [
 [[package]]
 name = "psboot-formats"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-images"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "psboot-json",
  "sha2 0.11.3",
@@ -893,7 +893,7 @@ dependencies = [
 [[package]]
 name = "psboot-install"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "libc",
  "psboot-blk",
@@ -912,17 +912,17 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-logo"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-net"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "libc",
  "psboot-url",
@@ -931,7 +931,7 @@ dependencies = [
 [[package]]
 name = "psboot-plugin"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "psboot-json",
  "rustix",
@@ -954,7 +954,7 @@ dependencies = [
 [[package]]
 name = "psboot-psb"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "libc",
  "psboot-core",
@@ -964,7 +964,7 @@ dependencies = [
 [[package]]
 name = "psboot-registry"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "psboot-images",
  "ruzstd",
@@ -975,12 +975,12 @@ dependencies = [
 [[package]]
 name = "psboot-selinux"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "psboot-sig"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "libc",
  "psboot-core",
@@ -990,7 +990,7 @@ dependencies = [
 [[package]]
 name = "psboot-squashfs"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "miniz_oxide 0.8.9",
  "ruzstd",
@@ -999,7 +999,7 @@ dependencies = [
 [[package]]
 name = "psboot-ui"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 dependencies = [
  "drm",
  "fontdue",
@@ -1013,7 +1013,7 @@ dependencies = [
 [[package]]
 name = "psboot-url"
 version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#a376a62fd036394068266972d9f971ab1e0afd42"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
 name = "quote"
