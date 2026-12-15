@@ -347,6 +347,9 @@ fn a_post_from_another_address_needs_the_token() {
         assert_eq!(p.code("GET", path, &p.host()), 401, "{path}");
         assert_eq!(p.code("GET", path, &format!("{}Authorization: Bearer {token}\r\n", p.host())), 200, "{path}");
     }
+    let mut logo = ureq::get(format!("http://localhost:{}/logo.bmp", p.port)).call().unwrap();
+    assert_eq!(logo.headers()["content-type"], "image/bmp", "the logo, as the page, needs no code");
+    assert!(logo.body_mut().read_to_vec().unwrap().starts_with(b"BM"));
     let qr = p.json("status")["lan_qr"].as_str().unwrap().to_string();
     assert!(qr.starts_with("<svg ") && qr.contains("<path d=\"M"), "{qr}");
 
