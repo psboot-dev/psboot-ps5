@@ -370,6 +370,11 @@ version = "0.1.0"
 source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
 
 [[package]]
+name = "psboot-logo"
+version = "0.1.0"
+source = "git+https://github.com/psboot-dev/psboot#51adcc1678901da7d73967930ede7cab7424b365"
+
+[[package]]
 name = "psboot-payload"
 version = "0.2.54"
 dependencies = [
@@ -378,6 +383,7 @@ dependencies = [
  "ps5-std-rt",
  "psboot-formats",
  "psboot-images",
+ "psboot-logo",
  "psboot-registry",
  "qrcodegen",
  "ruzstd",

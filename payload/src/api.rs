@@ -141,7 +141,7 @@ pub fn handle(mut req: Request) {
     }
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-    let auth = if path == "/" { Auth::Ok } else { auth(&req, path) };
+    let auth = if matches!(path, "/" | "/logo.bmp") { Auth::Ok } else { auth(&req, path) };
     let refusal = match auth {
         Auth::Ok => None,
         Auth::NoToken | Auth::WrongToken => Some((401, "the code on the PS5 screen is needed")),
@@ -153,6 +153,7 @@ pub fn handle(mut req: Request) {
     }
     let res = match (req.method().clone(), path) {
         (Method::Get, "/") => page(),
+        (Method::Get, "/logo.bmp") => reply(200, "image/bmp", psboot_logo::LOGO.to_vec()),
         (Method::Get, "/api/status") => json_reply(200, status(from_ps5(&req))),
         (Method::Get, "/api/images") => json_reply(200, images::list()),
         (Method::Get, "/api/log") => log_since(query_arg(query, "from").parse().unwrap_or(0)),

@@ -6,7 +6,9 @@
 <style>
   :root { color-scheme: dark; --bg: #111418; --fg: #e8eaed; --dim: #9aa0a6; --accent: #4c8dff; --card: #1b1f24; --danger: #c0392b; --on: #1f3352; }
   body { margin: 0 auto; max-width: 1100px; padding: 24px; background: var(--bg); color: var(--fg); font: 18px/1.45 system-ui, sans-serif; }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+  /* psboot's logo, psboot-logo's BMP: on black, which lighten leaves the page's colour. */
+  #logo { height: 56px; margin-right: -4px; mix-blend-mode: lighten; }
   h1 { margin: 0; font-size: 28px; }
   h2 { margin: 0 0 8px; font-size: 21px; }
   .dim { color: var(--dim); }
@@ -42,7 +44,7 @@
   #lan code { font: 22px ui-monospace, monospace; user-select: all; }
   pre { margin: 0; max-height: 40vh; overflow: auto; font-size: 15px; white-space: pre-wrap; }
 </style>
-<header><h1>psboot</h1><span class="dim" id="status">…</span></header>
+<header><img id="logo" src="logo.bmp" alt=""><h1>psboot</h1><span class="dim" id="status">…</span></header>
 <div id="lan" hidden><img id="lan-qr" alt="" hidden><div><span class="dim">On a phone or PC:</span> <code id="lan-url"></code></div></div>
 
 <section id="job" hidden>
