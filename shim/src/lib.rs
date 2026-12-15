@@ -10,11 +10,8 @@ const X86_SUBARCH_PS5: u32 = 5;
 
 mod args;
 #[cfg(target_os = "none")]
-mod bgrt;
-#[cfg(target_os = "none")]
 mod display;
 mod edid;
-mod logo;
 mod modes;
 #[cfg(target_os = "none")]
 mod ps5;
