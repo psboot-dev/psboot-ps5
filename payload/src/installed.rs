@@ -1,7 +1,7 @@
 //! The image on the USB drive's root: its default boot entry's deployment's, else the newest origin file.
 use crate::ext4::Fs;
-use psboot_formats::bls::{self, Deployment, Entry};
-use psboot_formats::origin;
+use psboot_bootc_layout::{Deployment, origin};
+use psboot_formats::bls::{self, Entry};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
