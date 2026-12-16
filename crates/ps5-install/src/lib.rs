@@ -5,7 +5,8 @@ pub mod method;
 pub mod platform;
 pub mod usb;
 
-use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, UBOOT_SHIM, cmdline, replace, write_boot_files};
+use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, UBOOT_SHIM, cmdline, write_boot_files};
+use psboot_core::config::replace;
 use psboot_install::{Res, log};
 use std::fs::{self, File};
 use std::path::Path;
@@ -30,7 +31,9 @@ pub fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
         r => r.map_err(|e| format!("{}: {e}", file.display()))?,
     };
     let line = cmdline::set(&old, cmdline::ROOT, &format!("LABEL={label}"));
-    replace(&file, format!("{line}\n").as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+    fs::create_dir_all(dir)
+        .and_then(|()| replace(&file, format!("{line}\n").as_bytes()))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(line)
 }
 
