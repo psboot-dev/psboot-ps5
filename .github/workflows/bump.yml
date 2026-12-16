@@ -33,7 +33,10 @@ jobs:
         id: lock
         run: |
           old="$(grep -om1 '/psboot#[0-9a-f]\{40\}' Cargo.lock | cut -d'#' -f2)"
-          new="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot" refs/heads/main | cut -f1)"
+          # On its own line: a failed ls-remote fails the job, with no empty pin made of it.
+          refs="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot" refs/heads/main)"
+          new="${refs%%[[:space:]]*}"
+          [[ $new =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $new"; exit 1; }
           echo "psboot $old -> $new"
           # Stage-1's build takes psboot-build, psboot-stub and psbootctl from it, which psboot's CI publishes after its tests.
           if ! skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:${new::12}" >/dev/null; then
