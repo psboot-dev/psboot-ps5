@@ -10,7 +10,7 @@ use psboot_install::target::{Target, fs_on, unfinished};
 use psboot_install::udev::props;
 use psboot_install::{BLKRRPART, Dev, Res, confirm, dev_name, log, mounted, open, part_path, sysfs, wait_for};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt};
 use std::path::{Path, PathBuf};
@@ -149,9 +149,53 @@ fn init_ready(write: bool) -> Res<(Dev, u64)> {
     Ok((d, last_lba))
 }
 
+/// Whether a GPT on the disk has the root init makes as its partition 1. Read from the disk, not from the kernel's
+/// partitions, which may not be there yet: an ordinary GPT (a test's disk) and the PS5 kernel's, each with its
+/// backup. An error when that cannot be told: the disk is not read, or a table on it fails its checks.
+fn root_in(f: &File, sectors: u64) -> Res<bool> {
+    let mut failed = false;
+    for lba in [1, sectors.saturating_sub(1), gpt::PS5_HEADER_LBA, sectors.saturating_sub(1 + TAIL)] {
+        if lba == 0 || lba >= sectors {
+            continue;
+        }
+        let mut h = [0; 512];
+        f.read_exact_at(&mut h, lba * 512).map_err(|e| format!("read: {e}"))?;
+        if !h.starts_with(gpt::SIGNATURE) {
+            continue;
+        }
+        match gpt::read_at(f, lba, 512) {
+            Some(t) if t.iter().any(|e| e.n == 1 && e.name == M2_ROOT) => return Ok(true),
+            Some(_) => {}
+            None => failed = true,
+        }
+    }
+    match failed {
+        true => Err("a partition table on it does not pass its checks, so Linux may be on it; not erasing it. \
+                     To erase it all the same: sudo ps5-install init"
+            .into()),
+        false => Ok(false),
+    }
+}
+
+/// [`root_in`] for the disk at `path`.
+fn has_root(path: &str) -> Res<bool> {
+    let size = File::open(path).and_then(|mut f| Ok((f.seek(SeekFrom::End(0))?, f)));
+    let (size, f) = size.map_err(|e| format!("{path}: {e}"))?;
+    root_in(&f, size / 512).map_err(|e| format!("{path}: {e}"))
+}
+
 pub fn init(yes: bool) -> Res {
+    init_as(yes, false)
+}
+
+/// [`init`]; with `first`, only while the SSD still has no Linux partition, looked for through the handle that
+/// writes the table.
+fn init_as(yes: bool, first: bool) -> Res {
     let path = disk_path()?;
     let (d, last_lba) = init_ready(true)?;
+    if first && root_in(&d.f, d.size / 512).map_err(|e| format!("{path}: {e}"))? {
+        return Err(format!("{path} has a Linux partition now; not erasing it"));
+    }
     let (start, end, esp_end) = layout(last_lba);
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
@@ -200,6 +244,14 @@ pub fn part_name(part: &str) -> Option<String> {
         .or_else(|| props(&name, gpt::ps5_table).into_iter().find(|(k, _)| k == "ID_PART_ENTRY_NAME").map(|p| p.1))
 }
 
+/// Partition 1 holds nothing to keep: no file system, or a root whose install did not finish.
+fn unfinished_root(part: &str) -> Res {
+    match fs_on(part) {
+        (t, l) if unfinished(t, &l) => Ok(()),
+        (t, l) => Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
+    }
+}
+
 /// The image's psboot onto the FAT partition, and the root in its cmdline.txt; returns that line.
 fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
     let psboot = image_psboot(dir)?;
@@ -241,18 +293,17 @@ impl Target for M2 {
             return Err(format!("no M.2 SSD ({disk})"));
         }
         let ready = || init_ready(false).map(drop).map_err(|e| format!("could not partition the SSD: {e}"));
-        if part_name(&part).is_none_or(|n| n != M2_ROOT) {
+        if !has_root(&disk)? {
             ready()?;
             log("the M.2 SSD has no Linux partition yet: it is erased once the image and the runtime are found");
             self.init = Init::Erase;
             return Ok(());
         }
-        match fs_on(&part) {
-            (t, l) if unfinished(t, &l) => {
-                log(&format!("{part} holds an install that did not finish; installing again"))
-            }
-            (t, l) => return Err(format!("{part} has a {t} file system labelled '{l}'; not touching it")),
+        if !wait_for(DEVICE_WAIT, || Path::new(&part).exists()) {
+            return Err(format!("{disk} has a Linux partition, but there is no {part}; not touching it"));
         }
+        unfinished_root(&part)?;
+        log(&format!("{part} holds an install that did not finish; installing again"));
         // Partitioned before init made an ESP: nothing on it to keep.
         if root.backend.uses_esp() && esp().is_err() {
             ready()?;
@@ -275,12 +326,13 @@ impl Target for M2 {
                     left = left.saturating_sub(ERASE_NOTICE);
                 }
                 cancel_point()?;
-                init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+                init_as(true, true).map_err(|e| format!("could not partition the SSD: {e}"))?;
                 wait_for(DEVICE_WAIT, || Path::new(&part).exists());
             }
             Init::Esp => {
                 log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", root.backend.name()));
                 cancel_point()?;
+                unfinished_root(&part)?;
                 init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
                 wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
             }
@@ -393,6 +445,34 @@ mod tests {
         let broken = (crcs(), read(MBR_LBA, 1));
         assert!(add_esp(&f, last, g(3)).unwrap_err().contains("checks"));
         assert!((crcs(), read(MBR_LBA, 1)) == broken);
+        let _ = fs::remove_file(&img);
+    }
+
+    /// The disk's tables say whether Linux is on it; one that fails its checks, or a disk that is not read, does
+    /// not say there is none.
+    #[test]
+    fn a_linux_root_is_looked_for_on_the_disk() {
+        let img = std::env::temp_dir().join(format!("ps5-m2-root-{}.img", std::process::id()));
+        let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
+        f.set_len(8 << 30).unwrap();
+        let sectors = (8 << 30) / 512;
+        let last = sectors - 1 - TAIL;
+        let (start, end, _) = layout(last);
+        let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
+        let named = |name: &str| [entry(1, gpt::ROOT_X86_64, g(1), start, end, name)];
+        assert_eq!(root_in(&f, sectors), Ok(false), "no table");
+        write_table(&f, last, &named("other"), &g(0)).unwrap();
+        assert_eq!(root_in(&f, sectors), Ok(false), "a table without the root");
+        write_table(&f, last, &named(M2_ROOT), &g(0)).unwrap();
+        assert_eq!(root_in(&f, sectors), Ok(true));
+        let unread = File::options().write(true).open(&img).unwrap();
+        assert!(root_in(&unread, sectors).unwrap_err().starts_with("read: "));
+        // The primary gone: the backup says it still.
+        f.write_all_at(&[0; 512], (MBR_LBA + 1) * 512).unwrap();
+        assert_eq!(root_in(&f, sectors), Ok(true));
+        // The backup's entries changed under its CRC32: no table says there is a root, and none that there is not.
+        f.write_all_at(b"X", (last - ENTRY_SECTORS) * 512 + 56).unwrap();
+        assert!(root_in(&f, sectors).unwrap_err().contains("does not pass its checks"));
         let _ = fs::remove_file(&img);
     }
 }
