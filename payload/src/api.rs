@@ -8,6 +8,7 @@ use psboot_registry::CANCEL;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -62,21 +63,24 @@ enum Auth {
     Ok,
     NoToken,
     WrongToken,
-    /// A wrong token came less than WRONG_TOKEN_WAIT ago, from any address.
+    /// A wrong token came less than WRONG_TOKEN_WAIT ago, from the same address.
     Locked,
 }
 
-/// The given token against [`token`], unless a wrong one came too recently; a wrong one locks for WRONG_TOKEN_WAIT.
-fn check_token(given: &str) -> Auth {
-    static LOCKED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut until = LOCKED_UNTIL.lock().unwrap();
-    if until.is_some_and(|t| Instant::now() < t) {
+/// The token given from the address `from` against [`token`], unless a wrong one came from there too recently; a
+/// wrong one locks that address alone for WRONG_TOKEN_WAIT, so that no device keeps the others out.
+fn check_token(given: &str, from: Option<IpAddr>) -> Auth {
+    static LOCKED_UNTIL: Mutex<BTreeMap<Option<IpAddr>, Instant>> = Mutex::new(BTreeMap::new());
+    let mut locked = LOCKED_UNTIL.lock().unwrap();
+    let now = Instant::now();
+    locked.retain(|_, until| now < *until);
+    if locked.contains_key(&from) {
         return Auth::Locked;
     }
     if given.trim().eq_ignore_ascii_case(token()) {
         return Auth::Ok;
     }
-    *until = Some(Instant::now() + WRONG_TOKEN_WAIT);
+    locked.insert(from, now + WRONG_TOKEN_WAIT);
     Auth::WrongToken
 }
 
@@ -90,7 +94,8 @@ fn auth(req: &Request, path: &str) -> Auth {
         return Auth::Ok;
     }
     let given = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
-    given.and_then(|a| a.strip_prefix("Bearer ")).map_or(Auth::NoToken, check_token)
+    let from = req.remote_addr().map(|a| a.ip());
+    given.and_then(|a| a.strip_prefix("Bearer ")).map_or(Auth::NoToken, |t| check_token(t, from))
 }
 
 /// `f` with the POST's JSON arguments; T's defaults when it has none.
@@ -350,4 +355,20 @@ pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) 
         return json_reply(500, json!({ "error": "cannot start a thread" }));
     }
     json_reply(200, json!({ "started": job }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A wrong token keeps its sender out for a moment, and nobody else.
+    #[test]
+    fn a_wrong_token_locks_its_address_alone() {
+        let from = |n: u8| Some(IpAddr::from([192, 168, 1, n]));
+        assert!(matches!(check_token("wrong", from(2)), Auth::WrongToken));
+        assert!(matches!(check_token(token(), from(2)), Auth::Locked));
+        assert!(matches!(check_token(token(), from(3)), Auth::Ok));
+        std::thread::sleep(WRONG_TOKEN_WAIT);
+        assert!(matches!(check_token(token(), from(2)), Auth::Ok));
+    }
 }
