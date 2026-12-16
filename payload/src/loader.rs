@@ -8,6 +8,8 @@ use sha2::Digest;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The loader from PSBOOT_LOADER at build time, zstd-compressed; empty: downloaded from the site.
 const LOADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ps5-linux-loader.elf.zst"));
@@ -101,10 +103,15 @@ impl Handoff {
         Ok(Handoff { header, kernel, initrd })
     }
 
-    fn send(&self, to: &mut impl Write) -> std::io::Result<()> {
+    /// All but the last byte, then `before_last`, then that byte. The loader only reads until it has the last byte;
+    /// when it gave up before, a write here fails and `before_last` is not run.
+    fn send(&self, to: &mut impl Write, before_last: impl FnOnce()) -> std::io::Result<()> {
         to.write_all(&self.header)?;
         to.write_all(&self.kernel)?;
-        to.write_all(&self.initrd)
+        let (rest, last) = self.initrd.split_at(self.initrd.len().saturating_sub(1));
+        to.write_all(rest)?;
+        before_last();
+        to.write_all(last)
     }
 }
 
@@ -204,19 +211,23 @@ fn send(boot: &Path, from_data_dir: bool, once: &str) -> Result<(), String> {
     let handoff = Handoff::new(boot, &handoff::archive(boot, from_data_dir)?, once)?;
     let mut sock = elf_loader()?;
     let out = sock.try_clone().map_err(|e| format!("the ELF loader's connection: {e}"))?;
-    let m2 = ps5os::unmount_m2();
     sock.write_all(elf).map_err(|e| format!("send: {e}"))?;
+    let busy = Arc::new(AtomicBool::new(false));
+    let m2_busy = busy.clone();
     // The ELF loader hands the connection to the loader as its stdin and stdout.
     std::thread::spawn(move || {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             log(&format!("loader: {}", line.trim_end()));
             // "Going to rest mode in 5 seconds": once more if the M.2 was busy.
-            if !m2 && line.contains("rest mode") {
+            if m2_busy.load(Ordering::Relaxed) && line.contains("rest mode") {
                 ps5os::unmount_m2();
             }
         }
     });
-    handoff.send(&mut sock).map_err(|e| format!("the boot files to the loader: {e}"))?;
+    // The M.2 SSD's volumes stay mounted until the loader has the boot files: a start that fails before leaves them
+    // to PS5 OS.
+    let unmount = || busy.store(!ps5os::unmount_m2(), Ordering::Relaxed);
+    handoff.send(&mut sock, unmount).map_err(|e| format!("the boot files to the loader: {e}"))?;
     log("ps5-linux-loader has the boot files; Linux starts in a moment");
     Ok(())
 }
@@ -234,6 +245,35 @@ mod tests {
         assert!(patch.contains(&format!("h.initrd_size > ({}u << 20)", INITRD_MAX >> 20)));
         assert!(patch.contains(&format!("h.vram_size > ({}ull << 30)", VRAM_MAX >> 30)));
         assert!(patch.contains(&format!("(h.vram_size & (({}u << 20) - 1))", VRAM_STEP >> 20)));
+    }
+
+    /// Takes `room` bytes, then fails as a closed connection does.
+    struct Conn<'a>(&'a std::cell::Cell<usize>, usize);
+
+    impl Write for Conn<'_> {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.0.get() + b.len() > self.1 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.0.set(self.0.get() + b.len());
+            Ok(b.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// `before_last` runs once all but the last byte is written, and not when the connection closed before.
+    #[test]
+    fn before_the_last_byte() {
+        let h = Handoff { header: vec![1; 8], kernel: vec![2; 8], initrd: vec![3; 8] };
+        let (sent, at) = (std::cell::Cell::new(0), std::cell::Cell::new(None));
+        h.send(&mut Conn(&sent, 24), || at.set(Some(sent.get()))).unwrap();
+        assert_eq!((sent.get(), at.get()), (24, Some(23)));
+        let (sent, at) = (std::cell::Cell::new(0), std::cell::Cell::new(None));
+        assert!(h.send(&mut Conn(&sent, 20), || at.set(Some(sent.get()))).is_err());
+        assert_eq!(at.get(), None);
     }
 
     #[test]
