@@ -39,10 +39,12 @@ jobs:
           [[ $new =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $new"; exit 1; }
           echo "psboot $old -> $new"
           # Stage-1's build takes psboot-build, psboot-stub and psbootctl from it, which psboot's CI publishes after its tests.
-          if ! skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:${new::12}" >/dev/null; then
+          if ! skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:${new::12}" > "$RUNNER_TEMP/psboot.json"; then
             echo "no ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot:${new::12} yet"
             exit 0
           fi
+          # The digest its manifest has now, which stage1/build.sh checks after its pull.
+          echo "$new sha256:$(sha256sum < "$RUNNER_TEMP/psboot.json" | cut -d" " -f1)" > psboot.digest
           # The payload's manifest names its PS5 crates by path.
           payload/deps.sh
           cargo update -p psboot-core --precise "$new"
@@ -57,7 +59,7 @@ jobs:
           OLD: ${{ steps.lock.outputs.old }}
           NEW: ${{ steps.lock.outputs.new }}
         run: |
-          locks=(Cargo.lock shim/Cargo.lock payload/Cargo.lock)
+          locks=(Cargo.lock shim/Cargo.lock payload/Cargo.lock psboot.digest)
           if git diff --quiet -- "${locks[@]}"; then echo "the lock files are at psboot's main"; exit 0; fi
           if git fetch -q origin psboot-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- "${locks[@]}"; then
             echo "psboot-bump already has this"; exit 0

@@ -40,6 +40,8 @@ fi
 # has it, for "Try Linux…") and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>,
 # PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file> and PSBOOT_ROOTFS=<file> take others
 # (a local psboot's).
+# psboot.digest, "<rev> sha256:<hex>", is the digest $PSBOOT's manifest had when bump.yml pinned rev: the tag can be
+# pushed again, and a $PSBOOT with another digest is not used.
 # U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
 # UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
 # downloads and builds between runs.
@@ -50,15 +52,31 @@ grep -q "psboot#$rev\"" "$ROOT/shim/Cargo.lock" || { echo "shim/Cargo.lock is no
 owner="${url#https://github.com/}"
 PSBOOT="ghcr.io/${owner%%/*}/psboot:${rev::12}"
 PSBOOT="${PSBOOT,,}"
+drev="" digest=""
+[ ! -f "$ROOT/psboot.digest" ] || read -r drev digest _ < "$ROOT/psboot.digest" || true
+# Its manifest's digest as podman has it; empty without it.
+stored() {
+    "$PODMAN" artifact inspect "$PSBOOT" 2>/dev/null | grep -o '"Digest": *"sha256:[0-9a-f]*"' | grep -o 'sha256:.*[0-9a-f]' || true
+}
 pulled=""
 take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
     if [ -n "$2" ]; then
         cp "$2" "$SHIM/$1"
         return
     fi
-    if [ -z "$pulled" ] && ! "$PODMAN" artifact inspect "$PSBOOT" >/dev/null 2>&1 && ! "$PODMAN" artifact pull "$PSBOOT"; then
-        echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE= and PSBOOT_ROOTFS=<file> take others" >&2
-        exit 1
+    if [ -z "$pulled" ]; then
+        if [ "$drev" != "$rev" ] || ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "psboot.digest is not for psboot $rev: bump.yml writes it with the lock files; by hand: $rev sha256:<the sha256 of skopeo inspect --raw docker://$PSBOOT>" >&2
+            exit 1
+        fi
+        if [ "$(stored)" != "$digest" ] && ! "$PODMAN" artifact pull "$PSBOOT"; then
+            echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE= and PSBOOT_ROOTFS=<file> take others" >&2
+            exit 1
+        fi
+        if [ "$(stored)" != "$digest" ]; then
+            echo "$PSBOOT is $(stored), not $digest as psboot.digest pins: the tag was pushed again since" >&2
+            exit 1
+        fi
     fi
     pulled=1
     "$PODMAN" artifact extract --title "$3" "$PSBOOT" "$SHIM/$1"

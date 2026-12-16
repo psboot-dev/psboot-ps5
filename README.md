@@ -188,7 +188,8 @@ Four ways to fill one, each storing the image and the runtime by the digests the
 
 `Cargo.lock`, `shim/Cargo.lock` and `payload/Cargo.lock` pin one psboot commit, and the tests refuse two. The
 `bump` workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand,
-once psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1's build takes.
+once psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1's build takes. It writes the
+digest that artifact's manifest has into `psboot.digest` (`<commit> sha256:<hex>`), and stage-1's build takes no other.
 
 ## Credits
 
