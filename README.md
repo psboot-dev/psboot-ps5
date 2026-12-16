@@ -63,6 +63,12 @@ their addresses, as the kernel's log does. Without such a FAT (boot files from `
 that FAT is on `/boot/efi` (`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not
 mounted there when the root's own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
 
+With `psboot.remote=1` (the kernel's command line, `psboot/config`, or `set remote=1` in psboot's), stage-1 runs
+Dropbear (Alpine's) on port 22 for the public keys in `psboot/authorized_keys` on that FAT, the USB drive's or the
+M.2 SSD's ESP, beside the boot files: `ssh root@<address>` into psboot's shell, no passwords. psboot's Remote shell
+icon shows the address and the host key's fingerprint, new at each boot. Off by default; without that FAT there
+are no keys and no server.
+
 ## Reboots
 
 `psboot-ps5 load`, as the OS shuts down, makes a reboot a kexec into stage-1, so it stays in Linux. What systemd asks
