@@ -25,19 +25,21 @@ psboot-bootc-layout = { git = "https://github.com/psboot-dev/psboot", default-fe
 psboot-formats = { git = "https://github.com/psboot-dev/psboot" }
 psboot-images = { git = "https://github.com/psboot-dev/psboot" }
 psboot-logo = { git = "https://github.com/psboot-dev/psboot" }
-psboot-registry = { git = "https://github.com/psboot-dev/psboot" }
+# ring, as the payload has had: aws-lc is not built for the PS5.
+psboot-registry = { git = "https://github.com/psboot-dev/psboot", default-features = false, features = ["ring"] }
 qrcodegen = "1.8.0"
 ruzstd = "0.9.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tiny_http = "0.12"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [build-dependencies]
 ruzstd = "0.9.1"
 
 [dev-dependencies]
+# The tests ask the payload's own page, over plain HTTP.
+ureq = { version = "3", default-features = false }
 standin = { path = "../crates/standin" }
 
 [[test]]
