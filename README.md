@@ -23,7 +23,8 @@ sudo kernel/build.sh work/kmod
 sudo stage1/build.sh out/initrd.img work/kmod/lib/modules/<version>   # or none
 ```
 
-CI (`boot.yml`) publishes them as `ghcr.io/<owner>/psboot-ps5` (`latest`, the commit, `pr-<n>` with its head commit):
+CI (`boot.yml`) publishes them as `ghcr.io/<owner>/psboot-ps5` (`latest`, the commit, `pr-<n>` with its head commit;
+a pull request writes neither `latest` nor the tag of a commit on `main`, nor the kernel `main` reuses):
 `bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
 installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `psboot-ps5`, `ps5-install`, `psbootctl`,
 `ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them) and `rootfs.tar`.

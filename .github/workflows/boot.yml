@@ -35,14 +35,26 @@ jobs:
       - name: Key
         id: key
         env:
+          PR: ${{ github.event.number }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           key="$(find kernel -type f | sort | xargs cat | sha256sum | cut -c1-12)"
-          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-kernel:$key"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          kernel="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-kernel"
+          ref="$kernel:$key"
           # Logged in: a new package starts private.
           echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          if skopeo inspect --raw "docker://$ref" >/dev/null 2>&1; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
+          have() { skopeo inspect --raw "docker://$1" >/dev/null 2>&1; }
+          # Only main writes :<key>, which main reuses; a pull request or another branch takes main's or builds its own
+          # under a tag of its own.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            if ! have "$ref"; then
+              scope="pr-$PR"
+              [ "$GITHUB_EVENT_NAME" = pull_request ] || scope="branch-$(tr -c 'A-Za-z0-9_.\n-' - <<<"$GITHUB_REF_NAME" | cut -c1-80)"
+              ref="$kernel:$scope-$key"
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          if have "$ref"; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.key.outputs.have != 'true'
         with:
@@ -101,12 +113,18 @@ jobs:
           # A pull request's run is of its merge, tagged with the commit a lock file pins: its head.
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
-          # latest is main's: a run started by hand on another branch only names its commit.
           tags="${COMMIT::12}"
-          [ "$GITHUB_REF_NAME" != main ] || tags+=" latest"
-          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            tags+=" latest"
+          else
+            # Not main's run: no tag main's runs write. A commit already on main keeps main's build.
+            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
+            if [ "$status" = behind ] || [ "$status" = identical ]; then tags=; fi
+            [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
+          fi
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cd out
           for t in $tags; do
