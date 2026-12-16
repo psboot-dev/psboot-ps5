@@ -209,6 +209,10 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
             _ => {}
         }
     }
+    // A 206's Content-Range, as psboot-registry checks it on a resumed download.
+    fn range(start: usize, total: usize) -> String {
+        format!("Content-Range: bytes {start}-{}/{total}\r\n", total - 1)
+    }
     fn head<'a>(c: &'a mut TcpStream, status: &str, len: usize, extra: &str) -> std::io::Result<&'a mut TcpStream> {
         write!(c, "HTTP/1.1 {status}\r\nContent-Length: {len}\r\nConnection: close\r\n{extra}\r\n").map(|_| c)
     }
@@ -233,7 +237,10 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
             s.blobs_asked.push(path.rsplit('/').next().unwrap_or("").into());
         }
         drop(s);
-        let kind = media_type.map_or(String::new(), |t| format!("Content-Type: {t}\r\n"));
+        let mut kind = media_type.map_or(String::new(), |t| format!("Content-Type: {t}\r\n"));
+        if start > 0 {
+            kind += &range(start, body.len());
+        }
         let status = if start > 0 { "206 Partial Content" } else { "200 OK" };
         return head(&mut c, status, body.len() - start, &kind)?.write_all(&body[start..]);
     }
@@ -264,10 +271,11 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         return head(&mut c, "307 Temporary Redirect", 0, "Location: /storage/blob\r\n").map(drop);
     } else if path == "/storage/blob" {
         let body = s.blob[start..].to_vec();
+        let extra = if start > 0 { range(start, s.blob.len()) } else { String::new() };
         let (cut, slow) = (s.cut, s.slow);
         s.cut = false;
         drop(s);
-        let c = head(&mut c, if start > 0 { "206 Partial Content" } else { "200 OK" }, body.len(), "")?;
+        let c = head(&mut c, if start > 0 { "206 Partial Content" } else { "200 OK" }, body.len(), &extra)?;
         if cut {
             return c.write_all(&body[..body.len() / 3]);
         }
