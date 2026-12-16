@@ -78,12 +78,14 @@ impl Fs {
     fn inode(&self, ino: u64) -> Result<Inode, String> {
         let ino = ino.checked_sub(1).ok_or("ext4: inode 0")?;
         let (g, i) = (ino / self.ipg, ino % self.ipg);
-        let gd = self.rd(self.dsize, (self.first + 1) * self.bs + g * self.dsize)?;
+        let gd_at = g.checked_mul(self.dsize).and_then(|o| o.checked_add((self.first + 1) * self.bs));
+        let gd = self.rd(self.dsize, gd_at.ok_or("ext4: bad inode number")?)?;
         let mut table = le(&gd[8..12]);
         if self.is64 {
             table |= le(&gd[0x28..0x2c]) << 32;
         }
-        Ok(Inode(self.rd(self.isize, self.block(table)? + i * self.isize)?))
+        let at = self.block(table)?.checked_add(i * self.isize).ok_or("ext4: bad inode table")?;
+        Ok(Inode(self.rd(self.isize, at)?))
     }
 
     /// Its data; a short symlink's target is in the inode itself.
@@ -252,5 +254,22 @@ mod tests {
         let mut reads = EXTENT_NODES;
         assert_eq!(fs.extents(&node(1, 1, 2)[..60], &mut out, 0, &mut reads), Ok(()));
         assert_eq!(reads, EXTENT_NODES - 1);
+    }
+
+    /// An inode table at the last block a u64 can address: an inode past its first block is refused, not read from
+    /// the start of the disk.
+    #[test]
+    fn an_inode_past_what_a_u64_counts() {
+        let path = std::env::temp_dir().join(format!("ps5-ext4-table-{}", std::process::id()));
+        let mut gd = vec![0u8; 4096];
+        let table = u64::MAX / 4096;
+        gd[8..12].copy_from_slice(&(table as u32).to_le_bytes());
+        gd[0x28..0x2c].copy_from_slice(&((table >> 32) as u32).to_le_bytes());
+        std::fs::write(&path, [vec![0; 4096], gd].concat()).unwrap();
+        let f = File::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let fs = Fs { f, bs: 4096, ipg: 32, isize: 256, dsize: 64, first: 0, is64: true };
+        assert_eq!(fs.inode(17).err().as_deref(), Some("ext4: bad inode table"));
+        assert_eq!(fs.inode(u64::MAX).err().as_deref(), Some("ext4: bad inode number"));
     }
 }

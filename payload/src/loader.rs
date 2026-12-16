@@ -112,7 +112,7 @@ impl Handoff {
 /// its section headers or its last section, whichever is further.
 fn elf_len(elf: &[u8]) -> Option<usize> {
     let at = |o: usize, n: usize| -> Option<u64> {
-        let b = elf.get(o..o + n)?;
+        let b = elf.get(o..o.checked_add(n)?)?;
         Some(b.iter().rev().fold(0, |v, &c| v << 8 | c as u64))
     };
     let (shoff, shnum) = (at(0x28, 8)? as usize, at(0x3c, 2)? as usize);
@@ -120,7 +120,7 @@ fn elf_len(elf: &[u8]) -> Option<usize> {
     for i in 0..shnum {
         let sh = shoff + i * 64;
         if at(sh + 4, 4)? != 8 {
-            end = end.max((at(sh + 0x18, 8)? + at(sh + 0x20, 8)?) as usize);
+            end = end.max(at(sh + 0x18, 8)?.checked_add(at(sh + 0x20, 8)?)? as usize);
         }
     }
     (end <= elf.len()).then_some(end)
@@ -249,6 +249,9 @@ mod tests {
         elf[0xc0 + 0x18..0xc0 + 0x20].copy_from_slice(&0x1000u64.to_le_bytes());
         assert_eq!(elf_len(&elf), Some(0x140));
         assert_eq!(elf_len(&elf[..0x13f]), None);
+        // A section that ends past what a u64 counts.
+        elf[0x80 + 0x18..0x80 + 0x20].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(elf_len(&elf), None);
     }
 
     #[test]
