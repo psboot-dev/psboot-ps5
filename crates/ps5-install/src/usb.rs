@@ -241,8 +241,12 @@ fn kernel_parts(disk: &str, sector: u64, table: &[Entry], data: bool) -> Res {
     Ok(())
 }
 
-fn sector_of(disk: &str) -> u64 {
-    sysfs(disk, "queue/logical_block_size").and_then(|s| s.parse().ok()).unwrap_or(512u64)
+/// The logical sector size of the disk at `disk`, a /dev path. Its GPT is laid out in it, so none is assumed.
+fn sector_of(disk: &str) -> Res<u64> {
+    sysfs(disk, "queue/logical_block_size")
+        .and_then(|s| s.parse().ok())
+        .filter(|s| [512, 4096].contains(s))
+        .ok_or_else(|| format!("{disk}: could not tell its sector size; not changing it"))
 }
 
 /// The USB drive of `size` bytes, with a GPT of a FAT named ps5boot and a root named ps5root: as it is when it
@@ -250,7 +254,7 @@ fn sector_of(disk: &str) -> u64 {
 /// unless that is 0. Writes nothing.
 fn by_size(size: u64, data: u64) -> Res<Drive> {
     let disk = chosen(size)?;
-    let sector = sector_of(&disk);
+    let sector = sector_of(&disk)?;
     let table = gpt::table(Path::new(&disk), sector);
     if let (Some(root), Some(fat)) = (in_table(&table, USB_ROOT), in_table(&table, USB_FAT)) {
         log(&format!("{disk} has a {USB_FAT} and a {USB_ROOT} partition already"));
@@ -276,7 +280,8 @@ fn by_name(name: &str, size: u64, data: u64) -> Res<Drive> {
     }
     let disk = format!("/dev/{name}");
     log(&format!("the USB drive the menu named: {disk}, {} MiB; {}", size >> 20, describe(&disk)));
-    to_erase(disk, size, sector_of(name), data)
+    let sector = sector_of(&disk)?;
+    to_erase(disk, size, sector, data)
 }
 
 /// `disk`, to be erased and partitioned: not one with an image store, nor one too small.
@@ -499,6 +504,14 @@ mod tests {
         assert!(refused.starts_with(&format!("2 USB drives of {size} bytes (sda, sdb)")), "{refused}");
         assert_eq!(pick(&two, 4_000_000 * 512).as_deref(), Ok("/dev/loop3"));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    /// A disk whose sector size is not found, as one named without /dev, is not taken to have 512-byte sectors.
+    #[test]
+    fn no_sector_size_assumed() {
+        for disk in ["psboot-none", "/dev/psboot-none"] {
+            assert!(sector_of(disk).unwrap_err().ends_with("could not tell its sector size; not changing it"));
+        }
     }
 
     fn sfdisk(img: &Path, args: &[&str]) -> String {
