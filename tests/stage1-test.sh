@@ -106,6 +106,11 @@ run() { # <cmdline> [podman args]
 }
 
 fail=0
+# psboot.remote=1's dropbear and dropbearkey, and the hook that stops it when psboot ends.
+zstd -q -d -c "$1" | cpio -t --quiet > "$W/stage1.list"
+for f in usr/sbin/dropbear usr/bin/dropbearkey usr/lib/psboot/exit/remote; do
+    if grep -qxE "(\./)?$f" "$W/stage1.list"; then echo "ok   $f in stage-1"; else echo "FAIL no $f in stage-1"; fail=1; fi
+done
 expect() { # <name> <pattern>
     if grep -q -- "$2" "$W/kexec.log" 2>/dev/null; then
         echo "ok   $1"

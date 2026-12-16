@@ -132,6 +132,13 @@ for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
     [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
 done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
+# psboot.remote=1's SSH server, where psboot runs them, and its exit hook, as its remote set has them.
+apk add --no-cache dropbear >/dev/null
+for p in /usr/sbin/dropbear /usr/bin/dropbearkey; do
+    [ -x "$p" ] || { echo "no $p" >&2; exit 1; }
+    copy_bin "$R" "$p"
+done
+echo 'killall dropbear 2>/dev/null' > "$R/usr/lib/psboot/exit/remote"
 # The installer, which psboot's "Install Linux…" runs too: ps5-install, mkfs.vfat for the FAT of a USB drive it
 # partitions, mkfs.exfat for the data partition it adds when asked.
 build ps5-install
