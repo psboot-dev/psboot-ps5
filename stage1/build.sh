@@ -125,8 +125,8 @@ else
 fi
 args+=(-v "$SHIM:/shim:ro")
 # Which stage-1 this is, for psboot-ps5: one started from /data boots a newer one on the M.2 SSD's ESP.
-# nightly.<commit's UTC time>-g<commit>: a shallow checkout has no commit count.
-if build="$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M%S --format=nightly.%cd-g%h 2>/dev/null)"; then
+# The id is <commit's UTC time, YYYYMMDDhhmm>g<commit>, as psboot's BUILD is. A shallow checkout has no commit count.
+if build="$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M --abbrev=7 --format=%cdg%h 2>/dev/null)"; then
     git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null || build="$build-dirty"
     args+=(-e "PSBOOT_PS5_BUILD=$build")
 fi

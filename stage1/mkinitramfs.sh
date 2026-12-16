@@ -144,7 +144,8 @@ install -D -m 0755 "$T/ps5-install" "$R/usr/bin/ps5-install"
 pack "$R" "$1"
 
 # psboot.efi, which U-Boot starts, so the OS gets UEFI: the kernel and stage-1 on psboot-stub, with the version
-# psbootctl update orders builds by, <ps5-platform's version>+<PSBOOT_PS5_BUILD>.
+# psbootctl update orders builds by. As psboot_core::uki::version makes it, the version is <ps5-platform's
+# version>+<PSBOOT_PS5_BUILD>, which sorts after that release and before the next.
 if [ -n "${M:-}" ] && [ -e "$M/vmlinuz" ]; then
     v=""
     if [ -n "${PSBOOT_PS5_BUILD:-}" ]; then
