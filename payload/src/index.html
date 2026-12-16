@@ -56,6 +56,7 @@
 <section>
   <h2>Start Linux</h2>
   <div id="next"></div>
+  <div class="note" id="boot-replaced" hidden></div>
   <div class="dim">Boot order:</div>
   <ol>
     <li id="o-usb"><b>USB drive</b> <span class="dim"></span></li>
@@ -130,8 +131,9 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>: latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow this tag whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
-      <label>Tag <input id="boot-ref" placeholder="latest"></label>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>. No tag: those the image list pins by their digest, or latest if it pins none; latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow them whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
+      <label>Tag <input id="boot-ref" placeholder="the image list's"></label>
+      <label><input type="checkbox" id="boot-follow" onchange="saveBootFollow()">Replace the ones in <span class="data-dir"></span> when the payload starts</label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
       <label>Folder without a USB drive <input id="data-dir" placeholder="/data/ps5-linux/" autocomplete="off"></label>
       <div class="dim note">Under /data. The files already there stay: get the boot files again after a change.</div>
@@ -382,6 +384,9 @@
   function saveLanToken() {
     post('/api/settings', { lan_token: $('lan-token').checked }).then(function () { status(); });
   }
+  function saveBootFollow() {
+    post('/api/settings', { boot_follow: $('boot-follow').checked }).then(function () { status(); });
+  }
   function saveDataDir() {
     post('/api/settings', { data_dir: v('data-dir').trim() }).then(function () { status(); loadCmdline(); });
   }
@@ -405,6 +410,9 @@
     if (s.lan_qr) $('lan-qr').src = 'data:image/svg+xml,' + encodeURIComponent(s.lan_qr);
     $('lan-access').hidden = !s.lan;
     $('lan-token').checked = s.lan_token;
+    $('boot-follow').checked = i.boot_follow;
+    $('boot-replaced').hidden = !s.boot_replaced;
+    $('boot-replaced').textContent = s.boot_replaced ? 'When it started, psboot ' + s.boot_replaced + '. Advanced → Boot files turns this off.' : '';
     $('next').textContent = p.text;
     $('o-usb').className = p.from == 'usb' ? 'on' : '';
     $('o-data-dir').className = p.from == 'data_dir' ? 'on' : '';

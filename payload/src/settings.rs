@@ -74,7 +74,7 @@ pub fn install_conf() -> Result<(String, String), String> {
 
 /// Settings that stay in /data/psboot.conf: Linux gets the Wi-Fi and the time in memory ([`typed_wifi`],
 /// [`crate::handoff`]).
-const NOT_FOR_INSTALLER: [&str; 4] = ["time", "wifi_ssid", "wifi_psk", "lan_token"];
+const NOT_FOR_INSTALLER: [&str; 5] = ["time", "wifi_ssid", "wifi_psk", "lan_token", "boot_follow"];
 
 /// The disk the installer installs on, always named in its settings: it does not guess.
 #[derive(Clone, Copy)]
@@ -105,6 +105,11 @@ pub fn installer(conf: &str, target: InstallTarget) -> String {
 /// Whether a request from another device needs the code on the PS5 screen: lan_token=0 turns it off.
 pub fn lan_token() -> bool {
     conf::get(&conf(), "lan_token") != Some("0")
+}
+
+/// Whether /data's boot files are replaced when they are not those `boot=` names: boot_follow=0 turns it off.
+pub fn boot_follow() -> bool {
+    conf::get(&conf(), "boot_follow") != Some("0")
 }
 
 /// The passphrase typed on the page: in memory only, never in the settings file.
@@ -141,6 +146,7 @@ pub struct Settings {
     data_dir: Option<String>,
     usb_data_gib: Option<String>,
     lan_token: Option<bool>,
+    boot_follow: Option<bool>,
 }
 
 impl Settings {
@@ -150,7 +156,7 @@ impl Settings {
     }
 
     /// Each key with its value as the file has it.
-    fn values(&self) -> [(&'static str, Option<String>); 10] {
+    fn values(&self) -> [(&'static str, Option<String>); 11] {
         let trim = |v: &Option<String>| v.as_deref().map(|v| v.trim().to_string());
         [
             ("image", self.image.as_deref().map(crate::images::normalize)),
@@ -164,6 +170,7 @@ impl Settings {
             ("usb_data_gib", trim(&self.usb_data_gib)),
             // On unless turned off.
             ("lan_token", self.lan_token.map(|on| if on { "" } else { "0" }.to_string())),
+            ("boot_follow", self.boot_follow.map(|on| if on { "" } else { "0" }.to_string())),
         ]
     }
 }

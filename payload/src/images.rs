@@ -81,6 +81,31 @@ pub fn runtime() -> Result<String, String> {
     catalog()?.list.runtime.clone().ok_or_else(|| "the image list names no runtime".into())
 }
 
+/// Whether the payload has an image list to read: PSBOOT_CATALOG when it runs (tests) or at build time.
+pub fn has_catalog() -> bool {
+    let at_build = option_env!("PSBOOT_CATALOG").map(String::from);
+    registry::test_hook("PSBOOT_CATALOG").or(at_build).is_some_and(|u| !u.is_empty())
+}
+
+/// The boot files the list pins: its `boot_files`, `<repository>@sha256:<hex>`; None when it names none.
+pub fn boot_files() -> Result<Option<String>, String> {
+    pinned_boot_files(&catalog()?.bytes)
+}
+
+fn pinned_boot_files(bytes: &[u8]) -> Result<Option<String>, String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let b = &v["platforms"][PLATFORM]["boot_files"];
+    if b.is_null() {
+        return Ok(None);
+    }
+    let r = b.as_str().unwrap_or_default();
+    let digest = r.split_once('@').map(|(_, d)| d).unwrap_or_default();
+    match psboot_images::oci::sha256(digest) {
+        Ok(_) if Reference::parse(r).is_ok() => Ok(Some(r.to_string())),
+        _ => Err(format!("the ps5 list's boot files {b} are not named by a sha256 digest")),
+    }
+}
+
 /// bazzite, owner/ps5-bazzite or ghcr.io/owner/ps5-bazzite, with or without a tag. A name alone is the list's
 /// (its entry's name or its image's, ps5-bazzite), at the tag the list gives it.
 pub fn normalize(r: &str) -> String {
@@ -184,6 +209,20 @@ mod tests {
         );
         let bad = json!({ "method": "bootc", "images": [{ "name": "a", "image": "r:t", "tag": "t", "digest": "x" }] });
         assert_eq!(refused(json!({ "version": 3, "platforms": { "ps5": bad } })), "ps5: r:t: x: not a sha256 digest");
+    }
+
+    #[test]
+    fn the_boot_files_the_list_pins() {
+        let pinned = |b: Value| pinned_boot_files(json!({ "platforms": { "ps5": b } }).to_string().as_bytes());
+        let d = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(pinned(json!({})), Ok(None));
+        assert_eq!(pinned(json!({ "boot_files": null })), Ok(None));
+        let r = format!("ghcr.io/o/psboot-ps5@{d}");
+        assert_eq!(pinned(json!({ "boot_files": r })), Ok(Some(r)));
+        for bad in [json!("ghcr.io/o/psboot-ps5:latest"), json!("ghcr.io/o/psboot-ps5@sha256:aa"), json!(d), json!(1)] {
+            let e = pinned(json!({ "boot_files": bad })).unwrap_err();
+            assert!(e.ends_with("are not named by a sha256 digest"), "{e}");
+        }
     }
 
     #[test]

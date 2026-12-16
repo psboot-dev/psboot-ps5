@@ -19,7 +19,8 @@ The image list is the `ps5` list of a catalog, version 3, at the `CATALOG` repos
 one the payload installs), `runtime` (where `ps5-install` runs the method that makes every root), and `images` (each
 with its `name`, `base`, `image` and `tag`) and `per_release` (each with its `name`, `base`, `image` and, when the
 registry has any of its tags, `releases`, each with its `tag` and `image`, latest first, then the newest), each image
-and release with the `digest` its tag named once pushed. psboot-images reads it. The payload offers the images as the
+and release with the `digest` its tag named once pushed, and `boot_files`, the boot files by their digest
+(`ghcr.io/<owner>/psboot-ps5@sha256:<hex>`). psboot-images reads it. The payload offers the images as the
 list names them; a catalog of another version, or with a digest that is not sha256 or a runtime not named by its
 digest, gets one line saying so. Other platforms' lists sit beside it.
 
@@ -42,7 +43,13 @@ and the list's `runtime` copied the same way into a directory of its own, withou
 
 Settings live in `/data/psboot.conf`: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory),
 `filesystem=`, `backend=`, `label=`, `data_dir=` (under `/data/`), `usb_data_gib=` (a data partition, exFAT, at the end of a USB
-drive the installer erases whole; none by default).
+drive the installer erases whole; none by default), `boot_follow=0`.
+
+The boot files are those `boot=` names (a tag of `ghcr.io/<owner>/psboot-ps5`, or a reference); with none, the list's
+`boot_files`, checked against that digest as they download, else (a list without it, or none) `latest`, which the log
+says. Whenever the payload starts, those in `data_dir` are replaced when they are not those any more (only without a
+USB drive with boot files): the log and the page say from what to what; `boot_follow=0` (Advanced → Boot files) keeps
+them, and the log says what it kept.
 
 Build (Rust nightly, [ps5-rust](https://github.com/neokuze/ps5-rust) pinned by `deps.sh`, ps5-payload-sdk): `./build.sh`
 builds ps5-linux-loader at `loader/upstream`'s commit with `loader/*.patch`, and the payload with it built in. A

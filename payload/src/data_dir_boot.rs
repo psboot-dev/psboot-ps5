@@ -1,5 +1,5 @@
 //! The boot files in data_dir= (/data/ps5-linux/), where our loader looks when no USB drive has them.
-use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI};
+use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI, CONF};
 use crate::settings::{self, InstallTarget, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
 use ps5_platform::conf::INSTALL;
@@ -8,6 +8,7 @@ use psboot_formats::{cpio, pe};
 use psboot_images::settings::get;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, Once};
 
 fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
     write_in(&data_dir(), name, parts)
@@ -23,16 +24,36 @@ fn settings_cpio(data: &[u8]) -> Result<Vec<u8>, String> {
     cpio::write([cpio::Entry::new(INSTALL, cpio::FILE | 0o600, data)]).map_err(|e| format!("{INSTALL}: {e}"))
 }
 
-fn boot_ref(r: &str) -> String {
-    match r.trim() {
-        "" => crate::psboot_ps5(None),
+/// The boot files `boot=` names: a tag or a reference; none, those the image list pins, else PSBOOT_BOOT_TAG's or
+/// latest. Those named by a digest are checked against it as they are downloaded, before anything is written.
+fn boot_ref(r: &str) -> Result<String, String> {
+    Ok(match r.trim() {
+        "" => pinned()?.unwrap_or_else(|| crate::psboot_ps5(None)),
         r if r.contains('/') => crate::images::normalize(r),
         tag => crate::psboot_ps5(Some(tag)),
+    })
+}
+
+/// The boot files the image list pins, for a payload built without a tag of its own (a pull request's has one).
+fn pinned() -> Result<Option<String>, String> {
+    static SAID: Once = Once::new();
+    if option_env!("PSBOOT_BOOT_TAG").is_some_and(|t| !t.is_empty()) {
+        return Ok(None);
     }
+    let r = match crate::images::has_catalog() {
+        true => crate::images::boot_files().map_err(|e| format!("the boot files the image list pins: {e}"))?,
+        false => None,
+    };
+    if r.is_none() {
+        SAID.call_once(|| {
+            log(&format!("the image list pins no boot files: {}, as it is now", crate::psboot_ps5(None)))
+        });
+    }
+    Ok(r)
 }
 
 pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
-    let r = boot_ref(r);
+    let r = boot_ref(r)?;
     log(&format!("getting the boot files of {r}"));
     let files: HashMap<_, _> = registry::files(&r, &[ART_SHIM, ART_UKI, ART_INSTALL])?.into_iter().collect();
     let shim = files.get(ART_SHIM).is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
@@ -100,26 +121,62 @@ fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<Stri
 const GOT: &str = "psboot-ps5.txt";
 
 fn got(r: &str) -> Result<String, String> {
-    let r = boot_ref(r);
+    let r = boot_ref(r)?;
     Ok(format!("{r} {}\n", registry::digests(&r)?))
 }
 
-/// Notes in /data what its boot files are from now.
-fn note(r: &str) {
-    if let Err(e) = got(r).and_then(|g| write(GOT, &[g.as_bytes()])) {
-        log(&format!("{GOT}: {e}"));
+/// Notes in /data what its boot files are from now; the line noted.
+fn note(r: &str) -> Option<String> {
+    match got(r).and_then(|g| write(GOT, &[g.as_bytes()]).map(|()| g)) {
+        Ok(g) => Some(g),
+        Err(e) => {
+            log(&format!("{GOT}: {e}"));
+            None
+        }
     }
 }
 
-/// Whether /data's boot files are not those of the Advanced tag (latest: main) any more, or not known to be. Only
+/// From what to what, of two [`GOT`] lines: the artifacts, and for one not named by its digest, the layers that
+/// changed.
+fn change(old: Option<&str>, new: Option<&str>) -> String {
+    let parts = |l: Option<&str>| {
+        let mut w = l.unwrap_or("").split_whitespace();
+        (w.next().unwrap_or("unknown").to_string(), w.map(str::to_string).collect::<Vec<_>>())
+    };
+    let ((or, od), (nr, nd)) = (parts(old), parts(new));
+    if (or.contains('@') && nr.contains('@')) || od == nd {
+        return format!("{or} -> {nr}");
+    }
+    let only = |a: &[String], b: &[String]| {
+        let short = |d: &String| d.trim_start_matches("sha256:").get(..12).unwrap_or(d).to_string();
+        let s: Vec<String> = a.iter().filter(|d| !b.contains(d)).map(short).collect();
+        if s.is_empty() { "none".to_string() } else { s.join(" ") }
+    };
+    format!("{or} -> {nr}, layers {} -> {}", only(&od, &nd), only(&nd, &od))
+}
+
+/// What the payload replaced in /data by itself since it started, for the page.
+static REPLACED: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn replaced() -> Option<String> {
+    REPLACED.lock().unwrap().clone()
+}
+
+/// Whether /data's boot files are not those [`boot_ref`] names (the Advanced tag) any more, or not known to be. Only
 /// /data with boot files, which only an M.2 SSD install puts there, and only for a start from there: none with a
-/// USB drive that has boot files in, as the loader starts those.
+/// USB drive that has boot files in, as the loader starts those. With boot_follow=0, they stay, and the log says so.
 pub fn behind() -> bool {
     has_boot_files(&data_dir()) && disk::fat_dir().is_none() && {
         let r = get(&conf(), "boot").unwrap_or("").to_string();
         let have = std::fs::read_to_string(data_dir().join(GOT)).ok();
         match got(&r) {
-            Ok(now) => have.as_deref() != Some(&now),
+            Ok(now) if have.as_deref() == Some(&now) => false,
+            Ok(now) if !settings::boot_follow() => {
+                let what = change(have.as_deref(), Some(&now));
+                log(&format!("boot files in {}: kept, as boot_follow=0 says, not replaced: {what}", data_dir_str()));
+                false
+            }
+            Ok(_) => true,
             Err(e) => {
                 log(&format!("boot files in {}: not checked: {e}", data_dir_str()));
                 false
@@ -128,14 +185,19 @@ pub fn behind() -> bool {
     }
 }
 
-/// When the payload starts: /data's boot files follow the Advanced tag, as the OS keeps a USB drive's.
+/// When the payload starts: /data's boot files follow the Advanced tag, as the OS keeps a USB drive's, and the page
+/// and the log say what they were and are.
 pub fn follow() -> Result<(), String> {
     let r = get(&conf(), "boot").unwrap_or("").to_string();
+    let before = std::fs::read_to_string(data_dir().join(GOT)).ok();
     let files = boot_files(&r)?;
     let installer = waiting_installer()?;
     update_in(&data_dir(), &files, installer)?;
-    note(&r);
-    log(&format!("updated the boot files in {}", data_dir().display()));
+    let now = note(&r);
+    let what = format!("replaced the boot files in {}: {}", data_dir_str(), change(before.as_deref(), now.as_deref()));
+    log(&format!("{what} (boot_follow=0 in {CONF} keeps them)"));
+    *REPLACED.lock().unwrap() = Some(what);
+    crate::toast(&format!("The boot files in {} were replaced: see the page", data_dir_str()));
     Ok(())
 }
 
@@ -222,6 +284,20 @@ pub fn run(m2: M2) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_what_to_what() {
+        let (a, b, c) = ["a", "b", "c"].map(|x| format!("sha256:{}", x.repeat(64))).into();
+        let (r, p) = ("ghcr.io/o/psboot-ps5:latest", "ghcr.io/o/psboot-ps5@sha256:");
+        let was = format!("{r} {a} {b}\n");
+        assert_eq!(
+            change(Some(&was), Some(&format!("{r} {a} {c}\n"))),
+            format!("{r} -> {r}, layers bbbbbbbbbbbb -> cccccccccccc")
+        );
+        assert_eq!(change(Some(&was), Some(&format!("{p}1 {a} {b}\n"))), format!("{r} -> {p}1"));
+        assert_eq!(change(Some(&format!("{p}1 {a}")), Some(&format!("{p}2 {b}"))), format!("{p}1 -> {p}2"));
+        assert_eq!(change(None, Some(&was)), format!("unknown -> {r}, layers none -> aaaaaaaaaaaa bbbbbbbbbbbb"));
+    }
 
     #[test]
     fn the_installer_after_the_uki() {

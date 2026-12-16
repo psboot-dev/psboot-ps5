@@ -167,6 +167,17 @@ impl State {
             .to_string()
             .into_bytes()
     }
+
+    /// psboot-ps5's manifest, its layers the files in `boot` now.
+    pub fn boot_manifest(&self) -> Vec<u8> {
+        let layers: Vec<_> = boot_layers(self.boot.as_ref().unwrap())
+            .into_iter()
+            .map(
+                |(d, n, b)| json!({"digest": d, "size": b.len(), "annotations": {"org.opencontainers.image.title": n}}),
+            )
+            .collect();
+        json!({ "layers": layers }).to_string().into_bytes()
+    }
 }
 
 fn boot_layers(dir: &Path) -> Vec<(String, String, Vec<u8>)> {
@@ -242,13 +253,7 @@ fn serve(mut c: TcpStream, state: &Mutex<State>, url: &str) -> std::io::Result<(
         return head(&mut c, "401 Unauthorized", 0, &challenge).map(drop);
     } else if path.contains("/psboot-ps5/manifests/") {
         s.manifests.push(path.clone());
-        let layers: Vec<_> = boot_layers(s.boot.as_ref().unwrap())
-            .into_iter()
-            .map(
-                |(d, n, b)| json!({"digest": d, "size": b.len(), "annotations": {"org.opencontainers.image.title": n}}),
-            )
-            .collect();
-        json!({ "layers": layers }).to_string().into_bytes()
+        s.boot_manifest()
     } else if path.contains("/psboot-ps5/blobs/") {
         let want = path.rsplit('/').next().unwrap();
         boot_layers(s.boot.as_ref().unwrap()).into_iter().find(|l| l.0 == want).unwrap().2

@@ -299,6 +299,7 @@ fn status(from_ps5: bool) -> Value {
         "data_dir": settings::data_dir_str(),
         "default_cmdline": ps5_platform::DEFAULT_CMDLINE,
         "installer": data_dir_boot::has_installer(),
+        "boot_replaced": data_dir_boot::replaced(),
         "install": {
             "image": conf::get(&conf, "image"),
             "boot": conf::get(&conf, "boot"),
@@ -309,6 +310,7 @@ fn status(from_ps5: bool) -> Value {
             "backend": conf::get(&conf, "backend"),
             "label": conf::get(&conf, "label"),
             "usb_data_gib": conf::get(&conf, "usb_data_gib"),
+            "boot_follow": settings::boot_follow(),
         },
         "usb_root": disk::fat_dir()
             .and_then(|d| std::fs::read_to_string(d.join(ps5_platform::CMDLINE_TXT)).ok())

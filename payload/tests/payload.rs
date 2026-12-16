@@ -947,6 +947,74 @@ fn updating_the_boot_files() {
 }
 
 #[test]
+fn the_boot_files_the_image_list_pins() {
+    let ps5 = Ps5::new("psboot-boot-pin");
+    let p = |rel: &str| ps5.p(rel);
+    fs::create_dir_all(p("fs/data")).unwrap();
+    fs::write(p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\n").unwrap();
+    let payload = ps5.serve(&[]);
+    assert!(payload.job("data-dir-boot", INSTALL));
+    assert!(payload.log().contains("the image list pins no boot files: ghcr.io/psboot-dev/psboot-ps5:latest"));
+    drop(payload);
+    let pin = |ps5: &Ps5| {
+        let d = ps5.reg.with(|s| sha256(&s.boot_manifest()));
+        let mut c: Value = serde_json::from_str(&ps5.reg.with(|s| s.images.clone())).unwrap();
+        c["platforms"]["ps5"]["boot_files"] = json!(format!("ghcr.io/test/psboot-ps5@{d}"));
+        ps5.reg.with(|s| s.images = c.to_string());
+        d
+    };
+    let start = || {
+        let payload = ps5.serve(&[]);
+        assert!(until(30, || payload.log().contains("boot files in") || payload.log().contains("boot-files: done")));
+        assert!(until(30, || payload.json("status")["job"].is_null()));
+        payload
+    };
+
+    eprintln!("=== a pin: /data's boot files follow it, and the page says from what to what ===");
+    let d = pin(&ps5);
+    let payload = start();
+    assert!(ps5.manifest(&d));
+    let said = payload.json("status")["boot_replaced"].as_str().unwrap().to_string();
+    assert!(
+        said.ends_with(&format!(": ghcr.io/psboot-dev/psboot-ps5:latest -> ghcr.io/test/psboot-ps5@{d}")),
+        "{said}"
+    );
+    assert!(payload.log().contains(&said));
+    drop(payload);
+
+    eprintln!("=== files that are not the pinned digest's: nothing replaced ===");
+    let old = read(&p(DATA).join(SHIM));
+    fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
+    let payload = start();
+    assert!(payload.log().contains("not checked:") && payload.log().contains("the manifest's digest is"));
+    assert!(read(&p(DATA).join(SHIM)) == old);
+    assert!(payload.json("status")["boot_replaced"].is_null());
+
+    eprintln!("=== a new pin with boot_follow off: kept, and the log says so ===");
+    payload.post("settings", r#"{"boot_follow":false}"#);
+    assert_eq!(payload.json("status")["install"]["boot_follow"], false);
+    drop(payload);
+    let d2 = pin(&ps5);
+    let payload = start();
+    assert!(payload.log().contains(&format!(
+        "kept, as boot_follow=0 says, not replaced: ghcr.io/test/psboot-ps5@{d} -> ghcr.io/test/psboot-ps5@{d2}"
+    )));
+    assert!(read(&p(DATA).join(SHIM)) == old);
+
+    eprintln!("=== and on again ===");
+    payload.post("settings", r#"{"boot_follow":true}"#);
+    drop(payload);
+    let payload = start();
+    assert!(until(30, || read(&p(DATA).join(SHIM)) == read(&p("boot/uboot-shim"))));
+    assert!(
+        payload.json("status")["boot_replaced"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("@{d} -> ghcr.io/test/psboot-ps5@{d2}"))
+    );
+}
+
+#[test]
 fn the_images_to_pick_from() {
     let ps5 = Ps5::new("psboot-images");
     let payload = ps5.serve(&[]);
