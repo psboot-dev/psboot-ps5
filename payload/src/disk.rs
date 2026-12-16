@@ -56,6 +56,15 @@ impl Disks for Usb {
     }
 }
 
+/// A USB disk's or partition's node, with its size and time.
+pub type Node = (PathBuf, u64, Option<std::time::SystemTime>);
+
+/// The USB drives' nodes as they are now: other ones once a drive is plugged in or pulled out.
+pub fn nodes() -> Vec<Node> {
+    let all = Usb.disks().into_iter().map(|d| d.0).chain(Usb.devices());
+    all.filter_map(|d| d.metadata().ok().map(|m| (d, m.len(), m.modified().ok()))).collect()
+}
+
 /// What is on a root: its file system, "pending" or "none".
 fn what(dev: &Path) -> Option<&'static str> {
     let mut b = vec![0u8; PROBE];

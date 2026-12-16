@@ -392,6 +392,23 @@ fn only_the_pages_own_requests() {
     assert_eq!(page.headers()["content-security-policy"], "frame-ancestors 'none'");
 }
 
+/// The status reads the USB drives when their nodes are other ones, not each time it is asked.
+#[test]
+fn the_status_keeps_what_it_read_of_the_drives() {
+    let ps5 = Ps5::new("psboot-status-kept");
+    let orig = ps5.usb();
+    let payload = ps5.serve(&[]);
+    let dev = ps5.root_dev();
+    assert_eq!(payload.json("status")["usb"]["fs"], "ext4");
+    let at = fs::metadata(&dev).unwrap().modified().unwrap();
+    ps5.put_root(&vec![0; orig.len()]);
+    let node = File::options().write(true).open(&dev).unwrap();
+    node.set_modified(at).unwrap();
+    assert_eq!(payload.json("status")["usb"]["fs"], "ext4", "the node as it was: not read again");
+    node.set_modified(SystemTime::now()).unwrap();
+    assert!(payload.json("status")["usb"].is_null(), "another node: read again");
+}
+
 #[test]
 fn reinstall_the_usb_drives_root() {
     let ps5 = Ps5::new("psboot-reinstall");

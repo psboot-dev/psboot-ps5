@@ -1,5 +1,5 @@
 //! The page and its JSON API.
-use crate::config::{MAX_BODY, STACK, WRONG_TOKEN_WAIT};
+use crate::config::{DRIVES_KEPT, MAX_BODY, STACK, WRONG_TOKEN_WAIT};
 use crate::method::{self, InstallMethod};
 use crate::{Job, SSID, STATE, VERSION, data_dir_boot, disk, images, local_ip, log, port, settings, toast, uptime};
 use ps5_platform::cmdline;
@@ -236,11 +236,34 @@ fn save_file(name: &str, text: &str) -> Resp {
     }
 }
 
-fn status(from_ps5: bool) -> Value {
+/// What the status last read of the USB drives, when, and their nodes then.
+static DRIVES: Mutex<Option<(Instant, Vec<disk::Node>, Value)>> = Mutex::new(None);
+
+/// What the status says of the USB drives: their tables and the root's ext4 are read, so the answer is kept for
+/// DRIVES_KEPT while the drives' nodes stay as they are, and until a job ends ([`forget_drives`]).
+fn drives() -> Value {
+    let mut kept = DRIVES.lock().unwrap();
+    let nodes = disk::nodes();
+    if let Some((_, _, v)) = kept.as_ref().filter(|(at, n, _)| at.elapsed() < DRIVES_KEPT && *n == nodes) {
+        return v.clone();
+    }
     let usb = disk::find_root().map(|r| {
         let image = disk::usb_image(&r);
         json!({ "dev": r.dev, "mib": r.size >> 20, "fs": r.fs, "image": image.as_ref().ok(), "image_error": image.err() })
     });
+    let all = disk::drives();
+    let all = all.iter().map(|d| json!({ "dev": d.dev, "bytes": d.size, "mib": d.size >> 20, "linux": d.linux }));
+    let v = json!({ "usb": usb.as_ref().ok(), "usb_error": usb.err(), "usb_drives": all.collect::<Vec<_>>() });
+    *kept = Some((Instant::now(), nodes, v.clone()));
+    v
+}
+
+fn forget_drives() {
+    *DRIVES.lock().unwrap() = None;
+}
+
+fn status(from_ps5: bool) -> Value {
+    let drives = drives();
     let data: Vec<String> = std::fs::read_dir(settings::data_dir())
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
@@ -261,12 +284,9 @@ fn status(from_ps5: bool) -> Value {
         "lan_token": on,
         "uptime": uptime(),
         "job": STATE.lock().unwrap().job,
-        "usb": usb.as_ref().ok(),
-        "usb_error": usb.err(),
-        "usb_drives": disk::drives()
-            .iter()
-            .map(|d| json!({ "dev": d.dev, "bytes": d.size, "mib": d.size >> 20, "linux": d.linux }))
-            .collect::<Vec<_>>(),
+        "usb": drives["usb"],
+        "usb_error": drives["usb_error"],
+        "usb_drives": drives["usb_drives"],
         "fat": disk::fat_dir(),
         "usb_folders": crate::store::folders(),
         "data_dir_files": data,
@@ -312,7 +332,10 @@ pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) 
     let name = job.to_string();
     let spawned = std::thread::Builder::new().stack_size(STACK).spawn(move || {
         log(&format!("{name}: start"));
-        match f() {
+        let r = f();
+        // Before the log says it ended: a job writes the drives.
+        forget_drives();
+        match r {
             Ok(()) => log(&format!("{name}: done")),
             Err(e) => {
                 log(&format!("{name}: FAILED: {e}"));

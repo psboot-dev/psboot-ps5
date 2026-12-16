@@ -8,6 +8,8 @@ pub const WORKERS: usize = 4;
 pub const MAX_BODY: usize = 64 << 10;
 /// After a wrong token, how long every request with one is refused: guessing it takes long.
 pub const WRONG_TOKEN_WAIT: Duration = Duration::from_secs(1);
+/// How long the status keeps what it read of the USB drives; the page asks every 3 s.
+pub const DRIVES_KEPT: Duration = Duration::from_secs(10);
 /// What the page's log keeps.
 pub const LOG_BYTES: usize = 64 << 10;
 
