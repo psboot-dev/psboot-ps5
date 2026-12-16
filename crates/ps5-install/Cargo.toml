@@ -13,6 +13,7 @@ test-hooks = ["psboot-install/test-hooks"]
 [dependencies]
 libc.workspace = true
 ps5-platform.workspace = true
+psboot-core.workspace = true
 psboot-images.workspace = true
 psboot-install.workspace = true
 psboot-registry.workspace = true

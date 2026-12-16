@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "psboot-blk",
 ]
@@ -347,18 +347,31 @@ dependencies = [
 
 [[package]]
 name = "psboot-blk"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#911b92464af9cd6b2513c4dc4f8bb22e8dbe214c"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
+
+[[package]]
+name = "psboot-bootc-layout"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
+
+[[package]]
+name = "psboot-clock"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
+dependencies = [
+ "rustls",
+]
 
 [[package]]
 name = "psboot-formats"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#911b92464af9cd6b2513c4dc4f8bb22e8dbe214c"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
 
 [[package]]
 name = "psboot-images"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#911b92464af9cd6b2513c4dc4f8bb22e8dbe214c"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
 dependencies = [
  "psboot-json",
  "sha2 0.11.3",
@@ -366,13 +379,13 @@ dependencies = [
 
 [[package]]
 name = "psboot-json"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#911b92464af9cd6b2513c4dc4f8bb22e8dbe214c"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
 
 [[package]]
 name = "psboot-logo"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#911b92464af9cd6b2513c4dc4f8bb22e8dbe214c"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
 
 [[package]]
 name = "psboot-payload"
@@ -381,6 +394,7 @@ dependencies = [
  "ps5",
  "ps5-platform",
  "ps5-std-rt",
+ "psboot-bootc-layout",
  "psboot-formats",
  "psboot-images",
  "psboot-logo",
@@ -397,13 +411,16 @@ dependencies = [
 
 [[package]]
 name = "psboot-registry"
-version = "0.1.0"
-source = "git+https://github.com/psboot-dev/psboot#911b92464af9cd6b2513c4dc4f8bb22e8dbe214c"
+version = "0.1.1"
+source = "git+https://github.com/psboot-dev/psboot#b4cebc1d068bc7058945008d8460fa05849a0945"
 dependencies = [
+ "psboot-clock",
  "psboot-images",
+ "rustls",
  "ruzstd",
  "serde_json",
  "ureq",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -593,7 +610,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "standin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",

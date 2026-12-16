@@ -33,10 +33,14 @@ An image list's OS kernel is its own build of the same source; psboot's needs no
 
 An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/psboot/`, `psboot-ps5` in
 `/usr/libexec/ps5/`, `ps5-install` and `psbootctl` in `/usr/bin/`, `rootfs/`, and psboot's units for `psbootctl`
-(`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`). The installer writes the boot files from there, a warm reboot
-starts the next deployment's, and psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a
-newer one on the ESP (or the USB drive's FAT) at every boot, never an older one, as systemd-boot-update.service
-does. A new deployment's boots are counted when its image has psboot-bless.service: `psboot-ps5 load` gives its entry
+(`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`). The installer writes the boot files from there, and
+psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a newer one on the ESP (or the USB drive's FAT)
+at every boot, never an older one, as systemd-boot-update.service does. A warm reboot (`psboot-ps5 load`) starts the
+uboot-shim and `psboot.efi` on that FAT with its `cmdline.txt`, as a cold boot does, not the next deployment's: a new
+deployment's newer psboot gets onto the FAT at the deployment's first boot and runs from the warm reboot after it.
+When the FAT has no psboot or no `cmdline.txt`, a warm reboot starts the next deployment's psboot (the running one's
+when the next ships none) with `psboot.root=` from the kernel's `root=`; `reboot psboot-shim` still takes the FAT's.
+A new deployment's boots are counted when its image has psboot-bless.service: `psboot-ps5 load` gives its entry
 tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` before boot-complete.target,
 `psbootctl bless good` takes the counter off after it, and `psboot-ps5 blessed` (psboot-ps5-blessed.service) notes the
 deployment, which gets no tries again.
@@ -58,6 +62,12 @@ Anyone holding the USB drive can read them, and they name the Wi-Fi networks and
 their addresses, as the kernel's log does. Without such a FAT (boot files from `/data`) none are kept. In the OS
 that FAT is on `/boot/efi` (`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not
 mounted there when the root's own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
+
+With `psboot.remote=1` (the kernel's command line, `psboot/config`, or `set remote=1` in psboot's), stage-1 runs
+Dropbear (Alpine's) on port 22 for the public keys in `psboot/authorized_keys` on that FAT, the USB drive's or the
+M.2 SSD's ESP, beside the boot files: `ssh root@<address>` into psboot's shell, no passwords. psboot's Remote shell
+icon shows the address and the host key's fingerprint, new at each boot. Off by default; without that FAT there
+are no keys and no server.
 
 ## Reboots
 
@@ -96,7 +106,9 @@ and runs `ps5-install auto` with those settings on psboot's own network. It name
 of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`. psboot's "Try Linux…" boots an
 image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init stage-1 has.
 
-The method contract, version 3 (psboot-install's), is what a list's method may rely on:
+The method contract, version 3, is stated in psboot's
+[`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md), which is the reference. With
+`ps5-install` a list's method may rely on this:
 
 - The method is `/usr/libexec/psboot-install/method`. `method contract` prints `3`; `ps5-install` refuses a runtime
   whose method prints another version, or fails. The method refuses to run when `METHOD_CONTRACT` is not its
