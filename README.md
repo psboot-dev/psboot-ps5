@@ -27,13 +27,14 @@ CI (`boot.yml`) publishes them as `ghcr.io/<owner>/psboot-ps5` (`latest`, the co
 a pull request writes neither `latest` nor the tag of a commit on `main`, nor the kernel `main` reuses):
 `bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
 installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `psboot-ps5`, `ps5-install`, `psbootctl`,
-`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them) and `rootfs.tar`.
+`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them), `rootfs.tar` and `psboot.tar`.
 Under `test-<tag>` there: `ps5-install` built with `test-hooks` and `psboot-ps5-tests`, for an image list's install tests.
 An image list's OS kernel is its own build of the same source; psboot's needs nothing from it.
 
-An image unpacks `rootfs.tar` at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/psboot/`, `psboot-ps5` in
-`/usr/libexec/ps5/`, `ps5-install` and `psbootctl` in `/usr/bin/`, `rootfs/`, and psboot's units for `psbootctl`
-(`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`). The installer writes the boot files from there, and
+An image unpacks `rootfs.tar`, the PS5's, at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/psboot/`,
+`psboot-ps5` in `/usr/libexec/ps5/`, `ps5-install` in `/usr/bin/` and `rootfs/`. psboot's own part, `psbootctl` and
+its units, comes from psboot's package where the image's distribution has one, else from `psboot.tar`: `psbootctl` in
+`/usr/bin/` and the units (`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`), at the psboot commit the lock files pin. The installer writes the boot files from there, and
 psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a newer one on the ESP (or the USB drive's FAT)
 at every boot, never an older one, as systemd-boot-update.service does. A warm reboot (`psboot-ps5 load`) starts the
 uboot-shim and `psboot.efi` on that FAT with its `cmdline.txt`, as a cold boot does, not the next deployment's: a new
@@ -46,7 +47,7 @@ tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/healt
 deployment, which gets no tries again.
 
 Beside `initrd.img`: `psboot-ps5`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
-`stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` beside them.
+`stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` and `psboot.tar` beside them.
 psboot-build, psboot-stub, `psbootctl`, the https plugin's program, the live /init and `psboot-rootfs.tar` come from
 psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin (`podman artifact pull`);
 `PSBOOT_BUILD=`, `PSBOOT_STUB=`, `PSBOOTCTL=`, `PSBOOT_HTTPS=`, `PSBOOT_LIVE=` and `PSBOOT_ROOTFS=<file>` take others,

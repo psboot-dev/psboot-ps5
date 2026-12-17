@@ -2,7 +2,8 @@ name: boot
 
 # psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes) and psboot-ps5: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
-# PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar). Under the tag
+# PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar, and psboot.tar where it
+# does not install psboot's package). Under the tag
 # test-<tag>: what an image list's install tests run (ps5-install with test-hooks, psboot-ps5's unit tests).
 
 on:
@@ -129,7 +130,7 @@ jobs:
           cd out
           for t in $tags; do
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
-              psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar
+              psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar psboot.tar
             sudo podman artifact push "$image:$t"
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
