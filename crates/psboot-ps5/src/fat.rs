@@ -60,19 +60,18 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
     HOME.get().cloned()
 }
 
-/// systemd.mount-extra= for an ostree or composefs deployment: the ESP of the root's disk (bootc's composefs
-/// backend keeps the entries there), else `fat`, on /boot/efi or on composefs' empty /boot.
+/// systemd.mount-extra= for an ostree deployment with firmware: the ESP of the root's disk, else `fat`, on
+/// /boot/efi. A composefs install mounts its ESP on /boot by its entry's own kernel arguments.
 pub fn esp_mount(b: &mut Boot, fat: Option<&str>) {
+    if psboot_bootc_layout::composefs(&b.options) || firmware::var(&b.options).is_none() {
+        return;
+    }
     let vfat = |d: &Path| probe(d).is_some_and(|f| f.kind == "vfat");
     let esp = Sysfs.colocated(&b.dev, &vfat).and_then(|d| probe(&d)).filter(|f| !f.uuid.is_empty());
     let Some(what) = esp.map(|f| format!("UUID={}", f.uuid)).or(fat.map(String::from)) else { return };
-    let composefs = psboot_bootc_layout::composefs(&b.options);
-    if !composefs && firmware::var(&b.options).is_none() {
-        return;
-    }
-    let at = if composefs { "/boot" } else { "/boot/efi" };
-    let arg =
-        format!("systemd.mount-extra={what}:{at}:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s");
+    let arg = format!(
+        "systemd.mount-extra={what}:/boot/efi:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
+    );
     for args in [&mut b.options, &mut b.extra] {
         let i = args.iter().position(|a| a == "--").unwrap_or(args.len());
         args.insert(i, arg.clone());
