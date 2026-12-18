@@ -2,13 +2,15 @@
 use crate::{set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout};
 use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT};
-use ps5_platform::{cmdline, is_ps5};
+use ps5_platform::{boot_files, cmdline, is_ps5};
 use psboot_install::auto::cancel_point;
 use psboot_install::config::{config, hook};
 use psboot_install::root::{Root, image_psboot};
 use psboot_install::target::{Target, fs_on, unfinished};
 use psboot_install::udev::props;
-use psboot_install::{BLKRRPART, Dev, Res, confirm, dev_name, log, mounted, open, part_path, sysfs, wait_for};
+use psboot_install::{
+    BLKRRPART, Dev, Res, confirm, dev_name, log, mounted, open, part_path, sysfs, wait_for, with_mounted,
+};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
@@ -22,7 +24,7 @@ const MBR_LBA: u64 = 65536;
 const TAIL: u64 = 34224;
 const ENTRIES: u32 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES as u64 * 128 / 512;
-/// The ESP after the root, for the composefs backend's kernels and entries.
+/// The ESP after the root: psboot's boot files, and the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
 const PS5_DISK: &str = "/dev/nvme0n1";
 /// How long `auto` waits before it erases the SSD for its first install, and how often it says so.
@@ -43,10 +45,15 @@ pub enum Fat {
 }
 
 impl Fat {
-    /// The FAT partition where Linux mounts it, unless PSBOOT_INSTALL_EFI names a directory or `none` (the tests).
+    /// The FAT partition where Linux mounts it, /boot/efi (ostree), else /boot (composefs) when that has the boot
+    /// files, unless PSBOOT_INSTALL_EFI names a directory or `none` (the tests).
     pub fn from_env() -> Fat {
+        let efi = Path::new("/").join(EFI_MOUNT);
         match hook("EFI") {
-            None => Fat::Mounted(Path::new("/").join(EFI_MOUNT)),
+            None if boot_files(&efi).is_none() && boot_files(Path::new("/boot")).is_some() => {
+                Fat::Mounted("/boot".into())
+            }
+            None => Fat::Mounted(efi),
             Some(n) if n == "none" => Fat::None,
             Some(d) => Fat::Dir(d.into()),
         }
@@ -224,7 +231,7 @@ fn init_as(yes: bool, first: bool) -> Res {
     Ok(())
 }
 
-/// The ESP init makes, for the composefs backend's kernels and entries.
+/// The ESP init makes: psboot's boot files, and the composefs backend's kernels and entries.
 pub fn esp() -> Res<String> {
     let disk = disk_path()?;
     gpt::table(Path::new(&disk), 512)
@@ -232,7 +239,7 @@ pub fn esp() -> Res<String> {
         .find(|e| e.kind == gpt::ESP && e.name == M2_ESP)
         .map(|e| part_path(&disk, e.n))
         .ok_or_else(|| {
-            format!("{disk} has no ESP for the composefs backend; init makes one (and erases the SSD): sudo ps5-install init")
+            format!("{disk} has no ESP after the root; init makes one (and erases the SSD): sudo ps5-install init")
         })
 }
 
@@ -260,8 +267,29 @@ fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
     set_root_arg(efi, &root.label)
 }
 
+/// The image's psboot onto the ESP after the root, `esp`, with the root labelled `label` in its cmdline.txt: the
+/// installed system mounts that ESP and updates its psboot, and stage-1 started from elsewhere boots the root through
+/// it. An image without psboot leaves it as the method made it.
+pub fn esp_files(esp: &str, tree: &Path, label: Option<&str>) -> Res {
+    let psboot = match image_psboot(tree) {
+        Ok(p) => p,
+        Err(e) => {
+            log(&format!("{esp}: no psboot for it ({e})"));
+            return Ok(());
+        }
+    };
+    log(&format!("{esp}: the image's psboot"));
+    with_mounted(esp, |m| {
+        shipped_boot_files(m, &psboot)?;
+        if let Some(l) = label {
+            set_root_arg(m, l)?;
+        }
+        Ok(())
+    })
+}
+
 /// What `prepare` does first, as `init` does: erase the SSD, which has no Linux partition yet, or partition it again
-/// for the ESP the backend needs.
+/// for the ESP.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Init {
     No,
@@ -287,7 +315,7 @@ impl Target for M2 {
         M2_ROOT
     }
 
-    fn find(&mut self, _image: &str, root: &Root) -> Res {
+    fn find(&mut self, _image: &str, _root: &Root) -> Res {
         let (disk, part) = (disk_path()?, part(1)?);
         if !wait_for(DEVICE_WAIT, || Path::new(&disk).exists()) {
             return Err(format!("no M.2 SSD ({disk})"));
@@ -305,14 +333,14 @@ impl Target for M2 {
         unfinished_root(&part)?;
         log(&format!("{part} holds an install that did not finish; installing again"));
         // Partitioned before init made an ESP: nothing on it to keep.
-        if root.backend.uses_esp() && esp().is_err() {
+        if esp().is_err() {
             ready()?;
             self.init = Init::Esp;
         }
         Ok(())
     }
 
-    fn prepare(&mut self, image: &str, root: &Root) -> Res {
+    fn prepare(&mut self, image: &str, _root: &Root) -> Res {
         let part = part(1)?;
         match self.init {
             Init::No => {}
@@ -330,7 +358,7 @@ impl Target for M2 {
                 wait_for(DEVICE_WAIT, || Path::new(&part).exists());
             }
             Init::Esp => {
-                log(&format!("the M.2 SSD has no ESP for the {} backend; partitioning it again", root.backend.name()));
+                log("the M.2 SSD has no ESP after the root; partitioning it again");
                 cancel_point()?;
                 unfinished_root(&part)?;
                 init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
@@ -340,12 +368,12 @@ impl Target for M2 {
         Ok(())
     }
 
-    fn open_root(&self, root: &Root) -> Res<(String, Dev, Option<String>)> {
+    fn open_root(&self, _root: &Root) -> Res<(String, Dev, Option<String>)> {
         let (part, esp) = match config().part.clone() {
             Some(p) => (p, None),
             None => {
                 open_disk(false)?;
-                (part(1)?, if root.backend.uses_esp() { Some(esp()?) } else { None })
+                (part(1)?, Some(esp()?))
             }
         };
         if fs::metadata(&part).is_ok_and(|m| m.file_type().is_block_device())
@@ -366,9 +394,13 @@ impl Target for M2 {
         disk_path().into_iter().chain(config().part.clone()).collect()
     }
 
+    /// The FAT's, and the M.2 SSD's ESP's unless the root is a partition config names.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
         if let Fat::Mounted(efi) | Fat::Dir(efi) = &self.fat {
             self.line = fat_files(efi, dir, root)?;
+        }
+        if config().part.is_none() {
+            esp_files(&esp()?, dir, Some(&root.label))?;
         }
         Ok(())
     }

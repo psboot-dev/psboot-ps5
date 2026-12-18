@@ -132,8 +132,9 @@ The method contract, version 3, is stated in psboot's
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
   M.2 SSD with `--format-esp` (the ESP holds nothing to keep) and, without an ESP yet, `--shrink-for-esp
   SECTORS`: the method shrinks the root's file system to that, then runs `$METHOD_PLATFORM esp`, which makes the
-  ESP after it. A method that leaves `/run/psboot-install/tree` on the USB drive tells `ps5-install` to put the
-  image's psboot from that tree back on the FAT, which bootctl wrote.
+  ESP after it. A method that leaves `/run/psboot-install/tree` tells `ps5-install` to put the image's psboot from
+  that tree on the drive's FAT or ESP: back on the USB drive's FAT, which bootctl wrote, or on the M.2 SSD's ESP,
+  with the root's label in its `cmdline.txt`.
 - `$METHOD_PLATFORM devices DEV` writes udev's database for DEV's disk, which udev cannot read on the M.2 SSD:
   the method runs it before anything reads the database (`bootc install`, lsblk).
 - Exit status 0 is done, 64 a usage error, anything else failed, with the reason in the output.
