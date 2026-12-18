@@ -1,0 +1,19 @@
+btrfs: fix the fsverity callback where unexpected range is verified
+
+Upstream 254e15591ee4 (7.3.8): btrfs_verify_folio() verified the whole folio
+when a read filled only part of it, so fs-verity saw blocks not read yet and
+logged "FILE CORRUPTED" for composefs objects on btrfs. Drop this patch once
+linux.rev is 7.3.8 or later.
+
+diff --git a/fs/btrfs/extent_io.c b/fs/btrfs/extent_io.c
+--- a/fs/btrfs/extent_io.c
++++ b/fs/btrfs/extent_io.c
+@@ -504,7 +504,7 @@ static bool btrfs_verify_folio(struct fsverity_info *vi, struct folio *folio,
+ 
+ 	if (!vi || btrfs_folio_test_uptodate(fs_info, folio, start, len))
+ 		return true;
+-	return fsverity_verify_folio(vi, folio);
++	return fsverity_verify_blocks(vi, folio, len, offset_in_folio(folio, start));
+ }
+ 
+ static void end_folio_read(struct fsverity_info *vi, struct folio *folio,
