@@ -23,6 +23,7 @@ mod regdump;
 #[cfg(feature = "display-debug")]
 mod regtrace;
 mod state;
+mod trampoline;
 
 const PREFIX: &str = "psboot-ps5";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
@@ -43,14 +44,14 @@ start Options
 /// The PS5 itself: its driver lists, the FAT with the boot files, the display handoff. Restart (the kernel's) starts
 /// the PS5 OS.
 struct Ps5 {
-    /// How Linux names the FAT with the boot files, once found.
-    efi: OnceLock<Option<String>>,
     /// The root psboot chose and, for psboot.ps5.rollback, its entries in boot order.
     root: OnceLock<PathBuf>,
     listed: OnceLock<Vec<Listed>>,
 }
 
-static PS5: Ps5 = Ps5 { efi: OnceLock::new(), root: OnceLock::new(), listed: OnceLock::new() };
+static PS5: Ps5 = Ps5 { root: OnceLock::new(), listed: OnceLock::new() };
+/// The plugins psboot runs, for the trampoline's kexec.
+static PLUGINS: OnceLock<Vec<&'static dyn Plugin>> = OnceLock::new();
 
 /// psboot.ps5.rollback=1 on the kernel's command line, which no config saves: for this boot.
 fn rollback() -> bool {
@@ -98,6 +99,7 @@ fn main() {
     plugins.push(&display_debug::DisplayDebug);
     plugins.extend([&boot_logs::BootLogs as &dyn Plugin, &PS5, &installer::Installer, &firmware::Handed]);
     plugins.extend(psboot::builtin());
+    let _ = PLUGINS.set(plugins.clone());
     psboot::run("psboot", plugins)
 }
 
@@ -203,16 +205,9 @@ impl Plugin for Ps5 {
         });
     }
 
-    /// How Linux names the FAT, for prepare.
-    fn arguments(&self, _: &[Root]) -> Vec<String> {
-        self.efi.get_or_init(fat::name);
-        vec![]
-    }
-
     /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
-        fat::esp_mount(b, self.efi.get().cloned().flatten().as_deref());
         let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
         let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
         let n = psboot_core::option("ps5.keep_display").or_else(entry).unwrap_or_else(|| "1".into());
@@ -222,6 +217,11 @@ impl Plugin for Ps5 {
         {
             log!("keep_display={n}: {}: {e}", p.display());
         }
+    }
+
+    /// The root's disk has an ESP with psboot on it, not the one this psboot started from: that one boots it.
+    fn boot(&self, b: &Boot) {
+        trampoline::boot(b, PLUGINS.get().map_or(&[], Vec::as_slice));
     }
 }
 

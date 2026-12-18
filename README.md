@@ -35,16 +35,28 @@ An image unpacks `rootfs.tar`, the PS5's, at its `/`: `psboot.efi` and `uboot-sh
 `psboot-ps5` in `/usr/libexec/ps5/`, `ps5-install` in `/usr/bin/` and `rootfs/`. psboot's own part, `psbootctl` and
 its units, comes from psboot's package where the image's distribution has one, else from `psboot.tar`: `psbootctl` in
 `/usr/bin/` and the units (`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`), at the psboot commit the lock files pin. The installer writes the boot files from there, and
-psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a newer one on the ESP (or the USB drive's FAT)
-at every boot, never an older one, as systemd-boot-update.service does. A warm reboot (`psboot-ps5 load`) starts the
-uboot-shim and `psboot.efi` on that FAT with its `cmdline.txt`, as a cold boot does, not the next deployment's: a new
-deployment's newer psboot gets onto the FAT at the deployment's first boot and runs from the warm reboot after it.
+psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a newer one on the ESP of the OS's disk (a USB
+drive's FAT) at every boot, never an older one, as systemd-boot-update.service does. A warm reboot (`psboot-ps5 load`)
+starts the uboot-shim and `psboot.efi` on that FAT with its `cmdline.txt`, as a cold boot does, not the next
+deployment's: a new deployment's newer psboot gets onto the FAT at the deployment's first boot and runs from the
+warm reboot after it.
 When the FAT has no psboot or no `cmdline.txt`, a warm reboot starts the next deployment's psboot (the running one's
 when the next ships none) with `psboot.root=` from the kernel's `root=`; `reboot psboot-shim` still takes the FAT's.
+A warm reboot names that FAT in `psboot.ps5.started_from=UUID=`.
 A new deployment's boots are counted when its image has psboot-bless.service: `psboot-ps5 load` gives its entry
 tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` before boot-complete.target,
 `psbootctl bless good` takes the counter off after it, and `psboot-ps5 blessed` (psboot-ps5-blessed.service) notes the
 deployment, which gets no tries again.
+
+Each disk's ESP has its own OS's psboot. When the entry picked is on a disk whose ESP has psboot's boot files, and
+that ESP is not the FAT psboot was started from (the one `psboot.ps5.started_from=` names; none when the loader
+handed over the IW620's firmware, which it does only from `/data`; else the first with the boot files off the M.2
+SSD, which the loader never reads), psboot kexecs that ESP's uboot-shim and psboot, with what the loader handed
+over in front of its UKI and that ESP's `cmdline.txt`, to boot the same entry directly (`psboot.root=`,
+`psboot.entry=`, `psboot.ps5.chained=1`): one more kexec on such a boot, and that psboot counts it. An entry
+edited in the menu or given one-shot arguments boots without it, as does any when locked down or under
+`psboot.ps5.chained=1`. psboot's directory (`psboot/config`, the boot logs, the remote keys) is the first FAT with
+the boot files, a USB drive's before the M.2 SSD's, for both.
 
 Beside `initrd.img`: `psboot-ps5`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` and `psboot.tar` beside them.
@@ -61,8 +73,9 @@ psboot's kernel log (its last 256 KiB) at each boot in psboot's directory on the
 `psboot/shim.log` and `psboot/dmesg.txt` beside them, each written only when it changed; by default none are kept.
 Anyone holding the USB drive can read them, and they name the Wi-Fi networks and Bluetooth pads psboot met, with
 their addresses, as the kernel's log does. Without such a FAT (boot files from `/data`) none are kept. In the OS
-that FAT is on `/boot/efi` (`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not
-mounted there when the root's own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
+the ESP of the root's own disk (the USB drive's FAT, the M.2 SSD's ESP) is on `/boot/efi` (`/boot` for composefs),
+readable by root, mounted by the entry's own kernel arguments, which the install gives it; psboot mounts nothing
+for it: `sudo cat /boot/efi/psboot/dmesg.txt`.
 
 With `psboot.remote=1` (the kernel's command line, `psboot/config`, or `set remote=1` in psboot's), stage-1 runs
 Dropbear (Alpine's) on port 22 for the public keys in `psboot/authorized_keys` on that FAT, the USB drive's or the
@@ -132,8 +145,9 @@ The method contract, version 3, is stated in psboot's
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
   M.2 SSD with `--format-esp` (the ESP holds nothing to keep) and, without an ESP yet, `--shrink-for-esp
   SECTORS`: the method shrinks the root's file system to that, then runs `$METHOD_PLATFORM esp`, which makes the
-  ESP after it. A method that leaves `/run/psboot-install/tree` on the USB drive tells `ps5-install` to put the
-  image's psboot from that tree back on the FAT, which bootctl wrote.
+  ESP after it. A method that leaves `/run/psboot-install/tree` tells `ps5-install` to put the image's psboot from
+  that tree on the drive's FAT or ESP: back on the USB drive's FAT, which bootctl wrote, or on the M.2 SSD's ESP,
+  with the root's label in its `cmdline.txt`.
 - `$METHOD_PLATFORM devices DEV` writes udev's database for DEV's disk, which udev cannot read on the M.2 SSD:
   the method runs it before anything reads the database (`bootc install`, lsblk).
 - Exit status 0 is done, 64 a usage error, anything else failed, with the reason in the output.

@@ -171,8 +171,8 @@ expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinu
 expect "other args appended once, root/rw/init/-- dropped, quiet after -- kept" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 quiet systemd.unit=multi-user.target\$"
 
-# A FAT with the boot files: Linux mounts it, and no boot logs are kept: with psboot.ps5.boot_logs=1 they go to
-# psboot's directory on the FAT.
+# A FAT with the boot files: psboot adds no mount of it (an entry mounts its own disk's ESP), and no boot logs are
+# kept: with psboot.ps5.boot_logs=1 they go to psboot's directory on the FAT.
 truncate -s 40M "$W/fat.img"
 mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
 FATDEV="$(losetup --show -f "$W/fat.img")"
@@ -183,8 +183,7 @@ echo '#### LoaderInfo: psboot-stub 0.1.0 ####' > "$W/mnt/EFI/BOOT/BOOTX64.EFI"
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-expect "the FAT on /boot/efi" \
-    "systemd.mount-extra=UUID=$(blkid -o value -s UUID "$FATDEV"):/boot/efi:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
+! grep -q "systemd.mount-extra=" "$W/kexec.log" || { echo "FAIL psboot mounted the FAT for the entry"; fail=1; }
 ! grep -q "\.efi=" "$W/kexec.log" || { echo "FAIL psboot.efi= passed too"; fail=1; }
 mount -o ro "$FATDEV" "$W/mnt"
 on_fat="$(find "$W/mnt" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
@@ -357,6 +356,58 @@ if [ -e "$W/kexec.log" ]; then
 else
     echo "ok   PARTLABEL= with no file system is not a root"
 fi
+losetup -d "$GPT"
+GPT=
+
+# The trampoline: a root whose disk has an ESP with psboot's boot files, not the FAT psboot was started from,
+# boots by that ESP's shim and psboot, which boot the same entry directly; the boot is counted by that psboot.
+truncate -s 120M "$W/tramp.img"
+printf 'label: gpt\nstart=2048, size=131072, type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, name=ps5tramp%s\nsize=65536, type=c12a7328-f81f-11d2-ba4b-00a0c93ec93b\n' "$$" |
+    sfdisk --quiet "$W/tramp.img"
+dd if="$W/root.img" of="$W/tramp.img" bs=1M seek=1 conv=notrunc status=none
+GPT="$(losetup -P --show -f "$W/tramp.img")"
+udevadm settle 2>/dev/null || sleep 1
+e2label "${GPT}p1" ""
+mkfs.vfat "${GPT}p2" >/dev/null
+echo '#### LoaderInfo: psboot-stub 0.2.0 ####' > "$W/uki.efi"
+mount "${GPT}p2" "$W/mnt"
+mkdir -p "$W/mnt/EFI/BOOT" "$W/mnt/psboot"
+echo shim > "$W/mnt/psboot/uboot-shim"
+cp "$W/uki.efi" "$W/mnt/EFI/BOOT/BOOTX64.EFI"
+echo "console=tty0 psboot.root=LABEL=elsewhere$$" > "$W/mnt/cmdline.txt"
+umount "$W/mnt"
+FATDEV="$(losetup --show -f "$W/fat.img")"
+esp="$(blkid -s UUID -o value "${GPT}p2")"
+from="$(blkid -s UUID -o value "$FATDEV")"
+tramp="psboot.root=PARTLABEL=ps5tramp$$ psboot.wait=3"
+run "$tramp psboot.ps5.started_from=UUID=$esp"
+expect "started from the root's ESP: boots the entry" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+! grep -q "psboot-ps5-trampoline" "$W/kexec.log" || { echo "FAIL trampoline to the ESP it started from"; fail=1; }
+mount "${GPT}p1" "$W/mnt"
+mv "$B/loader/entries/ostree-2.conf" "$B/loader/entries/ostree-2+3.conf"
+umount "$W/mnt"
+rm -f "$W/initrd.tail"
+run "$tramp psboot.ps5.started_from=UUID=$from" --tmpfs /sys/firmware
+expect "trampoline: the ESP's shim, its UKI behind what the loader handed over" \
+    "^-l /run/psboot-ps5-trampoline/shim --initrd=/run/psboot-ps5-trampoline/initrd.img "
+expect "trampoline: the ESP's cmdline.txt, the same entry directly" \
+    "--command-line=console=tty0 psboot.root=PARTUUID=$(blkid -s PARTUUID -o value "${GPT}p1") psboot.entry=[^ ]* psboot.ps5.chained=1\$"
+[ "$(cat "$W/initrd.tail" 2>&1)" = "$(tail -c 11 "$W/uki.efi")" ] || { echo "FAIL trampoline: no UKI after the archive"; fail=1; }
+! grep -q "vmlinuz" "$W/kexec.log" || { echo "FAIL trampoline: the entry booted here too"; fail=1; }
+mount "${GPT}p1" "$W/mnt"
+if [ -e "$B/loader/entries/ostree-2+3.conf" ]; then
+    echo "ok   trampoline: the boot is not counted here"
+else
+    echo "FAIL trampoline: counted here: $(ls "$B/loader/entries")"; fail=1
+fi
+mv "$B/loader/entries/ostree-2+3.conf" "$B/loader/entries/ostree-2.conf" 2>/dev/null || true
+umount "$W/mnt"
+run "$tramp psboot.ps5.started_from=UUID=$from psboot.ps5.chained=1"
+expect "chained: boots the entry" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "$tramp psboot.ps5.started_from=UUID=$from psboot.entry=ostree-1 psboot.ps5.chained=1"
+expect "chained: the entry named" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
+losetup -d "$FATDEV"
+FATDEV=
 losetup -d "$GPT"
 GPT=
 

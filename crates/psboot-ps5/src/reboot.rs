@@ -1,6 +1,7 @@
 //! `psboot-ps5 load`, before a reboot: the kernel it kexecs into.
 use crate::count::COUNTER;
 use crate::firmware::{KEPT_PAIRINGS, bt_sync, in_front};
+use crate::trampoline::STARTED_FROM;
 use ps5_platform::boot_files;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use psboot::{cmdline, kexec, log};
@@ -82,7 +83,7 @@ pub fn load() -> Result<(), String> {
     }
     let fat = fs::read_to_string(b.join("cmdline.txt")).ok();
     let args = match fat.filter(|_| on_fat) {
-        Some(c) => c.split_whitespace().collect::<Vec<_>>().join(" "),
+        Some(c) => started_from(&c.split_whitespace().collect::<Vec<_>>().join(" "), &b),
         None => {
             if !(shim && on_fat) {
                 (kernel, initrd) = next_files.unwrap_or_default();
@@ -114,6 +115,22 @@ pub fn load() -> Result<(), String> {
     // The kernel has its copy: the link keys stay in no other file.
     let _ = fs::remove_file(joined);
     loaded.map_err(|e| format!("kexec: {e}"))
+}
+
+/// `args` naming the FAT `dir` is on as the one psboot starts from (psboot.ps5.started_from=): no trampoline to
+/// it for the running root's disk.
+fn started_from(args: &str, dir: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let uuid = fs::metadata(dir).ok().and_then(|m| {
+        let (major, minor) = (libc::major(m.dev()), libc::minor(m.dev()));
+        let uevent = fs::read_to_string(format!("/sys/dev/block/{major}:{minor}/uevent")).ok()?;
+        let name = uevent.lines().find_map(|l| l.strip_prefix("DEVNAME="))?;
+        ps5_platform::probe::probe(&Path::new("/dev").join(name)).map(|f| f.uuid).filter(|u| !u.is_empty())
+    });
+    match uuid {
+        Some(u) => ps5_platform::cmdline::set(args, STARTED_FROM, &format!("UUID={u}")),
+        None => args.into(),
+    }
 }
 
 /// For `reboot psboot-shim`: amdgpu shuts the display down at the kexec (the OS may keep it,

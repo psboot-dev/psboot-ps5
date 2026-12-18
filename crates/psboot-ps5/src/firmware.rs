@@ -14,7 +14,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
+pub const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 
 /// Where the root is mounted when the entries came from another file system (composefs: the ESP).
 const ROOT: &str = "/run/psboot-ps5-root";

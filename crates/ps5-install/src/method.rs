@@ -3,6 +3,7 @@
 use crate::m2::{self, disk_path, layout, open_disk, part};
 use crate::shipped_boot_files;
 use ps5_platform::gpt;
+use ps5_platform::probe::probe;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT};
 use psboot_install::platform::Drive;
 use psboot_install::root::image_psboot;
@@ -33,7 +34,8 @@ pub fn drive(target: &str) -> Res<Drive> {
 }
 
 /// The M.2 SSD's root and ESP as `ps5-install init` makes them, which the method may format; without the ESP
-/// (an older init), how far the root shrinks for the one [`step`]'s `esp` adds.
+/// (an older init), how far the root shrinks for the one [`step`]'s `esp` adds. A new install's psboot goes onto
+/// the ESP, with the root's label in its cmdline.txt.
 fn m2_drive() -> Res<Drive> {
     let disk = disk_path()?;
     let (d, last_lba) = open_disk(false)?;
@@ -56,7 +58,12 @@ fn m2_drive() -> Res<Drive> {
     } else {
         args.extend(["--shrink-for-esp".into(), (end - start + 1).to_string()]);
     }
-    Ok(Drive { args, parts: vec![disk], then: None })
+    let then = |tree: &Path| {
+        let (esp, root) = (part(2)?, part(1)?);
+        let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty());
+        m2::esp_files(&esp, tree, label.as_deref())
+    };
+    Ok(Drive { args, parts: vec![disk], then: Some(Box::new(then)) })
 }
 
 /// The partition named name on a disk other than the M.2 SSD, as the kernel lists it.
