@@ -23,6 +23,7 @@ mod regdump;
 #[cfg(feature = "display-debug")]
 mod regtrace;
 mod state;
+mod trampoline;
 
 const PREFIX: &str = "psboot-ps5";
 /// The DualSense's buttons for the menu: this initramfs has no profiles of psboot's pad plugin.
@@ -49,6 +50,8 @@ struct Ps5 {
 }
 
 static PS5: Ps5 = Ps5 { root: OnceLock::new(), listed: OnceLock::new() };
+/// The plugins psboot runs, for the trampoline's kexec.
+static PLUGINS: OnceLock<Vec<&'static dyn Plugin>> = OnceLock::new();
 
 /// psboot.ps5.rollback=1 on the kernel's command line, which no config saves: for this boot.
 fn rollback() -> bool {
@@ -96,6 +99,7 @@ fn main() {
     plugins.push(&display_debug::DisplayDebug);
     plugins.extend([&boot_logs::BootLogs as &dyn Plugin, &PS5, &installer::Installer, &firmware::Handed]);
     plugins.extend(psboot::builtin());
+    let _ = PLUGINS.set(plugins.clone());
     psboot::run("psboot", plugins)
 }
 
@@ -213,6 +217,11 @@ impl Plugin for Ps5 {
         {
             log!("keep_display={n}: {}: {e}", p.display());
         }
+    }
+
+    /// The root's disk has an ESP with psboot on it, not the one this psboot started from: that one boots it.
+    fn boot(&self, b: &Boot) {
+        trampoline::boot(b, PLUGINS.get().map_or(&[], Vec::as_slice));
     }
 }
 

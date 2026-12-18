@@ -359,6 +359,58 @@ fi
 losetup -d "$GPT"
 GPT=
 
+# The trampoline: a root whose disk has an ESP with psboot's boot files, not the FAT psboot was started from,
+# boots by that ESP's shim and psboot, which boot the same entry directly; the boot is counted by that psboot.
+truncate -s 120M "$W/tramp.img"
+printf 'label: gpt\nstart=2048, size=131072, type=4f68bce3-e8cd-4db1-96e7-fbcaf984b709, name=ps5tramp%s\nsize=65536, type=c12a7328-f81f-11d2-ba4b-00a0c93ec93b\n' "$$" |
+    sfdisk --quiet "$W/tramp.img"
+dd if="$W/root.img" of="$W/tramp.img" bs=1M seek=1 conv=notrunc status=none
+GPT="$(losetup -P --show -f "$W/tramp.img")"
+udevadm settle 2>/dev/null || sleep 1
+e2label "${GPT}p1" ""
+mkfs.vfat "${GPT}p2" >/dev/null
+echo '#### LoaderInfo: psboot-stub 0.2.0 ####' > "$W/uki.efi"
+mount "${GPT}p2" "$W/mnt"
+mkdir -p "$W/mnt/EFI/BOOT" "$W/mnt/psboot"
+echo shim > "$W/mnt/psboot/uboot-shim"
+cp "$W/uki.efi" "$W/mnt/EFI/BOOT/BOOTX64.EFI"
+echo "console=tty0 psboot.root=LABEL=elsewhere$$" > "$W/mnt/cmdline.txt"
+umount "$W/mnt"
+FATDEV="$(losetup --show -f "$W/fat.img")"
+esp="$(blkid -s UUID -o value "${GPT}p2")"
+from="$(blkid -s UUID -o value "$FATDEV")"
+tramp="psboot.root=PARTLABEL=ps5tramp$$ psboot.wait=3"
+run "$tramp psboot.ps5.started_from=UUID=$esp"
+expect "started from the root's ESP: boots the entry" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+! grep -q "psboot-ps5-trampoline" "$W/kexec.log" || { echo "FAIL trampoline to the ESP it started from"; fail=1; }
+mount "${GPT}p1" "$W/mnt"
+mv "$B/loader/entries/ostree-2.conf" "$B/loader/entries/ostree-2+3.conf"
+umount "$W/mnt"
+rm -f "$W/initrd.tail"
+run "$tramp psboot.ps5.started_from=UUID=$from" --tmpfs /sys/firmware
+expect "trampoline: the ESP's shim, its UKI behind what the loader handed over" \
+    "^-l /run/psboot-ps5-trampoline/shim --initrd=/run/psboot-ps5-trampoline/initrd.img "
+expect "trampoline: the ESP's cmdline.txt, the same entry directly" \
+    "--command-line=console=tty0 psboot.root=PARTLABEL=ps5tramp$$ psboot.entry=[^ ]* psboot.ps5.chained=1\$"
+[ "$(cat "$W/initrd.tail" 2>&1)" = "$(tail -c 11 "$W/uki.efi")" ] || { echo "FAIL trampoline: no UKI after the archive"; fail=1; }
+! grep -q "vmlinuz" "$W/kexec.log" || { echo "FAIL trampoline: the entry booted here too"; fail=1; }
+mount "${GPT}p1" "$W/mnt"
+if [ -e "$B/loader/entries/ostree-2+3.conf" ]; then
+    echo "ok   trampoline: the boot is not counted here"
+else
+    echo "FAIL trampoline: counted here: $(ls "$B/loader/entries")"; fail=1
+fi
+mv "$B/loader/entries/ostree-2+3.conf" "$B/loader/entries/ostree-2.conf" 2>/dev/null || true
+umount "$W/mnt"
+run "$tramp psboot.ps5.started_from=UUID=$from psboot.ps5.chained=1"
+expect "chained: boots the entry" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
+run "$tramp psboot.ps5.started_from=UUID=$from psboot.entry=ostree-1 psboot.ps5.chained=1"
+expect "chained: the entry named" "/mnt/boot/ostree/default-old/vmlinuz-7.3.3"
+losetup -d "$FATDEV"
+FATDEV=
+losetup -d "$GPT"
+GPT=
+
 # The installer (ps5-install auto), here a stub that records its
 # arguments, runs only when the root is missing and the payload's
 # /ps5-install.conf is there.
