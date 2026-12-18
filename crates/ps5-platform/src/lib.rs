@@ -2,6 +2,7 @@
 pub mod cmdline;
 pub mod conf;
 pub mod gpt;
+pub mod kernel;
 pub mod pci;
 pub use psboot_blk::probe;
 pub mod root;

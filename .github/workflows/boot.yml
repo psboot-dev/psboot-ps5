@@ -1,6 +1,7 @@
 name: boot
 
-# psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes) and psboot-ps5: the boot files a payload puts
+# psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes), the platform kernel (psboot-ps5-os-kernel)
+# and its bundle (psboot-ps5-platform), and psboot-ps5: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
 # PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar, and psboot.tar where it
 # does not install psboot's package). Under the tag
@@ -74,8 +75,66 @@ jobs:
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           sudo podman push "$REF"
 
+  # The platform kernel (README), an OS's, with the PS5's Cyan Skillfish firmware from Fedora: psboot-ps5-os-kernel,
+  # tagged by what it is compiled from. The boot job makes its bundle.
+  platform:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.key.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Key
+        id: key
+        env:
+          PR: ${{ github.event.number }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          key="$(find kernel/source.sh kernel/*.rev kernel/patches kernel/os.config kernel/build.sh -type f | sort |
+            xargs cat | sha256sum | cut -c1-12)"
+          kernel="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-os-kernel"
+          ref="$kernel:$key"
+          echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          have() { skopeo inspect --raw "docker://$1" >/dev/null 2>&1; }
+          # As psboot's kernel: only main writes :<key>.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            if ! have "$ref"; then
+              scope="pr-$PR"
+              [ "$GITHUB_EVENT_NAME" = pull_request ] || scope="branch-$(tr -c 'A-Za-z0-9_.\n-' - <<<"$GITHUB_REF_NAME" | cut -c1-80)"
+              ref="$kernel:$scope-$key"
+            fi
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          if have "$ref"; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        if: steps.key.outputs.have != 'true'
+        with:
+          path: work/os-kernel/ccache
+          key: os-ccache-${{ hashFiles('kernel/**') }}
+          restore-keys: os-ccache-
+      - name: Build
+        if: steps.key.outputs.have != 'true'
+        env:
+          REF: ${{ steps.key.outputs.ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo env KERNEL_CONFIG=kernel/os.config KERNEL_WORK="$PWD/work/os-kernel" bash kernel/build.sh work/os
+          grep -qx CONFIG_X86_PS5=y work/os/lib/modules/*/config
+          sudo mkdir -p work/os/lib/firmware
+          sudo podman run --rm -v "$PWD/work/os/lib/firmware:/out" quay.io/fedora/fedora:45 \
+            bash -c 'dnf -y -q install amd-gpu-firmware >/dev/null && mkdir /out/amdgpu &&
+              cp -L /usr/lib/firmware/amdgpu/cyan_skillfish* /out/amdgpu/'
+          ls work/os/lib/firmware/amdgpu
+          printf 'FROM scratch\nCOPY lib /lib\n' |
+            sudo podman build -q -t "$REF" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/os
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          sudo podman push "$REF"
+
   boot:
-    needs: kernel
+    needs: [kernel, platform]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
@@ -102,6 +161,15 @@ jobs:
             bash stage1/build.sh out/initrd.img out/install.img "work/kmod/lib/modules/$kver"
           sudo cp "work/kmod/lib/modules/$kver/vmlinuz" out/bzImage
           ls -l out
+      - name: The platform kernel's bundle
+        env:
+          OS_KERNEL: ${{ needs.platform.outputs.ref }}
+        run: |
+          sudo podman pull -q "$OS_KERNEL"
+          sudo mkdir -p work/os
+          sudo cp -a "$(sudo podman image mount "$OS_KERNEL")/lib" work/os/
+          sudo env PS5_INSTALL=out/ps5-install bash kernel/platform-bundle.sh work/os/lib/modules out/platform \
+            work/os/lib/firmware
       - name: psboot-ps5's unit tests, for the test tag
         run: |
           tests="$(cargo test --quiet --locked -p psboot-ps5 --no-run --message-format=json |
@@ -135,6 +203,9 @@ jobs:
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
             sudo podman artifact push "$image:test-$t"
+            # The platform kernel's bundle, which ps5-install platform takes (latest by default).
+            (cd platform && sudo podman artifact add "$image-platform:$t" vmlinuz platform.img cmdline release &&
+              sudo podman artifact push "$image-platform:$t")
           done
       - name: Stage-1 with a stub kexec
         run: sudo bash tests/stage1-test.sh out/initrd.img out/test/psboot-ps5
@@ -150,7 +221,7 @@ jobs:
 
   boot-ok:
     if: ${{ !cancelled() }}
-    needs: [kernel, boot]
+    needs: [kernel, platform, boot]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

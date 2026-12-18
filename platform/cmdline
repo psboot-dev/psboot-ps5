@@ -1,0 +1,18 @@
+# Kernel arguments of an image booted on the platform kernel, as the image list's kargs.d gives its own images.
+console=tty0
+idle=halt
+preempt=full
+# No gpu_recovery=0: the default resets a hung queue (ps5-linux-patches #81).
+amdgpu.dpm=0
+# =0: ERTM off breaks DualSense HID.
+bluetooth.disable_ertm=0
+# A suspended MediaTek chip can take the Salina xHCI down.
+btusb.enable_autosuspend=0
+# The FAT has the ESP type; gpt-auto would mount it.
+systemd.gpt_auto=no
+# Stage-1's amdgpu keeps the menu's picture on into this kernel, spcie keeps the HDMI bridge as it is,
+spcie.keep_display=1
+# and amdgpu takes that picture over without a modeset.
+amdgpu.seamless=1
+# The bundle's firmware first: the image's Cyan Skillfish firmware is compressed, and the PS5's amdgpu writes into it.
+firmware_class.path=/run/psboot-ps5/firmware

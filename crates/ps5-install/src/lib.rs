@@ -1,5 +1,6 @@
 //! Installs a Linux image on the PS5's M.2 SSD, or, run by stage-1, on a USB drive: psboot-install with the PS5
 //! ([`platform::PS5`]), its targets and its boot files. An image list's own installer builds on it.
+pub mod kernel;
 pub mod m2;
 pub mod method;
 pub mod platform;

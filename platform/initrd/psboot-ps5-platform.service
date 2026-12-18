@@ -1,0 +1,11 @@
+# In the image's own initramfs, before udev: the bundle's firmware and modules, and what the OS takes, in /run.
+[Unit]
+Description=PS5 platform kernel files in /run
+DefaultDependencies=no
+ConditionPathExists=/etc/initrd-release
+Before=sysinit.target systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/lib/psboot-ps5/initrd.sh

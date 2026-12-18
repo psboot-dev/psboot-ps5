@@ -100,6 +100,27 @@ impl Oci {
         Oci::of(repo, "", manifest, blobs, MANIFEST, vec![])
     }
 
+    /// repo:tag as `podman artifact add` makes one of `files`: a layer each, named by its title.
+    pub fn files(repo: &str, tag: &str, files: &[(&str, Vec<u8>)]) -> Oci {
+        let config = b"{}".to_vec();
+        let layer = |(n, b): &(&str, Vec<u8>)| {
+            let mut d = desc("application/octet-stream", b);
+            d["annotations"] = json!({"org.opencontainers.image.title": n});
+            d
+        };
+        let manifest = json!({
+            "schemaVersion": 2,
+            "mediaType": MANIFEST,
+            "artifactType": "application/vnd.unknown.artifact.v1",
+            "config": desc("application/vnd.oci.empty.v1+json", &config),
+            "layers": files.iter().map(layer).collect::<Vec<_>>(),
+        })
+        .to_string()
+        .into_bytes();
+        let blobs = std::iter::once((sha256(&config), config)).chain(files.iter().map(|(_, b)| (sha256(b), b.clone())));
+        Oci::of(repo, tag, manifest, blobs.collect(), MANIFEST, vec![])
+    }
+
     /// The installer runtime as images publishes it, [`RUNTIME_REPO`]:`tag` named by its index's digest: the index
     /// over an amd64 artifact of `layer` and an arm64 one of other bytes.
     pub fn runtime_index(tag: &str, layer: Vec<u8>) -> Oci {

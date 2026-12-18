@@ -98,6 +98,31 @@ sudo systemctl reboot --firmware-setup         # a firmware reboot, back to the 
 The reboot parameter does the same: `sudo systemctl reboot entry=ID` (`menu=N`, `root=SPEC`), and
 `sudo systemctl reboot ps5`.
 
+## The platform kernel
+
+An image without a PS5 kernel (fedora-bootc, Bazzite… as they come) boots on the platform kernel, from a bundle in
+the root's `/var/lib/psboot-ps5/kernel`: `vmlinuz`, `cmdline` (its arguments, `platform/cmdline`) and `platform.img`,
+an archive the kernel unpacks after the image's own initramfs. In it: the kernel's modules, the PS5's amdgpu firmware
+uncompressed, the `platform/initrd` unit, which copies them to `/run/psboot-ps5` before udev, and `platform/run`,
+which goes to `/run` (the OS's unit that binds the modules over `/usr/lib/modules`, labeled as the image's own for
+SELinux, the udev rule, sleep.conf, the module options, and `ps5-install` with a daily timer that keeps the bundle
+current). Nothing is written into the image, and no overlay is added on `/usr`. An image update boots on the same
+bundle; the bundle does not roll back with the image.
+
+CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
+Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/platform-bundle.sh`) beside psboot-ps5 as the
+artifact `ghcr.io/psboot-dev/psboot-ps5-platform` (`latest` from main, `pr-N`). `ps5-install platform [ROOT]` puts
+it in the /var of ROOT (a root, mounted) or of the running system, unless it is current, and swaps it in whole; it
+takes `PSBOOT_PS5_PLATFORM`, else the artifact the bundle there came from, else `latest`. The installer does that
+for an image without a PS5 kernel, and keeps the FAT's psboot for an image without psboot.
+
+`psboot.ps5.kernel=` (psboot's command line, `psboot/config`, or the entry's): `auto`, the default, takes the
+platform kernel for an ostree deployment whose tree shows no PS5 kernel (no `CONFIG_X86_PS5=y` in its modules'
+`config`, no `/usr/lib/psboot/psboot.efi`), and for an entry of a root without bootc whose kernel (`vmlinuz-<release>`
+or `<release>/linux`) has no `CONFIG_X86_PS5=y` in `/usr/lib/modules/<release>/config` or the `config-<release>`
+beside it (its /var is the root's); `platform` for every entry, composefs ones too, whose tree psboot does not look
+into; `entry` never.
+
 ## The installer and an image list
 
 Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) comes from the image list's runtime, an OCI

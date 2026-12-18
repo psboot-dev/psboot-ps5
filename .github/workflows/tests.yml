@@ -66,9 +66,31 @@ jobs:
             exit 1
           fi
 
+  platform-changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      paths: "platform/*|kernel/platform-bundle.sh|tests/platform-kernel-test.sh|stage1/ps5-modprobe.conf|.github/workflows/tests.yml"
+
+  # An image as it comes, on another kernel's bundle: Fedora's of the release before stands in for the PS5 kernel.
+  platform-kernel:
+    needs: platform-changes
+    if: needs.platform-changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The platform kernel boots fedora-bootc as it comes
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 cpio zstd kmod >/dev/null
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+          sudo bash tests/platform-kernel-test.sh quay.io/fedora/fedora-bootc:45 quay.io/fedora/fedora-bootc:44
+
   tests-ok:
     if: always()
-    needs: [crates, payload, pins]
+    needs: [crates, payload, pins, platform-kernel]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

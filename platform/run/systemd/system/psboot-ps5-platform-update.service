@@ -1,0 +1,10 @@
+# The platform kernel's next bundle into /var/lib/psboot-ps5/kernel, which psboot boots from the next start.
+[Unit]
+Description=Update the PS5 platform kernel
+ConditionFileIsExecutable=/run/psboot-ps5/ps5-install
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/run/psboot-ps5/ps5-install platform

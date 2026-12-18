@@ -2,7 +2,7 @@
 # Usage: kernel/build.sh <out>
 # psboot's PS5 kernel: the PS5 kernel source (kernel/source.sh) with kernel/psboot.config, compiled in
 # ps5-linux-image's kernel-builder (with the onboard Wi-Fi's moal). <out>/lib/modules/<kver>/: vmlinuz, config,
-# modules; <out>/lib/modprobe.d. The OS's kernel is the image list's own.
+# modules; <out>/lib/modprobe.d. KERNEL_CONFIG=kernel/os.config: the platform kernel, an OS's (README).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -11,9 +11,11 @@ W="$(mkdir -p "${KERNEL_WORK:-$HERE/../work/kernel}" && cd "${KERNEL_WORK:-$HERE
 
 PODMAN="${PODMAN:-podman}"
 
+CONFIG="$(realpath "${KERNEL_CONFIG:-$HERE/psboot.config}")"
+
 "$HERE/source.sh" "$W"
 read -r PATCHES_TAG _ < "$HERE/ps5-linux-patches.rev"
-(cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "$HERE/psboot.config")
+(cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "$CONFIG")
 
 echo "=== compile ==="
 "$PODMAN" build -q -t localhost/ps5-kernel-builder \
@@ -23,7 +25,7 @@ mkdir -p "$W/out" "$W/ccache"
     localhost/ps5-kernel-builder
 S="$W/out/staging"
 # olddefconfig drops options whose dependencies are missing.
-missing="$(grep '^CONFIG_.*=' "$HERE/psboot.config" | grep -vxFf "$S/.config" || true)"
+missing="$(grep '^CONFIG_.*=' "$CONFIG" | grep -vxFf "$S/.config" || true)"
 [ -z "$missing" ] || { echo "dropped by olddefconfig:" >&2; echo "$missing" >&2; exit 1; }
 
 KVER="$(ls "$S/lib/modules")"
