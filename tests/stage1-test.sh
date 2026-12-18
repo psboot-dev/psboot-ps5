@@ -391,7 +391,7 @@ run "$tramp psboot.ps5.started_from=UUID=$from" --tmpfs /sys/firmware
 expect "trampoline: the ESP's shim, its UKI behind what the loader handed over" \
     "^-l /run/psboot-ps5-trampoline/shim --initrd=/run/psboot-ps5-trampoline/initrd.img "
 expect "trampoline: the ESP's cmdline.txt, the same entry directly" \
-    "--command-line=console=tty0 psboot.root=PARTLABEL=ps5tramp$$ psboot.entry=[^ ]* psboot.ps5.chained=1\$"
+    "--command-line=console=tty0 psboot.root=PARTUUID=$(blkid -s PARTUUID -o value "${GPT}p1") psboot.entry=[^ ]* psboot.ps5.chained=1\$"
 [ "$(cat "$W/initrd.tail" 2>&1)" = "$(tail -c 11 "$W/uki.efi")" ] || { echo "FAIL trampoline: no UKI after the archive"; fail=1; }
 ! grep -q "vmlinuz" "$W/kexec.log" || { echo "FAIL trampoline: the entry booted here too"; fail=1; }
 mount "${GPT}p1" "$W/mnt"
