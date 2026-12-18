@@ -61,8 +61,9 @@ psboot's kernel log (its last 256 KiB) at each boot in psboot's directory on the
 `psboot/shim.log` and `psboot/dmesg.txt` beside them, each written only when it changed; by default none are kept.
 Anyone holding the USB drive can read them, and they name the Wi-Fi networks and Bluetooth pads psboot met, with
 their addresses, as the kernel's log does. Without such a FAT (boot files from `/data`) none are kept. In the OS
-that FAT is on `/boot/efi` (`/boot` for composefs), readable by root: `sudo cat /boot/efi/psboot/dmesg.txt`; not
-mounted there when the root's own disk has an ESP (an M.2 SSD composefs install started from a USB drive).
+the ESP of the root's own disk (the USB drive's FAT, the M.2 SSD's ESP) is on `/boot/efi` (`/boot` for composefs),
+readable by root, mounted by the entry's own kernel arguments, which the install gives it; psboot mounts nothing
+for it: `sudo cat /boot/efi/psboot/dmesg.txt`.
 
 With `psboot.remote=1` (the kernel's command line, `psboot/config`, or `set remote=1` in psboot's), stage-1 runs
 Dropbear (Alpine's) on port 22 for the public keys in `psboot/authorized_keys` on that FAT, the USB drive's or the

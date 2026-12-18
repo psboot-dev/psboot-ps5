@@ -43,14 +43,12 @@ start Options
 /// The PS5 itself: its driver lists, the FAT with the boot files, the display handoff. Restart (the kernel's) starts
 /// the PS5 OS.
 struct Ps5 {
-    /// How Linux names the FAT with the boot files, once found.
-    efi: OnceLock<Option<String>>,
     /// The root psboot chose and, for psboot.ps5.rollback, its entries in boot order.
     root: OnceLock<PathBuf>,
     listed: OnceLock<Vec<Listed>>,
 }
 
-static PS5: Ps5 = Ps5 { efi: OnceLock::new(), root: OnceLock::new(), listed: OnceLock::new() };
+static PS5: Ps5 = Ps5 { root: OnceLock::new(), listed: OnceLock::new() };
 
 /// psboot.ps5.rollback=1 on the kernel's command line, which no config saves: for this boot.
 fn rollback() -> bool {
@@ -203,16 +201,9 @@ impl Plugin for Ps5 {
         });
     }
 
-    /// How Linux names the FAT, for prepare.
-    fn arguments(&self, _: &[Root]) -> Vec<String> {
-        self.efi.get_or_init(fat::name);
-        vec![]
-    }
-
     /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
-        fat::esp_mount(b, self.efi.get().cloned().flatten().as_deref());
         let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
         let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
         let n = psboot_core::option("ps5.keep_display").or_else(entry).unwrap_or_else(|| "1".into());

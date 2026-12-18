@@ -171,8 +171,8 @@ expect "root= ignored for the stage-1 root" "/mnt/boot/ostree/default-new/vmlinu
 expect "other args appended once, root/rw/init/-- dropped, quiet after -- kept" \
     "^-l [^ ]* [^ ]* --command-line=root=LABEL=$LABEL rw ostree=/ostree/boot.1/default/new/0 console=tty0 usbcore.autosuspend=-1 quiet systemd.unit=multi-user.target\$"
 
-# A FAT with the boot files: Linux mounts it, and no boot logs are kept: with psboot.ps5.boot_logs=1 they go to
-# psboot's directory on the FAT.
+# A FAT with the boot files: psboot adds no mount of it (an entry mounts its own disk's ESP), and no boot logs are
+# kept: with psboot.ps5.boot_logs=1 they go to psboot's directory on the FAT.
 truncate -s 40M "$W/fat.img"
 mkfs.vfat -n BOOT "$W/fat.img" >/dev/null
 FATDEV="$(losetup --show -f "$W/fat.img")"
@@ -183,8 +183,7 @@ echo '#### LoaderInfo: psboot-stub 0.1.0 ####' > "$W/mnt/EFI/BOOT/BOOTX64.EFI"
 umount "$W/mnt"
 run "psboot.root=LABEL=$LABEL psboot.wait=3"
 expect "boots with a FAT there" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
-expect "the FAT on /boot/efi" \
-    "systemd.mount-extra=UUID=$(blkid -o value -s UUID "$FATDEV"):/boot/efi:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
+! grep -q "systemd.mount-extra=" "$W/kexec.log" || { echo "FAIL psboot mounted the FAT for the entry"; fail=1; }
 ! grep -q "\.efi=" "$W/kexec.log" || { echo "FAIL psboot.efi= passed too"; fail=1; }
 mount -o ro "$FATDEV" "$W/mnt"
 on_fat="$(find "$W/mnt" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
