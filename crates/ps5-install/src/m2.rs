@@ -259,11 +259,17 @@ fn unfinished_root(part: &str) -> Res {
     }
 }
 
-/// The image's psboot onto the FAT partition, and the root in its cmdline.txt; returns that line.
+/// The image's psboot onto the FAT partition, and the root in its cmdline.txt; returns that line. An image without
+/// psboot (one that boots the platform kernel) keeps the FAT's.
 fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
-    let psboot = image_psboot(dir)?;
-    log(&format!("FAT partition: the image's psboot, {}=LABEL={}", cmdline::ROOT, root.label));
-    shipped_boot_files(efi, &psboot)?;
+    match image_psboot(dir) {
+        Ok(psboot) => {
+            log(&format!("FAT partition: the image's psboot, {}=LABEL={}", cmdline::ROOT, root.label));
+            shipped_boot_files(efi, &psboot)?;
+        }
+        Err(e) if boot_files(efi).is_some() => log(&format!("FAT partition: its own psboot stays ({e})")),
+        Err(e) => return Err(e),
+    }
     set_root_arg(efi, &root.label)
 }
 
@@ -396,6 +402,7 @@ impl Target for M2 {
 
     /// The FAT's, and the M.2 SSD's ESP's unless the root is a partition config names.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
+        crate::kernel::for_install(dir)?;
         if let Fat::Mounted(efi) | Fat::Dir(efi) = &self.fat {
             self.line = fat_files(efi, dir, root)?;
         }

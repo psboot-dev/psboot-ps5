@@ -1,0 +1,7 @@
+# A suspended chip can take the Salina xHCI down with it.
+#   1286:2059  Marvell/NXP IW620 (original PS5)
+#   0e8d:3603  MediaTek MT7921 (Slim, some original PS5s)
+#   0e8d:3605  MediaTek (PS5 Pro)
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1286", ATTR{idProduct}=="2059", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="3603", ATTR{power/control}="on"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="3605", ATTR{power/control}="on"

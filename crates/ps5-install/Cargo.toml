@@ -33,3 +33,7 @@ required-features = ["test-hooks"]
 [[test]]
 name = "store"
 required-features = ["test-hooks"]
+
+[[test]]
+name = "platform"
+required-features = ["test-hooks"]
