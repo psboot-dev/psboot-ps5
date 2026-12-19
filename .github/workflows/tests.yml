@@ -21,9 +21,20 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            shim/target
+          key: cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'shim/Cargo.lock') }}
+          restore-keys: cargo-
       - name: The crates; the M.2 and USB drive installer on files and loop devices
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq e2fsprogs fdisk zstd dosfstools mtools >/dev/null
+          rustup toolchain install
           cargo test --workspace --locked --features test-hooks -- --include-ignored
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo

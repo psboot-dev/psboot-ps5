@@ -108,9 +108,11 @@ if [ -n "${UBOOT_SHIM:-}" ]; then
     cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
 else
     git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
-    # Bumped by hand: Rust, and rustup-init with the sha256 next to it in
+    # Rust is rust-toolchain.toml's. Bumped by hand: rustup-init, with the sha256 next to it in
     # static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/.
-    rust=(-e RUST=1.100.1 -e RUSTUP=1.29.3
+    rustv="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml")"
+    [ -n "$rustv" ] || { echo "no channel in $ROOT/rust-toolchain.toml" >&2; exit 1; }
+    rust=(-e "RUST=$rustv" -e RUSTUP=1.29.3
         -e RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55)
     "$PODMAN" run --rm --platform linux/amd64 -v "$SHIM:/out" -v "$ROOT/shim:/shim:ro" "${rust[@]}" \
         -e DEBIAN_FRONTEND=noninteractive "$UBUNTU" sh -c '
