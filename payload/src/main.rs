@@ -151,11 +151,26 @@ pub fn sys(path: &str) -> PathBuf {
 
 pub use ps5os::{power_tick, toast, wifi};
 
-fn local_ip() -> String {
-    UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.connect(ROUTE_PROBE).and_then(|_| s.local_addr()))
-        .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "?".into())
+/// getifaddrs(3)'s flags: the interface is up, and loopback.
+const IFF_UP: u32 = 0x1;
+const IFF_LOOPBACK: u32 = 0x8;
+
+/// The PS5's address for other devices: the one the route off the LAN leaves from, else, on a network without a
+/// gateway, the first of an interface that is up and not loopback. PSBOOT_ROUTE_PROBE (tests): another probe.
+fn local_ip() -> Option<String> {
+    let probe = registry::test_hook("PSBOOT_ROUTE_PROBE").unwrap_or_else(|| ROUTE_PROBE.to_string());
+    let routed = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect(probe).and_then(|_| s.local_addr()));
+    match routed {
+        Ok(a) => Some(a.ip().to_string()),
+        Err(_) => first_lan(&ps5os::interfaces()).map(|a| a.to_string()),
+    }
+}
+
+fn first_lan(interfaces: &[(u32, std::net::Ipv4Addr)]) -> Option<std::net::Ipv4Addr> {
+    let lan = |&&(flags, a): &&(u32, std::net::Ipv4Addr)| {
+        flags & IFF_UP != 0 && flags & IFF_LOOPBACK == 0 && !a.is_loopback() && !a.is_unspecified()
+    };
+    interfaces.iter().find(lan).map(|i| i.1)
 }
 
 fn main() {
@@ -166,7 +181,7 @@ fn main() {
         ps5os::open_browser();
         return;
     };
-    let url = format!("http://{}:{}/", local_ip(), port());
+    let url = format!("http://{}:{}/", local_ip().as_deref().unwrap_or("?"), port());
     log(&format!("psboot {VERSION} at {url}"));
     toast(&url);
     std::thread::spawn(ps5os::open_browser);
@@ -236,5 +251,15 @@ mod tests {
         assert_eq!(log.from(0).len(), log.lines.len(), "lines gone are skipped");
         assert_eq!(log.from(99).len(), 1);
         assert!(log.from(100).is_empty());
+    }
+
+    /// Without a route off the LAN: the first interface that is up and not loopback.
+    #[test]
+    fn the_address_on_a_lan_without_a_gateway() {
+        let a = |n: u8| std::net::Ipv4Addr::new(10, 0, 0, n);
+        let list =
+            [(IFF_UP | IFF_LOOPBACK, a(1)), (0, a(2)), (IFF_UP, std::net::Ipv4Addr::UNSPECIFIED), (IFF_UP, a(4))];
+        assert_eq!(first_lan(&list), Some(a(4)));
+        assert_eq!(first_lan(&list[..3]), None);
     }
 }

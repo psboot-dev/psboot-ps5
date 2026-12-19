@@ -36,3 +36,8 @@ pub fn unmount_m2() -> bool {
     !busy
 }
 pub fn m2_report() {}
+/// Loopback and a LAN address; PSBOOT_NO_LAN (tests): loopback alone.
+pub fn interfaces() -> Vec<(u32, std::net::Ipv4Addr)> {
+    let lan = (crate::registry::test_hook("PSBOOT_NO_LAN").is_none()).then_some((0x1, [192, 168, 0, 10].into()));
+    [(0x9, std::net::Ipv4Addr::LOCALHOST)].into_iter().chain(lan).collect()
+}

@@ -88,16 +88,21 @@ impl Payload {
     }
 
     fn code_with(&self, method: &str, path: &str, headers: &str, body: &str) -> u16 {
+        self.answer(method, &format!("/api/{path}"), headers, body)[9..12].parse().unwrap()
+    }
+
+    /// The whole answer, head and body, to a request written by hand.
+    fn answer(&self, method: &str, path: &str, headers: &str, body: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         write!(
             s,
-            "{method} /api/{path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
         let mut r = String::new();
         s.read_to_string(&mut r).unwrap();
-        r[9..12].parse().unwrap()
+        r
     }
 
     fn log(&self) -> String {
@@ -386,6 +391,19 @@ fn a_post_from_another_address_needs_the_token() {
     assert!(!fs::read_to_string(ps5.p("fs/data/psboot.conf")).unwrap_or_default().contains("lan_token"));
 }
 
+/// No route off the LAN: the address of the interface that has one, and no QR code without one.
+#[test]
+fn the_address_without_a_gateway() {
+    let ps5 = Ps5::new("psboot-no-gateway");
+    // An IPv4 socket cannot reach an IPv6 address: as with no route.
+    let no_route = ("PSBOOT_ROUTE_PROBE", "[::1]:53");
+    let s = ps5.serve(&[no_route]).json("status");
+    assert_eq!((&s["ip"], s["lan_qr"].is_string()), (&json!("192.168.0.10"), true), "{s}");
+    assert!(s["lan"].as_str().unwrap().starts_with("http://192.168.0.10:"));
+    let s = ps5.serve(&[no_route, ("PSBOOT_NO_LAN", "1")]).json("status");
+    assert_eq!((&s["ip"], &s["lan_qr"]), (&json!("?"), &Value::Null), "{s}");
+}
+
 #[test]
 fn only_the_pages_own_requests() {
     let ps5 = Ps5::new("psboot-requests");
@@ -410,6 +428,23 @@ fn only_the_pages_own_requests() {
     let page = ureq::get(format!("http://localhost:{}/", p.port)).call().unwrap();
     assert_eq!(page.headers()["x-frame-options"], "DENY");
     assert_eq!(page.headers()["content-security-policy"], "frame-ancestors 'none'");
+
+    eprintln!("=== API answers: kept by no browser, every error as JSON ===");
+    let no_store = |a: &str| a.lines().any(|l| l.eq_ignore_ascii_case("Cache-Control: no-store"));
+    let error = |a: &str| serde_json::from_str::<Value>(a.split_once("\r\n\r\n").unwrap().1).unwrap()["error"].clone();
+    for (method, path, headers, code) in [
+        ("GET", "/api/status", host.clone(), 200),
+        ("GET", "/api/status", format!("Host: ps5.example.com:{}\r\n", p.port), 403),
+        ("POST", "/api/cancel", host.clone(), 403),
+        ("GET", "/api/nothing", host.clone(), 404),
+        ("DELETE", "/api/status", host.clone(), 404),
+    ] {
+        let a = p.answer(method, path, &headers, "");
+        assert!(a.starts_with(&format!("HTTP/1.1 {code} ")) && no_store(&a), "{method} {path}: {a}");
+        assert!(a.to_ascii_lowercase().contains("content-type: application/json"), "{a}");
+        assert_eq!(error(&a).is_string(), code != 200, "{method} {path}: {a}");
+    }
+    assert!(!no_store(&p.answer("GET", "/", &host, "")), "the page");
 }
 
 /// The status reads the USB drives when their nodes are other ones, not each time it is asked.

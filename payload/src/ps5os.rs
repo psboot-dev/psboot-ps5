@@ -43,6 +43,46 @@ pub fn open_browser() {
     }
 }
 
+/// `struct ifaddrs` of getifaddrs(3).
+#[repr(C)]
+struct IfAddrs {
+    next: *mut IfAddrs,
+    _name: *const std::ffi::c_char,
+    flags: u32,
+    addr: *const u8,
+    _netmask: *const u8,
+    _dstaddr: *const u8,
+    _data: *mut std::ffi::c_void,
+}
+
+unsafe extern "C" {
+    fn getifaddrs(first: *mut *mut IfAddrs) -> i32;
+    fn freeifaddrs(first: *mut IfAddrs);
+}
+
+/// AF_INET in a `struct sockaddr` (sa_len, sa_family, ...); a `struct sockaddr_in`'s address after the port.
+const AF_INET: u8 = 2;
+const SIN_ADDR: usize = 4;
+
+/// The network interfaces' IPv4 addresses, each with its interface's flags.
+pub fn interfaces() -> Vec<(u32, std::net::Ipv4Addr)> {
+    let mut first = std::ptr::null_mut();
+    if unsafe { getifaddrs(&mut first) } != 0 {
+        return vec![];
+    }
+    let mut out = vec![];
+    let mut at = first;
+    while let Some(ifa) = unsafe { at.as_ref() } {
+        if !ifa.addr.is_null() && unsafe { *ifa.addr.add(1) } == AF_INET {
+            let a = unsafe { std::slice::from_raw_parts(ifa.addr.add(SIN_ADDR), 4) };
+            out.push((ifa.flags, std::net::Ipv4Addr::new(a[0], a[1], a[2], a[3])));
+        }
+        at = ifa.next;
+    }
+    unsafe { freeifaddrs(first) };
+    out
+}
+
 fn reg_bytes(key: i64, n: usize) -> Option<Vec<u8>> {
     let mut b = vec![0u8; n];
     (unsafe { sceRegMgrGetStr(key, b.as_mut_ptr(), n as i32) } == 0).then_some(b)
