@@ -4,23 +4,24 @@ use ps5_platform::boot_files;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{Disks, Sysfs};
 use psboot::disk::{mount_at, umount};
-use std::ffi::CString;
+use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const FAT: &str = "/fat";
+const FAT: &CStr = c"/fat";
 
 /// `dev` mounted read-only on `at` when it is a FAT with the boot files: their folder on it as the loader looks.
-pub fn mount_with_boot_files(dev: &Path, at: &str) -> Option<&'static str> {
+pub fn mount_with_boot_files(dev: &Path, at: &CStr) -> Option<&'static str> {
     if !probe(dev).is_some_and(|f| f.kind == "vfat") {
         return None;
     }
-    fs::create_dir_all(at).ok();
-    mount_at(dev, at, libc::MS_RDONLY).ok()?;
-    let dir = ["", "PS5/Linux"].into_iter().find(|d| boot_files(&Path::new(at).join(d)).is_some());
+    let path = at.to_str().ok()?;
+    fs::create_dir_all(path).ok();
+    mount_at(dev, path, libc::MS_RDONLY).ok()?;
+    let dir = ["", "PS5/Linux"].into_iter().find(|d| boot_files(&Path::new(path).join(d)).is_some());
     if dir.is_none() {
-        umount(&CString::new(at).ok()?);
+        umount(at);
     }
     dir
 }
@@ -34,10 +35,11 @@ fn mount_fat(with: impl Fn(&Path) -> bool) -> Option<(PathBuf, &'static str)> {
 #[cfg(feature = "display-debug")]
 pub fn write(name: &str, text: &str) {
     let Some((_, dir)) = mount_fat(|_| true) else { return };
-    let ok = psboot::disk::remount_rw_at(c"/fat") && fs::write(Path::new(FAT).join(dir).join(name), text).is_ok();
+    let ok =
+        psboot::disk::remount_rw_at(FAT) && fs::write(Path::new(crate::text(FAT)).join(dir).join(name), text).is_ok();
     psboot::log!("{} {name} next to the boot files", if ok { "wrote" } else { "could not write" });
     unsafe { libc::sync() };
-    umount(c"/fat");
+    umount(FAT);
 }
 
 /// psboot's directory: `psboot` where the boot files' layout starts, the top of the FAT or their folder.
@@ -45,7 +47,7 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
     static HOME: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     if HOME.get().is_none() {
         let (dev, dir) = mount_fat(|_| true)?;
-        umount(c"/fat");
+        umount(FAT);
         let _ = HOME.set((dev, Path::new(dir).join("psboot")));
     }
     HOME.get().cloned()
@@ -61,8 +63,8 @@ pub fn started_from() -> Option<PathBuf> {
     if Path::new("/lib/firmware").join(crate::firmware::IW620).exists() {
         return None;
     }
-    let m2 = |d: &Path| d.file_name().is_some_and(|n| crate::m2(&n.to_string_lossy()));
+    let m2 = |d: &Path| d.file_name().is_some_and(|n| ps5_platform::root::is_m2(&n.to_string_lossy()));
     let (dev, _) = mount_fat(|d| !m2(d))?;
-    umount(c"/fat");
+    umount(FAT);
     Some(dev)
 }

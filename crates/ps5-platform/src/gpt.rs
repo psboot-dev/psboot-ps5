@@ -3,8 +3,11 @@ pub use psboot_blk::gpt::*;
 use std::fs::File;
 use std::path::Path;
 
-/// The PS5 kernel's GPT header on an M.2 SSD: after PS5 OS's first 32 MiB.
-pub const PS5_HEADER_LBA: u64 = 65537;
+/// ps5-linux-tools' m2_init layout of an M.2 SSD: PS5 OS keeps the first 32 MiB and the last [`PS5_TAIL`] sectors;
+/// the GPT the PS5 kernel reads starts after the first, with its protective MBR.
+pub const PS5_MBR_LBA: u64 = 65536;
+pub const PS5_HEADER_LBA: u64 = PS5_MBR_LBA + 1;
+pub const PS5_TAIL: u64 = 34224;
 
 /// The used entries of a disk's GPT, the PS5 M.2 SSD's too: each checked as UEFI checks one.
 pub fn table(disk: &Path, sector: u64) -> Vec<Entry> {

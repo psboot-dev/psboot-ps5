@@ -147,7 +147,7 @@ static MENU: Menu = Menu;
 /// What the installer installs to of `drives`: the M.2 SSD, the PS5's only NVMe disk, and USB drives.
 fn targets(drives: &[Drive]) -> Vec<Target> {
     let target = |d: &Drive| {
-        let (what, target) = match (crate::m2(&d.name), d.usb) {
+        let (what, target) = match (ps5_platform::root::is_m2(&d.name), d.usb) {
             (true, _) => ("M.2 SSD", "m2"),
             (false, true) => ("USB drive", "usb"),
             _ => return None,

@@ -1,9 +1,11 @@
 //! PS5 stage-1: psboot with what the PS5 needs (README). `psboot-ps5 load`
 //! loads it for warm reboots.
 use ps5_platform::cmdline;
+use ps5_platform::root::is_m2;
 use psboot::disk::Root;
 use psboot::{Boot, Plugin, bls, fail, log, ui};
 use psboot_bootc_layout::next::{Listed, previous};
+use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Once, OnceLock};
@@ -58,6 +60,14 @@ fn rollback() -> bool {
     psboot_core::kernel_option("ps5.rollback").as_deref().and_then(psboot_core::boolean) == Some(true)
 }
 
+/// A mount point given as a C string, as text.
+const fn text(c: &'static CStr) -> &'static str {
+    match c.to_str() {
+        Ok(s) => s,
+        Err(_) => panic!("not UTF-8"),
+    }
+}
+
 /// An environment variable the tests set to stand in for a path.
 #[cfg(feature = "test-hooks")]
 fn test_hook(name: &str) -> Option<String> {
@@ -78,7 +88,7 @@ fn main() {
     if cmdline::get(&line, "psboot.count").is_none() {
         line.push_str(" psboot.count=always");
     }
-    unsafe { std::env::set_var("PSBOOT_CMDLINE", line) };
+    psboot_core::set_kernel_cmdline(&line);
     match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "display-debug")]
         Some("dump-display") => {
@@ -112,11 +122,6 @@ fn list(group: &str) -> String {
         g => g,
     };
     format!("{name}.list")
-}
-
-/// Whether a block device is the M.2 SSD or on it: the PS5's only NVMe disk.
-fn m2(name: &str) -> bool {
-    name.starts_with("nvme")
 }
 
 impl Plugin for Ps5 {
@@ -154,7 +159,7 @@ impl Plugin for Ps5 {
     /// The M.2 SSD's GPT, where the PS5 kernel reads it.
     fn gpt_at(&self, disk: &Path) -> Option<u64> {
         use ps5_platform::gpt::{read_at, table_at};
-        let at = m2(&disk.file_name()?.to_string_lossy()).then_some(ps5_platform::gpt::PS5_HEADER_LBA)?;
+        let at = is_m2(&disk.file_name()?.to_string_lossy()).then_some(ps5_platform::gpt::PS5_HEADER_LBA)?;
         static SAID: std::sync::Once = std::sync::Once::new();
         if let Ok(f) = std::fs::File::open(disk)
             && read_at(&f, at, 512).is_none()
@@ -167,7 +172,7 @@ impl Plugin for Ps5 {
 
     /// USB drives before the M.2 SSD, each by name.
     fn disk_rank(&self, name: &str) -> Option<u8> {
-        Some(m2(name) as u8)
+        Some(is_m2(name) as u8)
     }
 
     fn found(&self, dev: &Path) {

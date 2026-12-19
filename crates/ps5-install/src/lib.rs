@@ -11,6 +11,9 @@ use psboot_install::{Res, log};
 use std::fs::{self, File};
 use std::path::Path;
 
+/// How long a disk or partition takes to show up.
+const DEVICE_WAIT: u32 = 10;
+
 /// An image's psboot, [`psboot_install::root::PSBOOT_EFI`] and uboot-shim beside it, into dir as the boot files.
 pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));

@@ -1,10 +1,10 @@
 //! The USB drive, from stage-1: the one whose root the payload emptied, found by the root's partition name, or the
 //! one the payload named by its size, which is partitioned here when it does not have the layout yet.
 use crate::m2::guid;
-use crate::set_root_arg;
+use crate::{DEVICE_WAIT, set_root_arg};
 use ps5_platform::gpt::{self, Entry, Layout};
 use ps5_platform::probe::probe;
-use ps5_platform::root::{PENDING, USB_FAT, USB_ROOT};
+use ps5_platform::root::{PENDING, USB_FAT, USB_ROOT, is_m2};
 use psboot_install::auto::cancel_point;
 use psboot_install::config::config;
 use psboot_install::root::{Root, image_psboot};
@@ -30,8 +30,10 @@ const BASIC_DATA: &str = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
 /// How long the drive takes to show up, and how long the USB drives stay as they are before one is picked.
 const DRIVE_WAIT: u32 = 20;
 const SETTLED: Duration = Duration::from_secs(3);
-/// How long a partition takes to show up.
-const DEVICE_WAIT: u32 = 10;
+/// How long the root the payload emptied takes to show up.
+const ROOT_WAIT: u32 = 15;
+/// The FAT file system's label.
+const FAT_LABEL: &str = "boot";
 
 struct Drive {
     disk: String,
@@ -58,7 +60,7 @@ fn named(name: &str) -> Vec<(String, String)> {
             let disk = fs::canonicalize(e.path()).ok()?.parent()?.file_name()?.to_string_lossy().into_owned();
             Some((format!("/dev/{}", e.file_name().to_string_lossy()), format!("/dev/{disk}")))
         })
-        .filter(|(_, d)| !d.starts_with("/dev/nvme"))
+        .filter(|(_, d)| !d.strip_prefix("/dev/").is_some_and(is_m2))
         .collect();
     v.sort();
     v
@@ -66,7 +68,7 @@ fn named(name: &str) -> Vec<(String, String)> {
 
 fn find() -> Res<Drive> {
     let mut roots = vec![];
-    wait_for(15, || {
+    wait_for(ROOT_WAIT, || {
         roots = named(USB_ROOT);
         !roots.is_empty()
     });
@@ -96,7 +98,7 @@ fn usb_disks(sys: &Path, also: &[String]) -> Vec<(String, u64)> {
         .filter(|e| !e.path().join("partition").exists())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("nvme") || !(on_usb(&e.path()) || also.contains(&name)) {
+            if is_m2(&name) || !(on_usb(&e.path()) || also.contains(&name)) {
                 return None;
             }
             let sectors = fs::read_to_string(e.path().join("size")).ok()?.trim().parse::<u64>().ok()?;
@@ -327,7 +329,7 @@ fn fat_on(fat: &str) -> Res {
         return Ok(());
     }
     log(&format!("{fat}: a FAT file system for the boot files"));
-    run("mkfs.vfat", &["-F", "32", "-n", "boot", fat], 0)
+    run("mkfs.vfat", &["-F", "32", "-n", FAT_LABEL, fat], 0)
 }
 
 /// The data partition this run made: exFAT, unless something is on it already.

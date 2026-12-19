@@ -17,8 +17,8 @@ use std::sync::OnceLock;
 pub const IW620: &str = "nxp/pcieuartiw620_combo_v1.bin";
 
 /// Where the root is mounted when the entries came from another file system (composefs: the ESP).
-const ROOT: &str = "/run/psboot-ps5-root";
 const ROOT_C: &std::ffi::CStr = c"/run/psboot-ps5-root";
+const ROOT: &str = crate::text(ROOT_C);
 /// The handed pairings, which the image's ps5-bt-sync-stage1.service imports into BlueZ.
 pub const KEPT_PAIRINGS: &str = "lib/psboot-ps5/ps5-bt-sync.json";
 /// An older stage-1's copy of the handed connection.json, with the Wi-Fi passphrases.
@@ -55,7 +55,7 @@ fn var_on(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>
 
 /// `v` writable: /mnt is mounted read-only, the root on its own read-write.
 fn writable(v: &Path) -> bool {
-    !v.starts_with(psboot::MNT) || remount_rw_at(c"/mnt")
+    !v.starts_with(psboot::MNT) || remount_rw_at(psboot_core::MNT_C)
 }
 
 /// dir, symlinks resolved, is in var: the OS's users can put symlinks in /var.

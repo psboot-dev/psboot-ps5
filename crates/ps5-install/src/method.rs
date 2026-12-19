@@ -3,7 +3,7 @@
 use crate::m2::{self, disk_path, layout, open_disk, part};
 use crate::shipped_boot_files;
 use ps5_platform::probe::probe;
-use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT};
+use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT, is_m2};
 use ps5_platform::{boot_files, gpt, write_boot_files};
 use psboot_install::platform::Drive;
 use psboot_install::root::image_psboot;
@@ -88,7 +88,7 @@ fn usb_part(name: &str) -> Res<String> {
     for e in fs::read_dir("/sys/class/block").into_iter().flatten().flatten() {
         let uevent = fs::read_to_string(e.path().join("uevent")).unwrap_or_default();
         let dev = e.file_name().to_string_lossy().into_owned();
-        if !dev.starts_with("nvme") && uevent.lines().any(|l| l == format!("PARTNAME={name}")) {
+        if !is_m2(&dev) && uevent.lines().any(|l| l == format!("PARTNAME={name}")) {
             found.push(format!("/dev/{dev}"));
         }
     }
