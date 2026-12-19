@@ -47,6 +47,12 @@ A new deployment's boots are counted when its image has psboot-bless.service: `p
 tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` before boot-complete.target,
 `psbootctl bless good` takes the counter off after it, and `psboot-ps5 blessed` (psboot-ps5-blessed.service) notes the
 deployment, which gets no tries again.
+The tries are `psboot.ps5.boot_tries=N` (3 without it; 0 turns counting off) from the running OS's own command
+line, its entry's arguments, else `/etc/kernel/tries`; `cmdline.txt` does not set them. `psboot.ps5.rollback=1` on
+the kernel's command line (the payload's "Its previous deployment") boots the deployment bootc would roll back to,
+for that boot only; without one, or when it failed, the menu waits. `psboot.ps5.keep_display=N` (psboot's command
+line, else the entry's, 1 without either) is what stage-1's amdgpu gets as `keep_display` before the kexec: 1 leaves
+the picture on for the next kernel.
 
 Each disk's ESP has its own OS's psboot. When the entry picked is on a disk whose ESP has psboot's boot files, and
 that ESP is not the FAT psboot was started from (the one `psboot.ps5.started_from=` names; none when the loader

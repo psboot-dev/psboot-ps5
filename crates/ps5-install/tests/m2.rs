@@ -10,14 +10,11 @@ use standin::*;
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
-use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 
 fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> bool {
-    let out = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
-    eprint!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    out.status.success()
+    output(BIN, w, env, args).0
 }
 
 /// block/partitions/efi.c's checks with the PS5 patch, for nvme; partition 1's first and last LBA.
@@ -73,11 +70,6 @@ fn check_gpt(img: &Path) -> (u64, u64) {
     (s, e)
 }
 
-fn blkid(w: &Work, tag: &str, img: &str) -> String {
-    let out = Command::new("blkid").args(["-o", "value", "-s", tag, img]).current_dir(&w.0).output().unwrap();
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
-}
-
 #[test]
 #[ignore = "needs root"]
 fn m2() {
@@ -120,7 +112,7 @@ fn m2() {
     let reg = Registry::start(runtime(&w), None);
     sized(&p("part.img"), 200 << 20);
     pipe(&w.0, "sfdisk", &["--quiet", "part.img"], b"label: gpt\ntype=linux, name=ps5root-m2\n");
-    let dev = Loop::new(&w, "part.img");
+    let dev = Loop::partitioned(&w, "part.img");
     let part = dev.part(1);
     fs::create_dir_all(p("efi")).unwrap();
     // A FAT from before UEFI: the kernel and stage-1.
@@ -137,7 +129,7 @@ fn m2() {
             ("PSBOOT_INSTALL_EFI", efi),
         ]
     };
-    let (ok, out) = output(&w, &env("efi"), &["install", image, "--yes"]);
+    let (ok, out) = output(BIN, &w, &env("efi"), &["install", image, "--yes"]);
     assert!(ok);
     let args =
         format!("method: install --image {image} --part {part} --filesystem ext4 --backend ostree --label ps5root-m2");
@@ -188,38 +180,6 @@ fn runtime(w: &Work) -> Vec<u8> {
     standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"))
 }
 
-fn output(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
-    let o = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
-    eprint!("{out}");
-    (o.status.success(), out)
-}
-
-/// A loop device of a file, its partitions too.
-struct Loop(String);
-
-impl Loop {
-    fn new(w: &Work, file: &str) -> Loop {
-        Loop(cmd(&w.0, "losetup", &["-P", "--show", "-f", file]).trim().to_string())
-    }
-
-    /// Partition n, which the kernel is told of where it cannot read the table (a kernel without EFI partitions).
-    fn part(&self, n: u32) -> String {
-        let p = format!("{}p{n}", self.0);
-        if !until(3, || Path::new(&p).exists()) {
-            let _ = Command::new("partx").args(["-a", &self.0]).status();
-        }
-        assert!(until(10, || Path::new(&p).exists()), "no {p}");
-        p
-    }
-}
-
-impl Drop for Loop {
-    fn drop(&mut self) {
-        let _ = Command::new("losetup").args(["-d", &self.0]).status();
-    }
-}
-
 /// The blank USB drive the payload names by its size: partitioned, installed through the runtime's method, its
 /// FAT with the image's psboot. Not one of another size, nor one of two of that size; a finished install is left
 /// alone. Then the payload's mark on its root: installed again, found by the partition's name.
@@ -237,7 +197,7 @@ fn usb() {
     let size: u64 = (6 << 30) + (7 << 20);
     sized(&p("usb.img"), size);
     sized(&p("other.img"), size);
-    let (usb, other) = (Loop::new(&w, "usb.img"), Loop::new(&w, "other.img"));
+    let (usb, other) = (Loop::partitioned(&w, "usb.img"), Loop::partitioned(&w, "other.img"));
     let name = |l: &Loop| l.0.trim_start_matches("/dev/").to_string();
     let blank = |file: &str| {
         let f = File::open(p(file)).unwrap();
@@ -261,9 +221,7 @@ fn usb() {
             ("PSBOOT_INSTALL_NET", "lo"),
             ("PSBOOT_INSTALL_USB", usb_disks),
         ];
-        let done = output(&w, &env, &["auto", root]);
-        let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
-        done
+        output(BIN, &w, &env, &["auto", root])
     };
 
     eprintln!("=== no USB drive of the size named, and two of it: refused, nothing written ===");

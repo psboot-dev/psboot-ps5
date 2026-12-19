@@ -1,7 +1,7 @@
 //! The state in an OS's /var that stage-1 writes and the OS reads, and its one move from where it was while the
 //! command was called ps5boot: stage-1 moves it before it keeps files there, psboot-ps5-move-state.service before
 //! the OS reads it. The first boot of a new image is still started by the stage-1 it replaces.
-//! The move, here and in that unit, can go once no image from before 2026-12-13 is upgraded from any more.
+//! The move, here and in that unit, is removed after 2027-06-13, six months after the rename (2026-12-13).
 use crate::firmware;
 use psboot::log;
 use std::io;
