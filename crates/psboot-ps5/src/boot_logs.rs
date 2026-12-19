@@ -1,6 +1,6 @@
 //! psboot.ps5.boot_logs=1: the shim's log and psboot's kernel log, kept in psboot's directory on the FAT with the
 //! boot files at each boot: the OS reads them after the kexec, and so does a computer the USB drive is put into.
-use crate::fat;
+use crate::{fat, opt};
 use psboot::disk::{hibernated, mount_at, umount};
 use psboot::{Boot, Plugin, log};
 use std::ffi::CStr;
@@ -158,11 +158,11 @@ impl Plugin for BootLogs {
     }
 
     fn options(&self) -> &'static [&'static str] {
-        &["ps5.boot_logs"]
+        &[opt::BOOT_LOGS]
     }
 
     fn prepare(&self, _: &mut Boot) {
-        if psboot_core::option("ps5.boot_logs").as_deref() != Some("1") {
+        if !opt::on(opt::BOOT_LOGS) {
             return;
         }
         let Some((dev, dir)) = fat::home() else {

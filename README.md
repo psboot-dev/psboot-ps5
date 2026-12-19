@@ -53,7 +53,7 @@ line, its entry's arguments, else `/etc/kernel/tries`; `cmdline.txt` does not se
 the kernel's command line (the payload's "Its previous deployment") boots the deployment bootc would roll back to,
 for that boot only; without one, or when it failed, the menu waits. `psboot.ps5.keep_display=N` (psboot's command
 line, else the entry's, 1 without either) is what stage-1's amdgpu gets as `keep_display` before the kexec: 1 leaves
-the picture on for the next kernel.
+the picture on for the next kernel. An option written `=1` here is on with `yes`, `true` or `on` as well.
 
 Each disk's ESP has its own OS's psboot. When the entry picked is on a disk whose ESP has psboot's boot files, and
 that ESP is not the FAT psboot was started from (the one `psboot.ps5.started_from=` names; none when the loader

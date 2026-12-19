@@ -1,4 +1,5 @@
 //! psboot.ps5.dump_display / trace_display / trace_modes: what amdgpu does to the display, kept in /var.
+use crate::opt::{DUMP_DISPLAY, TRACE_DISPLAY, TRACE_MODES, on};
 use crate::{fat, firmware, modeset, regdump, regtrace};
 use psboot::{Boot, Plugin, log};
 use std::fs;
@@ -13,17 +14,13 @@ const MODES_LOG: &str = "/tmp/trace-modes.log";
 
 pub struct DisplayDebug;
 
-fn on(key: &str) -> bool {
-    psboot_core::option(key).as_deref() == Some("1")
-}
-
 impl Plugin for DisplayDebug {
     fn name(&self) -> &'static str {
         "ps5-display-debug"
     }
 
     fn options(&self) -> &'static [&'static str] {
-        &["ps5.dump_display", "ps5.trace_display", "ps5.trace_modes"]
+        &[DUMP_DISPLAY, TRACE_DISPLAY, TRACE_MODES]
     }
 
     /// Before the menu's drivers: listed ahead of the plugin that loads them.
@@ -31,13 +28,13 @@ impl Plugin for DisplayDebug {
         if group != "menu" {
             return vec![];
         }
-        if on("ps5.dump_display") {
+        if on(DUMP_DISPLAY) {
             match regdump::dump(Path::new(DUMP)) {
                 Ok(()) => log!("display registers dumped"),
                 Err(e) => log!("dump_display: {e}"),
             }
         }
-        if on("ps5.trace_display") {
+        if on(TRACE_DISPLAY) {
             static ONCE: Once = Once::new();
             ONCE.call_once(|| regtrace::start().unwrap_or_else(|e| log!("trace_display: {e}")));
         }
@@ -47,7 +44,7 @@ impl Plugin for DisplayDebug {
     fn prepare(&self, b: &mut Boot) {
         let var = firmware::var(&b.options);
         let var = var.as_deref();
-        if on("ps5.trace_display") {
+        if on(TRACE_DISPLAY) {
             match regtrace::stop(Path::new(TRACE)) {
                 Ok(()) => firmware::keep(
                     var,
@@ -59,7 +56,7 @@ impl Plugin for DisplayDebug {
                 Err(e) => log!("trace_display: {e}"),
             }
         }
-        if on("ps5.trace_modes") {
+        if on(TRACE_MODES) {
             let mut notes = vec![format!("/var: {}", var.map_or("not found".into(), |v| v.display().to_string()))];
             let keep = |tmp: &Path, name: &str| {
                 let to = format!("lib/psboot-ps5/amdgpu-{name}.txt");

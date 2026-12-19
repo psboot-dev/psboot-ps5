@@ -2,8 +2,8 @@
 //! was started from, boots through that ESP's psboot, which the OS on that disk keeps. It is kexec'd as the loader
 //! starts one (its uboot-shim, what the loader handed over in front of its UKI, its cmdline.txt) and boots the same
 //! entry directly: psboot.root=, psboot.entry= and psboot.ps5.chained=1, under which it goes nowhere further.
-use crate::fat;
 use crate::firmware::{IW620, in_front};
+use crate::{fat, opt};
 use ps5_platform::gpt::ESP;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{CONNECTION, Disks, Sysfs, disk_of};
@@ -20,14 +20,10 @@ use std::path::{Path, PathBuf};
 const MOUNT_C: &CStr = c"/run/psboot-ps5-esp";
 const MOUNT: &str = crate::text(MOUNT_C);
 const WORK: &str = "/run/psboot-ps5-trampoline";
-/// On the command line of the psboot started so.
-pub const CHAINED: &str = "psboot.ps5.chained";
-/// The FAT a warm reboot starts psboot from, as UUID=: [`fat::started_from`].
-pub const STARTED_FROM: &str = "psboot.ps5.started_from";
 
 /// Boots `b` through its disk's ESP's psboot; returns when it does not. `plugins`: psboot's, whose kexec hooks run.
 pub fn boot(b: &Boot, plugins: &[&'static dyn Plugin]) {
-    if psboot_core::kernel_option("ps5.chained").as_deref() == Some("1") || psboot_core::kexec::locked_down() {
+    if opt::kernel_on(opt::CHAINED) || psboot_core::kexec::locked_down() {
         return;
     }
     let Some(esp) = esp_of(&b.dev) else { return };
@@ -105,7 +101,7 @@ fn unedited(own: &[String], options: &[String], extra: &[String]) -> bool {
 fn args(base: &str, spec: &str, id: &str) -> String {
     let line = cmdline::set(base, cmdline::ROOT, spec);
     let line = cmdline::set(&line, "psboot.entry", id);
-    cmdline::set(&line, CHAINED, "1")
+    cmdline::set(&line, &opt::arg(opt::CHAINED), "1")
 }
 
 /// Takes back the count of this boot (the entry `file`, renamed +LEFT-DONE before the boot), which the next psboot

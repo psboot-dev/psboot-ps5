@@ -1,7 +1,7 @@
 //! `psboot-ps5 load`, before a reboot: the kernel it kexecs into.
 use crate::count::COUNTER;
 use crate::firmware::{KEPT_PAIRINGS, bt_sync, in_front};
-use crate::trampoline::STARTED_FROM;
+use crate::opt;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use ps5_platform::{CMDLINE_TXT, boot_files};
 use psboot::{cmdline, kexec, log};
@@ -166,7 +166,7 @@ fn started_from(args: &str, dir: &Path) -> String {
         ps5_platform::probe::probe(&Path::new("/dev").join(name)).map(|f| f.uuid).filter(|u| !u.is_empty())
     });
     match uuid {
-        Some(u) => ps5_platform::cmdline::set(args, STARTED_FROM, &format!("UUID={u}")),
+        Some(u) => ps5_platform::cmdline::set(args, &opt::arg(opt::STARTED_FROM), &format!("UUID={u}")),
         None => args.into(),
     }
 }
