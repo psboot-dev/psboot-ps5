@@ -1,7 +1,7 @@
 //! The PS5's part of `ps5-install method ARGS` (psboot_install::method): `--target m2|usb` names a drive, which the
 //! method gets as devices; the PS5's steps it asks for while it runs are [`step`]'s.
 use crate::m2::{self, disk_path, layout, open_disk, part};
-use crate::{kernel, shipped_boot_files};
+use crate::shipped_boot_files;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT};
 use ps5_platform::{boot_files, gpt, write_boot_files};
@@ -30,21 +30,18 @@ pub fn drive(target: &str) -> Res<Drive> {
                 }
                 Ok(())
             });
-            let then = move |tree: &Path| {
-                kernel::for_install(tree)?;
-                match (image_psboot(tree), &before) {
-                    (Ok(efi), _) => {
-                        log("FAT partition: the new install's psboot");
-                        with_mounted(&fat, |m| shipped_boot_files(m, &efi))
-                    }
-                    (Err(e), Some((shim, uki))) => {
-                        log(&format!("FAT partition: its psboot from before the install ({e})"));
-                        with_mounted(&fat, |m| {
-                            write_boot_files(m, shim, uki).map(drop).map_err(|e| format!("{}: {e}", m.display()))
-                        })
-                    }
-                    (Err(e), None) => Err(e),
+            let then = move |tree: &Path| match (image_psboot(tree), &before) {
+                (Ok(efi), _) => {
+                    log("FAT partition: the new install's psboot");
+                    with_mounted(&fat, |m| shipped_boot_files(m, &efi))
                 }
+                (Err(e), Some((shim, uki))) => {
+                    log(&format!("FAT partition: its psboot from before the install ({e})"));
+                    with_mounted(&fat, |m| {
+                        write_boot_files(m, shim, uki).map(drop).map_err(|e| format!("{}: {e}", m.display()))
+                    })
+                }
+                (Err(e), None) => Err(e),
             };
             Ok(Drive { args, parts, then: Some(Box::new(then)) })
         }
@@ -80,7 +77,6 @@ fn m2_drive() -> Res<Drive> {
     let then = |tree: &Path| {
         let (esp, root) = (part(2)?, part(1)?);
         let label = probe(Path::new(&root)).map(|f| f.label).filter(|l| !l.is_empty());
-        kernel::for_install(tree)?;
         m2::esp_files(&esp, tree, label.as_deref())
     };
     Ok(Drive { args, parts: vec![disk], then: Some(Box::new(then)) })

@@ -1,4 +1,4 @@
-//! `ps5-install platform ROOT`: the platform kernel's bundle into an ostree root's /var from a stand-in registry,
+//! `ps5-install kernel ROOT`: the platform kernel's bundle into an ostree root's /var from a stand-in registry,
 //! nothing when it is current, the whole of a newer one in its place.
 
 use standin::*;
@@ -11,7 +11,8 @@ const REPO: &str = "test/psboot-ps5-platform";
 fn bundle(release: &str) -> Oci {
     let files = [
         ("vmlinuz", format!("kernel {release}").into_bytes()),
-        ("platform.img", random(MIB)),
+        ("bundle.img", random(MIB)),
+        ("native", b"CONFIG_X86_PS5\n".to_vec()),
         ("cmdline", b"idle=halt\n".to_vec()),
         ("release", format!("{release}\n").into_bytes()),
     ];
@@ -19,8 +20,8 @@ fn bundle(release: &str) -> Oci {
 }
 
 #[test]
-fn platform() {
-    let w = Work::new("ps5-install-platform");
+fn kernel() {
+    let w = Work::new("ps5-install-kernel");
     let root = w.p("root");
     let var = root.join("ostree/deploy/default/var");
     fs::create_dir_all(&var).unwrap();
@@ -28,10 +29,10 @@ fn platform() {
     reg.with(|s| s.oci = vec![bundle("7.3.3")]);
     let run = || {
         let o = Command::new(BIN)
-            .args(["platform", root.to_str().unwrap()])
+            .args(["kernel", root.to_str().unwrap()])
             .envs([
                 ("PSBOOT_REGISTRY", reg.url.as_str()),
-                ("PSBOOT_PS5_PLATFORM", "ghcr.io/test/psboot-ps5-platform:latest"),
+                ("PSBOOT_KERNEL_BUNDLE", "ghcr.io/test/psboot-ps5-platform:latest"),
             ])
             .output()
             .unwrap();
@@ -40,9 +41,9 @@ fn platform() {
         assert!(o.status.success());
         out
     };
-    let dir = var.join("lib/psboot-ps5/kernel");
+    let dir = var.join("lib/psboot/kernel");
 
-    assert!(run().contains("the platform kernel 7.3.3 from"));
+    assert!(run().contains("the kernel 7.3.3 from"));
     assert_eq!(fs::read_to_string(dir.join("vmlinuz")).unwrap(), "kernel 7.3.3");
     assert_eq!(fs::read_to_string(dir.join("cmdline")).unwrap(), "idle=halt\n");
 
@@ -51,7 +52,7 @@ fn platform() {
     assert!(reg.with(|s| s.blobs_asked.is_empty()), "nothing downloaded");
 
     reg.with(|s| s.oci = vec![bundle("7.3.4")]);
-    assert!(run().contains("the platform kernel 7.3.4 from"));
+    assert!(run().contains("the kernel 7.3.4 from"));
     assert_eq!(fs::read_to_string(dir.join("vmlinuz")).unwrap(), "kernel 7.3.4");
     assert_eq!(fs::read_to_string(dir.join("release")).unwrap(), "7.3.4\n");
     assert_eq!(fs::read_to_string(dir.join("image")).unwrap(), "ghcr.io/test/psboot-ps5-platform:latest\n");

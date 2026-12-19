@@ -14,5 +14,3 @@ systemd.gpt_auto=no
 spcie.keep_display=1
 # and amdgpu takes that picture over without a modeset.
 amdgpu.seamless=1
-# The bundle's firmware first: the image's Cyan Skillfish firmware is compressed, and the PS5's amdgpu writes into it.
-firmware_class.path=/run/psboot-ps5/firmware
