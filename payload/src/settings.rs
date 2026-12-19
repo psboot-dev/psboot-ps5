@@ -23,11 +23,14 @@ pub fn valid_data_dir(d: &str) -> bool {
         && d.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
 }
 
-/// data_dir= in the settings, with a slash at the end.
-pub fn data_dir_str() -> String {
-    let conf = conf();
-    let d = conf::get(&conf, "data_dir").filter(|d| valid_data_dir(d)).unwrap_or(DATA_DIR);
+/// data_dir= in the settings `conf`, with a slash at the end.
+pub fn data_dir_of(conf: &str) -> String {
+    let d = conf::get(conf, "data_dir").filter(|d| valid_data_dir(d)).unwrap_or(DATA_DIR);
     format!("{}/", d.trim_end_matches('/'))
+}
+
+pub fn data_dir_str() -> String {
+    data_dir_of(&conf())
 }
 
 pub fn data_dir() -> PathBuf {
@@ -103,13 +106,13 @@ pub fn installer(conf: &str, target: InstallTarget) -> String {
 }
 
 /// Whether a request from another device needs the code on the PS5 screen: lan_token=0 turns it off.
-pub fn lan_token() -> bool {
-    conf::get(&conf(), "lan_token") != Some("0")
+pub fn lan_token(conf: &str) -> bool {
+    conf::get(conf, "lan_token") != Some("0")
 }
 
 /// Whether /data's boot files are replaced when they are not those `boot=` names: boot_follow=0 turns it off.
-pub fn boot_follow() -> bool {
-    conf::get(&conf(), "boot_follow") != Some("0")
+pub fn boot_follow(conf: &str) -> bool {
+    conf::get(conf, "boot_follow") != Some("0")
 }
 
 /// The passphrase typed on the page: in memory only, never in the settings file.

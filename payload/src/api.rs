@@ -87,7 +87,7 @@ fn check_token(given: &str, from: Option<IpAddr>) -> Auth {
 /// A request from the PS5 itself, or one with the token; any when the settings turn the token off. PSBOOT_TOKEN_ALL
 /// (tests): the token from the PS5 too, but for its status, which shows the token there.
 fn auth(req: &Request, path: &str) -> Auth {
-    if !settings::lan_token() {
+    if !settings::lan_token(&settings::conf()) {
         return Auth::Ok;
     }
     if from_ps5(req) && (crate::registry::test_hook("PSBOOT_TOKEN_ALL").is_none() || path == "/api/status") {
@@ -248,40 +248,61 @@ fn save_file(name: &str, text: &str) -> Resp {
     }
 }
 
-/// What the status last read of the USB drives, when, and their nodes then.
-static DRIVES: Mutex<Option<(Instant, Vec<disk::Node>, Value)>> = Mutex::new(None);
+/// What the status last read of the USB drives, when, and their nodes and mounted folders then; and how many times
+/// a job ended before, as a read that a job's end overtook is not kept.
+static DRIVES: Mutex<(Option<(Instant, Vec<disk::Node>, Vec<bool>, Value)>, u64)> = Mutex::new((None, 0));
 
 /// What the status says of the USB drives: their tables and the root's ext4 are read, so the answer is kept for
-/// DRIVES_KEPT while the drives' nodes stay as they are, and until a job ends ([`forget_drives`]).
+/// DRIVES_KEPT while the drives' nodes and the folders PS5 OS mounts stay as they are, and until a job ends
+/// ([`forget_drives`]). The drives are read with the lock free.
 fn drives() -> Value {
-    let mut kept = DRIVES.lock().unwrap();
-    let nodes = disk::nodes();
-    if let Some((_, _, v)) = kept.as_ref().filter(|(at, n, _)| at.elapsed() < DRIVES_KEPT && *n == nodes) {
-        return v.clone();
-    }
+    let (nodes, mounted) = (disk::nodes(), crate::store::mounted());
+    let ended = {
+        let kept = DRIVES.lock().unwrap();
+        let same = |(at, n, m, _): &&(Instant, Vec<disk::Node>, Vec<bool>, Value)| {
+            at.elapsed() < DRIVES_KEPT && *n == nodes && *m == mounted
+        };
+        if let Some((_, _, _, v)) = kept.0.as_ref().filter(same) {
+            return v.clone();
+        }
+        kept.1
+    };
     let usb = disk::find_root().map(|r| {
         let image = disk::usb_image(&r);
         json!({ "dev": r.dev, "mib": r.size >> 20, "fs": r.fs, "image": image.as_ref().ok(), "image_error": image.err() })
     });
     let all = disk::drives();
     let all = all.iter().map(|d| json!({ "dev": d.dev, "bytes": d.size, "mib": d.size >> 20, "linux": d.linux }));
-    let v = json!({ "usb": usb.as_ref().ok(), "usb_error": usb.err(), "usb_drives": all.collect::<Vec<_>>() });
-    *kept = Some((Instant::now(), nodes, v.clone()));
+    let v = json!({
+        "usb": usb.as_ref().ok(),
+        "usb_error": usb.err(),
+        "usb_drives": all.collect::<Vec<_>>(),
+        "usb_folders": crate::store::folders(),
+    });
+    let mut kept = DRIVES.lock().unwrap();
+    if kept.1 == ended {
+        kept.0 = Some((Instant::now(), nodes, mounted, v.clone()));
+    }
     v
 }
 
 fn forget_drives() {
-    *DRIVES.lock().unwrap() = None;
+    let mut kept = DRIVES.lock().unwrap();
+    kept.0 = None;
+    kept.1 += 1;
 }
 
 fn status(from_ps5: bool) -> Value {
     let drives = drives();
-    let data: Vec<String> = std::fs::read_dir(settings::data_dir())
+    let conf = settings::conf();
+    let data_dir_str = settings::data_dir_of(&conf);
+    let data_dir = crate::sys(&data_dir_str);
+    let fat = disk::fat_dir();
+    let data: Vec<String> = std::fs::read_dir(&data_dir)
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    let conf = settings::conf();
     let default_image = images::known();
-    let on = settings::lan_token();
+    let on = settings::lan_token(&conf);
     let lan = from_ps5.then(|| {
         let code = if on { format!("?token={}", token()) } else { String::new() };
         format!("http://{}:{}/{code}", local_ip(), port())
@@ -299,13 +320,17 @@ fn status(from_ps5: bool) -> Value {
         "usb": drives["usb"],
         "usb_error": drives["usb_error"],
         "usb_drives": drives["usb_drives"],
-        "fat": disk::fat_dir(),
-        "usb_folders": crate::store::folders(),
+        "usb_folders": drives["usb_folders"],
+        "usb_root": fat
+            .as_ref()
+            .and_then(|d| std::fs::read_to_string(d.join(ps5_platform::CMDLINE_TXT)).ok())
+            .and_then(|c| cmdline::get(&c, cmdline::ROOT).map(str::to_string)),
+        "fat": fat,
         "data_dir_files": data,
-        "data_dir_boot": data_dir_boot::has_boot_files(&settings::data_dir()),
-        "data_dir": settings::data_dir_str(),
+        "data_dir_boot": data_dir_boot::has_boot_files(&data_dir),
+        "data_dir": data_dir_str,
         "default_cmdline": ps5_platform::DEFAULT_CMDLINE,
-        "installer": data_dir_boot::has_installer(),
+        "installer": data_dir_boot::has_installer(&data_dir),
         "boot_replaced": data_dir_boot::replaced(),
         "install": {
             "image": conf::get(&conf, "image"),
@@ -317,11 +342,8 @@ fn status(from_ps5: bool) -> Value {
             "backend": conf::get(&conf, "backend"),
             "label": conf::get(&conf, "label"),
             "usb_data_gib": conf::get(&conf, "usb_data_gib"),
-            "boot_follow": settings::boot_follow(),
+            "boot_follow": settings::boot_follow(&conf),
         },
-        "usb_root": disk::fat_dir()
-            .and_then(|d| std::fs::read_to_string(d.join(ps5_platform::CMDLINE_TXT)).ok())
-            .and_then(|c| cmdline::get(&c, cmdline::ROOT).map(str::to_string)),
         "wifi": SSID.get().cloned().flatten(),
     })
 }
