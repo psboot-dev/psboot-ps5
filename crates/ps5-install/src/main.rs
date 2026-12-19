@@ -110,29 +110,6 @@ fn usage_error(msg: &str) -> ! {
     exit(EXIT_USAGE)
 }
 
-/// What udev takes as it is in a property's value, besides letters and digits.
-const UDEV_SAFE: &str = "#+-.:=@_";
-
-/// A property's value as udev's blkid builtin gives it, so that no name or label on a disk starts a line of its own:
-/// \xNN for what is not safe in a partition's name or type and in the _ENC values, `_` for it in the others.
-fn udev_value(key: &str, v: &str) -> String {
-    let plain = |c: char| c.is_ascii_alphanumeric() || UDEV_SAFE.contains(c) || !c.is_ascii();
-    if !matches!(key, "ID_PART_ENTRY_NAME" | "ID_PART_ENTRY_TYPE") && !key.ends_with("_ENC") {
-        let words: Vec<&str> = v.split_whitespace().collect();
-        return words.join("_").chars().map(|c| if plain(c) || "/$%?,".contains(c) { c } else { '_' }).collect();
-    }
-    // A \xNN already there stays: a value encoded before is not encoded again.
-    let hex = |at: usize| {
-        v.as_bytes().get(at + 1..at + 4).is_some_and(|h| h[0] == b'x' && h[1..].iter().all(u8::is_ascii_hexdigit))
-    };
-    v.char_indices()
-        .map(|(i, c)| match plain(c) || (c == '\\' && hex(i)) {
-            true => c.to_string(),
-            false => format!("\\x{:02x}", c as u8),
-        })
-        .collect()
-}
-
 fn main() {
     platform::set(&PS5);
     psboot_registry::set_hooks(psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
@@ -159,7 +136,7 @@ fn main() {
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["udev", name] => {
             for (k, v) in udev::props(name, ps5_table) {
-                println!("{k}={}", udev_value(&k, &v));
+                println!("{k}={v}");
             }
             Ok(())
         }
@@ -228,20 +205,6 @@ fn followed_image() -> Res<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A name or label with a newline stays one property.
-    #[test]
-    fn udev_values_stay_on_their_line() {
-        let name = "a root\nSYSTEMD_WANTS=x.service\\";
-        assert_eq!(udev_value("ID_PART_ENTRY_NAME", name), "a\\x20root\\x0aSYSTEMD_WANTS=x.service\\x5c");
-        assert_eq!(udev_value("ID_FS_LABEL", " a root\nX=1\t"), "a_root_X=1");
-        for enc in ["ID_FS_LABEL_ENC", "ID_PART_ENTRY_NAME"] {
-            assert_eq!(udev_value(enc, "a\\x20root/é\r"), "a\\x20root\\x2fé\\x0d");
-        }
-        for (k, v) in [("ID_PART_ENTRY_DISK", "259:0"), ("ID_FS_UUID", "1A2B-3C4D"), ("ID_PART_ENTRY_TYPE", "c12a-b")] {
-            assert_eq!(udev_value(k, v), v);
-        }
-    }
 
     #[test]
     fn args() {

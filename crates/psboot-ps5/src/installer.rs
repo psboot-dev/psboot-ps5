@@ -57,30 +57,35 @@ fn installs(conf: &str) -> String {
     }
 }
 
-/// psboot.root=, else the USB drive's root, then the SSD's; the installer's settings may name another, or
-/// have the installer put it there first.
+/// The root to wait for, and the one tried too after [`M2_AFTER`]: psboot.root= (`named`), else the USB drive's
+/// root, then the SSD's. The installer's settings `conf` name the root it installs when they name a USB drive or a
+/// label, over psboot.root= too; other settings, the SSD's root unless psboot.root= names one.
+fn wanted(named: Option<&str>, conf: Option<&str>) -> (String, Option<String>) {
+    let m2 = format!("LABEL={M2_ROOT}");
+    match (named, conf) {
+        (_, Some(c)) if get(c, settings::TARGET) == Some("usb") || get(c, settings::LABEL).is_some() => {
+            (installs(c), None)
+        }
+        (Some(r), _) => (r.into(), None),
+        (None, Some(_)) => (m2, None),
+        (None, None) => (format!("LABEL={USB_ROOT}"), Some(m2)),
+    }
+}
+
+/// The root [`wanted`] names, waited for. When it does not come: the installer puts it there when this initramfs has
+/// the installer and its settings, else a root found by its partition type stands in for one not named.
 fn find_root(o: &Opts) -> PathBuf {
-    let (mut root, mut fallback) = match &o.root {
-        Some(r) => (r.clone(), None),
-        None => (format!("LABEL={USB_ROOT}"), Some(format!("LABEL={M2_ROOT}"))),
-    };
     let conf = settings();
+    let (root, fallback) = wanted(o.root.as_deref(), conf.as_deref());
     let mut install = conf.is_some();
     let wait = o.wait.unwrap_or(if install { WAIT_INSTALLING } else { WAIT });
-    if let Some(conf) = &conf {
-        if get(conf, settings::TARGET) == Some("usb") || get(conf, settings::LABEL).is_some() {
-            (root, fallback) = (installs(conf), None);
-        } else if let Some(f) = fallback.take() {
-            root = f;
+    if conf.as_deref().is_some_and(|c| on(c, settings::DRYRUN)) {
+        if !run(&root) {
+            log!("the dry run failed");
         }
-        if on(conf, settings::DRYRUN) {
-            if !run(&root) {
-                log!("the dry run failed");
-            }
-            log!("booting on in {} s", PAUSE.as_secs());
-            sleep(PAUSE);
-            install = false;
-        }
+        log!("booting on in {} s", PAUSE.as_secs());
+        sleep(PAUSE);
+        install = false;
     }
     let named = o.root.is_some();
     let (wait, m2_after) = (Duration::from_secs(wait), Duration::from_secs(M2_AFTER));
@@ -248,6 +253,18 @@ mod tests {
         assert_eq!(installs(&format!("image=x\n{}", t[1].settings)), "LABEL=ps5root");
         assert_eq!(installs("target=usb\nlabel=mine\n"), "LABEL=mine");
         assert_eq!(installs("target=m2\nlabel=mine\n"), "LABEL=mine");
+    }
+
+    #[test]
+    fn the_root_wanted() {
+        let (usb, m2) = ("LABEL=ps5root".to_string(), "LABEL=ps5root-m2".to_string());
+        assert_eq!(wanted(None, None), (usb.clone(), Some(m2.clone())));
+        assert_eq!(wanted(Some("UUID=a"), None), ("UUID=a".into(), None));
+        assert_eq!(wanted(None, Some("target=m2\n")), (m2.clone(), None));
+        assert_eq!(wanted(Some("UUID=a"), Some("target=m2\n")), ("UUID=a".into(), None), "psboot.root= stays");
+        assert_eq!(wanted(Some("UUID=a"), Some("target=usb\n")), (usb, None));
+        assert_eq!(wanted(Some("UUID=a"), Some("target=m2\nlabel=mine\n")), ("LABEL=mine".into(), None));
+        assert_eq!(wanted(None, Some("label=mine\n")), ("LABEL=mine".into(), None));
     }
 
     #[test]
