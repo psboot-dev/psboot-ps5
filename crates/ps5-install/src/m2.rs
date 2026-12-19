@@ -155,10 +155,12 @@ fn init_ready(write: bool) -> Res<(Dev, u64)> {
 
 /// Whether a GPT on the disk has the root init makes as its partition 1. Read from the disk, not from the kernel's
 /// partitions, which may not be there yet: an ordinary GPT (a test's disk) and the PS5 kernel's, each with its
-/// backup. An error when that cannot be told: the disk is not read, or a table on it fails its checks.
+/// backup. An error when that cannot be told: the disk is not read, a table on it fails its checks, or the PS5
+/// kernel's holds partitions init did not make (another tool's Linux).
 fn root_in(f: &File, sectors: u64) -> Res<bool> {
-    let mut failed = false;
-    for lba in [1, sectors.saturating_sub(1), gpt::PS5_HEADER_LBA, sectors.saturating_sub(1 + PS5_TAIL)] {
+    let (mut failed, mut others) = (false, false);
+    let ps5 = [gpt::PS5_HEADER_LBA, sectors.saturating_sub(1 + PS5_TAIL)];
+    for lba in [1, sectors.saturating_sub(1), ps5[0], ps5[1]] {
         if lba == 0 || lba >= sectors {
             continue;
         }
@@ -169,16 +171,16 @@ fn root_in(f: &File, sectors: u64) -> Res<bool> {
         }
         match gpt::read_at(f, lba, 512) {
             Some(t) if t.iter().any(|e| e.n == 1 && e.name == M2_ROOT) => return Ok(true),
-            Some(_) => {}
+            Some(t) => others |= ps5.contains(&lba) && !t.is_empty(),
             None => failed = true,
         }
     }
-    match failed {
-        true => Err("a partition table on it does not pass its checks, so Linux may be on it; not erasing it. \
-                     To erase it all the same: sudo ps5-install init"
-            .into()),
-        false => Ok(false),
-    }
+    let why = match (failed, others) {
+        (false, false) => return Ok(false),
+        (true, _) => "a partition table on it does not pass its checks",
+        (false, true) => "its partitions are not the ones ps5-install init makes",
+    };
+    Err(format!("{why}, so Linux may be on it; not erasing it. To erase it all the same: sudo ps5-install init"))
 }
 
 /// [`root_in`] for the disk at `path`.
@@ -498,8 +500,11 @@ mod tests {
         let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
         let named = |name: &str| [entry(1, gpt::ROOT_X86_64, g(1), start, end, name)];
         assert_eq!(root_in(&f, sectors), Ok(false), "no table");
+        write_table(&f, last, &[], &g(0)).unwrap();
+        assert_eq!(root_in(&f, sectors), Ok(false), "an empty table");
         write_table(&f, last, &named("other"), &g(0)).unwrap();
-        assert_eq!(root_in(&f, sectors), Ok(false), "a table without the root");
+        let refused = root_in(&f, sectors).unwrap_err();
+        assert!(refused.contains("not the ones ps5-install init makes") && refused.ends_with("sudo ps5-install init"));
         write_table(&f, last, &named(M2_ROOT), &g(0)).unwrap();
         assert_eq!(root_in(&f, sectors), Ok(true));
         let unread = File::options().write(true).open(&img).unwrap();
