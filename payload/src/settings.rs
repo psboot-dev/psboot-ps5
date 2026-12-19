@@ -180,16 +180,20 @@ fn remove(lines: &mut Vec<String>, key: &str) {
 }
 
 pub fn save(settings: &Settings) -> Result<(), String> {
-    let path = conf_path();
-    let mut lines: Vec<String> =
-        std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
     let psk = settings.wifi_psk.clone();
     if psk.as_ref().is_some_and(|p| p.contains(['\n', '\r'])) {
         return Err("wifi_psk has a line break".into());
     }
+    let values = settings.values();
+    // Over the read and the replace: two saves at once would each drop the other's key.
+    static SAVE: Mutex<()> = Mutex::new(());
+    let _one = SAVE.lock().unwrap();
+    let path = conf_path();
+    let mut lines: Vec<String> =
+        std::fs::read_to_string(&path).unwrap_or_default().lines().map(str::to_string).collect();
     // The passphrase stays in memory; one in the file goes.
     remove(&mut lines, "wifi_psk");
-    for (key, v) in settings.values() {
+    for (key, v) in values {
         let Some(v) = v else { continue };
         conf::check(key, &v)?;
         if key == "data_dir" && !v.is_empty() && !valid_data_dir(&v) {

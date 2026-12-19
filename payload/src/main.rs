@@ -118,8 +118,10 @@ struct State {
     log: Log,
     job: Option<Job>,
     progress: Option<Value>,
+    /// A new payload takes over: no job starts any more.
+    quitting: bool,
 }
-static STATE: Mutex<State> = Mutex::new(State { log: Log::new(), job: None, progress: None });
+static STATE: Mutex<State> = Mutex::new(State { log: Log::new(), job: None, progress: None, quitting: false });
 static START: OnceLock<Instant> = OnceLock::new();
 static SSID: OnceLock<Option<String>> = OnceLock::new();
 
