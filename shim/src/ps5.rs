@@ -13,7 +13,7 @@ uboot_shim::shim!(platform);
 /// The Salina's doorbell (BAR2 + 0x108000) and mailbox (BAR4), for icc_led.
 const DB: u64 = bda::PLATFORM;
 const MB: u64 = bda::PLATFORM + 8;
-/// TSC ticks per millisecond.
+/// TSC ticks per millisecond: the PS5 Slim's, where the shim is tested; the Pro's is not known.
 pub const TSC_KHZ: u32 = 1_596_300;
 /// For U-Boot: no boot delay, no stdin, no "usb start", where it loads a
 /// kernel and its initrd, and no prompt after a bootefi that failed.
