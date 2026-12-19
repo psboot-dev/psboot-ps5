@@ -22,6 +22,11 @@ fn boot(d: &Path) -> bool {
     has_boot_files(d) || has_boot_files(&d.join("PS5/Linux"))
 }
 
+/// Which of the USB drives' folders PS5 OS has mounted.
+pub fn mounted() -> Vec<bool> {
+    USB_STORES.iter().map(|d| sys(d).is_dir()).collect()
+}
+
 /// The USB drives' folders: `{dir, boot, store}`, whether it has psboot's boot files and an image store (a layout
 /// in psboot/images).
 pub fn folders() -> Vec<Value> {

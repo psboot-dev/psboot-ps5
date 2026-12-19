@@ -7,6 +7,8 @@ use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI
 use psboot_formats::{cpio, pe};
 use psboot_images::settings::get;
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, Once};
 
@@ -167,11 +169,12 @@ pub fn replaced() -> Option<String> {
 /// USB drive that has boot files in, as the loader starts those. With boot_follow=0, they stay, and the log says so.
 pub fn behind() -> bool {
     has_boot_files(&data_dir()) && disk::fat_dir().is_none() && {
-        let r = get(&conf(), "boot").unwrap_or("").to_string();
+        let conf = conf();
+        let r = get(&conf, "boot").unwrap_or("").to_string();
         let have = std::fs::read_to_string(data_dir().join(GOT)).ok();
         match got(&r) {
             Ok(now) if have.as_deref() == Some(&now) => false,
-            Ok(now) if !settings::boot_follow() => {
+            Ok(now) if !settings::boot_follow(&conf) => {
                 let what = change(have.as_deref(), Some(&now));
                 log(&format!("boot files in {}: kept, as boot_follow=0 says, not replaced: {what}", data_dir_str()));
                 false
@@ -229,13 +232,19 @@ pub fn has_boot_files(dir: &Path) -> bool {
     [SHIM, BZIMAGE].iter().any(|f| dir.join(f).is_file())
 }
 
-pub fn has_installer() -> bool {
-    std::fs::read(data_dir().join(UKI)).is_ok_and(|b| split_settings(&b).is_some())
+/// Whether an installer waits in `dir`: its settings are the first entry in front of the UKI. Only that entry's
+/// header and name are read, not the kernel, stage-1 and installer after them.
+pub fn has_installer(dir: &Path) -> bool {
+    let mut head = [0; cpio::HEADER + INSTALL.len() + 1];
+    let read = File::open(dir.join(UKI)).and_then(|mut f| f.read_exact(&mut head));
+    read.is_ok()
+        && cpio::header(&head).is_ok_and(|h| h.namesize as usize == INSTALL.len() + 1)
+        && head[cpio::HEADER..].starts_with(INSTALL.as_bytes())
 }
 
 /// The settings for the installer waiting in /data, from /data/psboot.conf; None: none waits there.
 fn waiting_installer() -> Result<Option<String>, String> {
-    has_installer().then(|| install_conf().map(|c| settings::installer(&c.0, InstallTarget::M2))).transpose()
+    has_installer(&data_dir()).then(|| install_conf().map(|c| settings::installer(&c.0, InstallTarget::M2))).transpose()
 }
 
 /// What the boot files in /data start on the M.2 SSD.
@@ -320,5 +329,13 @@ mod tests {
         assert_eq!(pe::end(rest), Some(uki.len()));
         assert_eq!(rest[uki.len()..], [7, 7, 7, 7, 7, 0, 0, 0]);
         assert!(split_settings(&uki).is_none());
+        // Its head alone says the same, for the file and for the UKI by itself.
+        let dir = std::env::temp_dir().join(format!("psboot-installer-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("EFI/BOOT")).unwrap();
+        for (b, waits) in [(&file[..], true), (&uki, false), (&file[..cpio::HEADER], false)] {
+            std::fs::write(dir.join(UKI), b).unwrap();
+            assert_eq!(has_installer(&dir), waits);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

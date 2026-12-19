@@ -107,15 +107,17 @@ fn pinned_boot_files(bytes: &[u8]) -> Result<Option<String>, String> {
 }
 
 /// bazzite, owner/ps5-bazzite or ghcr.io/owner/ps5-bazzite, with or without a tag. A name alone is the list's
-/// (its entry's name or its image's, ps5-bazzite), at the tag the list gives it.
+/// (its entry's name or its image's, ps5-bazzite), at the tag the list gives it: the list as last read, however old,
+/// so that a request waits for the network only before the first read.
 pub fn normalize(r: &str) -> String {
     let r = r.trim().trim_start_matches("docker://");
     let host = r.split_once('/').is_some_and(|(h, _)| h.contains(['.', ':']) || h == "localhost");
+    let kept = || CATALOG.lock().unwrap().as_ref().map(|(_, v)| v.clone());
     if r.is_empty() || host {
         r.to_string()
     } else if r.contains('/') {
         format!("ghcr.io/{r}")
-    } else if let Ok(c) = catalog() {
+    } else if let Some(c) = kept().or_else(|| catalog().ok()) {
         named(&c.list, r)
     } else {
         r.to_string()

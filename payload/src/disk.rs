@@ -169,14 +169,14 @@ pub struct Drive {
 
 /// The USB drives PS5 OS has, whole.
 pub fn drives() -> Vec<Drive> {
-    let parts = Usb.partitions();
+    let (parts, devices) = (Usb.partitions(), Usb.devices());
     Usb.disks()
         .into_iter()
         .filter_map(|(dev, _)| {
             let size = File::open(&dev).ok().and_then(|f| media_size(&f))?;
             let on = format!("{}p", dev.display());
             let named = parts.iter().any(|p| p.dev.to_string_lossy().starts_with(&on) && p.entry.name == USB_ROOT);
-            let linux = named || Usb.devices().iter().any(|d| d.to_string_lossy().starts_with(&on) && labelled(d));
+            let linux = named || devices.iter().any(|d| d.to_string_lossy().starts_with(&on) && labelled(d));
             Some(Drive { dev, size, linux })
         })
         .collect()
@@ -241,7 +241,6 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
             cmdline::ROOT
         ));
     }
-    let backend = if backend.is_empty() { "ostree" } else { backend };
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb(None),
