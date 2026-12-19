@@ -1,0 +1,6 @@
+# The M.2 SSD's GPT is at LBA 65537, where libblkid does not look: its
+# partition types and UUIDs, for lsblk and bootc (the composefs backend's ESP).
+# The disk and its partitions both: each has its own properties. Before
+# 60-persistent-storage.rules, which makes the /dev/disk links from them.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme[0-9]*n[0-9]*", \
+  IMPORT{program}="/usr/bin/ps5-install udev %k"
