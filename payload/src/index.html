@@ -262,7 +262,8 @@
     var pick = $('entry').selectedOptions[0];
     var what = v('entry') === '' ? '' : ' (' + pick.textContent + ')';
     var args = entryArgs();
-    if (v('from')) args.from = v('from');
+    // What the confirm is about: the payload refuses when those boot files are gone meanwhile.
+    args.from = plan().from;
     if (confirm('Start Linux now' + what + '?' + warn)) run('linux', args);
   }
 
