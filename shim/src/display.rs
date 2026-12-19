@@ -4,11 +4,12 @@
 //! the PS5's transmitter_control sends it. The logo goes into the buffer first, then screen_info says where it is:
 //! uboot-shim makes it U-Boot's framebuffer and GOP, and its BGRT (uboot_shim::bgrt) hands the word psboot on to
 //! the OS after psboot; psboot knows that BGRT and draws the logo where it is. Both are psboot's (psboot-logo).
-//! psboot's kernel gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is, and quiet
-//! loglevel=3, unless psboot.ps5.shim_quiet=0.
+//! psboot's kernel gets spcie.keep_display=1 and amdgpu.seamless=1, so it takes the screen over as it is,
+//! printk.devkmsg=on, and quiet loglevel=3 unless psboot.ps5.shim_quiet=0.
 //! The mode is the TV's from display-modes.txt, by its EDID once the bridge's events are on, or
 //! psboot.ps5.shim_mode=<mode>; without an EDID, 1080p60. The bridge's HDCP is stopped only on event 4, as Linux
-//! does.
+//! does. After the replay it holds until 1 s passes with no bridge event and no unplug pending, at most 10 s: the TV
+//! may relink once HDCP stops.
 //! What happened goes to LOG, readable from Linux in /dev/mem.
 
 use crate::edid::{self, dtd, takes};
