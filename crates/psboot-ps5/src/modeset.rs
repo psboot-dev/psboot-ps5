@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
-/// Width, height, refresh; the last one is the mode the screen had, so its trace is a mode set too.
+/// Width, height, refresh, set in this order: with [`MADE`]'s timing where it has one, else with the screen's.
 const MODES: [(u16, u16, u32); 7] = [
     (1920, 1080, 60),
     (1280, 720, 60),
@@ -147,7 +147,7 @@ fn ioctl<T>(f: &File, req: u64, arg: &mut T) -> io::Result<()> {
     Ok(())
 }
 
-/// Each mode the connected screen has, with its trace kept as amdgpu-<w>x<h>@<r>.txt by keep.
+/// Each of [`MODES`] on the first connected screen, with its trace kept as amdgpu-<w>x<h>@<r>.txt by keep.
 /// What happened goes into `notes`.
 pub fn trace(notes: &mut Vec<String>, keep: impl Fn(&Path, &str)) -> io::Result<()> {
     let mut note = |s: String| {

@@ -259,23 +259,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    /// find_var as it was before psboot-bootc-layout knew where /var is.
-    fn old_var(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
-        let ostree = options.iter().find_map(|a| a.strip_prefix("ostree=/")).filter(|o| o.starts_with("ostree/boot."));
-        if let Some(o) = ostree {
-            let s = o.split('/').nth(2)?;
-            let ours = top.join(o).join(PSBOOT_EFI).is_file();
-            return Some(top.join("ostree/deploy").join(s).join("var")).filter(|v| ours && v.is_dir());
-        }
-        if !options.iter().any(|a| a.starts_with("composefs=") || a.starts_with("composefs.digest=")) {
-            return None;
-        }
-        let state = |root: &Path| Some(root.join("state/os/default/var")).filter(|v| v.is_dir());
-        state(top).or_else(|| state(&root()?))
-    }
-
     #[test]
-    fn var_as_before() {
+    fn var_found() {
         let t = std::env::temp_dir().join(format!("psboot-ps5-var-{}", std::process::id()));
         let (ostree, cfs, other) = (t.join("ostree"), t.join("cfs"), t.join("other"));
         for d in ["ostree/deploy/default/var", "ostree/deploy/fedora/var", "ostree/boot.1/fedora/cd/0"] {
@@ -298,20 +283,29 @@ mod tests {
             "",
         ];
         let mut found = vec![];
-        for top in [&ostree, &cfs, &other.join("none")] {
+        for (name, top) in [("ostree", &ostree), ("cfs", &cfs), ("none", &other.join("none"))] {
             for root in [Some(other.clone()), None] {
-                for c in cases {
+                for (i, c) in cases.iter().enumerate() {
                     let o: Vec<String> = c.split_whitespace().map(String::from).collect();
-                    let new = var_on(top, &o, || root.clone());
-                    assert_eq!(new, old_var(top, &o, || root.clone()), "{c} on {}, root {root:?}", top.display());
-                    found.extend(new);
+                    found.extend(var_on(top, &o, || root.clone()).map(|v| (name, root.is_some(), i, v)));
                 }
             }
         }
-        found.sort();
-        found.dedup();
+        let ours = ostree.join("ostree/deploy/default/var");
         let state = |r: &Path| r.join("state/os/default/var");
-        assert_eq!(found, [state(&cfs), ostree.join("ostree/deploy/default/var"), state(&other)]);
+        let want = [
+            ("ostree", true, 0, ours.clone()),
+            ("ostree", true, 5, state(&other)),
+            ("ostree", true, 6, state(&other)),
+            ("ostree", false, 0, ours),
+            ("cfs", true, 5, state(&cfs)),
+            ("cfs", true, 6, state(&cfs)),
+            ("cfs", false, 5, state(&cfs)),
+            ("cfs", false, 6, state(&cfs)),
+            ("none", true, 5, state(&other)),
+            ("none", true, 6, state(&other)),
+        ];
+        assert_eq!(found, want);
         fs::remove_dir_all(&t).unwrap();
     }
 

@@ -1,4 +1,4 @@
-# Stage-1 reads the BLS entries when it runs, so staged updates still apply.
+# Stopped at shutdown: loads stage-1 for the reboot to kexec into, or nothing for a poweroff or `reboot ps5`.
 [Unit]
 Description=Load PS5 stage-1 for warm reboot
 DefaultDependencies=no

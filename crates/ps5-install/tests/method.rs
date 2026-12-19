@@ -4,20 +4,12 @@
 
 use standin::*;
 use std::path::Path;
-use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 
 /// A runtime with method, and ps5-install's libraries for the platform's copy.
 fn runtime(w: &Work, name: &str, method: &str) -> Vec<u8> {
     standin::runtime(w, name, method, &[], &[BIN], None)
-}
-
-fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
-    let o = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).into_owned();
-    eprint!("{out}{}", String::from_utf8_lossy(&o.stderr));
-    (o.status.success(), out + &String::from_utf8_lossy(&o.stderr))
 }
 
 #[test]
@@ -43,9 +35,9 @@ fn method() {
         ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/runtime:1"),
         ("PSBOOT_INSTALL_DISK", ssd.as_str()),
     ];
-    assert!(run(&w, &[env[2], ("PSBOOT_INSTALL_ESP", "0")], &["init", "--yes"]).0);
+    assert!(output(BIN, &w, &[env[2], ("PSBOOT_INSTALL_ESP", "0")], &["init", "--yes"]).0);
 
-    let (ok, out) = run(&w, &env, &["method", "convert", "--target", "m2", "-y"]);
+    let (ok, out) = output(BIN, &w, &env, &["method", "convert", "--target", "m2", "-y"]);
     assert!(!ok && out.contains("failed (exit status: 3)"), "the method's exit status is ps5-install's failure");
     let want = format!("args: convert --root {ssd}1 --esp {ssd}2 --label ps5root-m2 --format-esp --shrink-for-esp");
     assert!(out.lines().any(|l| l.starts_with(&want) && l.ends_with(" -y")), "{want}");
@@ -61,7 +53,7 @@ fn method() {
         s.digest = sha256(&other);
         s.blob = other;
     });
-    let (ok, out) = run(&w, &env, &["method", "convert", "--target", "m2", "-y"]);
+    let (ok, out) = output(BIN, &w, &env, &["method", "convert", "--target", "m2", "-y"]);
     assert!(!ok && out.contains("method speaks method contract 0, this ps5-install 3"));
     assert!(!out.contains("args:"), "the method is not run");
 }

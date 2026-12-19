@@ -1,8 +1,8 @@
 # Moves /var/lib/ps5boot, the state stage-1 kept while the psboot-ps5 command was called ps5boot, to
 # /var/lib/psboot-ps5 once, before the units that read it: a new image's first boot is still started by the
 # stage-1 it replaces.
-# This unit and stage-1's move (crates/psboot-ps5/src/state.rs) can go once no image from before 2026-12-13 is
-# upgraded from any more.
+# This unit and stage-1's move (crates/psboot-ps5/src/state.rs) are removed after 2027-06-13, six months after
+# the rename (2026-12-13).
 [Unit]
 Description=Move the PS5 stage-1 state to its new place
 DefaultDependencies=no

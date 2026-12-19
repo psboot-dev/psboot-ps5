@@ -416,3 +416,60 @@ pub fn until(secs: u64, mut f: impl FnMut() -> bool) -> bool {
     }
     false
 }
+
+/// `c` in a process group of its own, which is ended after it: what it leaves running (ps5-install's progress page)
+/// goes with it. Its exit code, and its stdout and stderr, which are printed too.
+pub fn output_of(mut c: Command) -> (Option<i32>, String) {
+    use std::os::unix::process::CommandExt;
+    let child = c.process_group(0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let group = format!("-{}", child.id());
+    let o = child.wait_with_output().unwrap();
+    let _ = Command::new("kill").args(["-KILL", "--", &group]).stderr(Stdio::null()).status();
+    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    eprint!("{out}");
+    (o.status.code(), out)
+}
+
+/// [`output_of`] `bin` with `args` and `env`, in `w`: whether it succeeded, and what it printed.
+pub fn output(bin: &str, w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
+    let mut c = Command::new(bin);
+    c.args(args).envs(env.iter().copied()).current_dir(&w.0);
+    let (code, out) = output_of(c);
+    (code == Some(0), out)
+}
+
+/// A tag blkid finds on `dev`, read from the device itself.
+pub fn blkid(w: &Work, tag: &str, dev: &str) -> String {
+    let out = Command::new("blkid").args(["-p", "-o", "value", "-s", tag, dev]).current_dir(&w.0).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// A loop device of a file in a [`Work`], detached when dropped.
+pub struct Loop(pub String);
+
+impl Loop {
+    pub fn new(w: &Work, file: &str) -> Loop {
+        Loop(cmd(&w.0, "losetup", &["--show", "-f", file]).trim().to_string())
+    }
+
+    /// With its partitions.
+    pub fn partitioned(w: &Work, file: &str) -> Loop {
+        Loop(cmd(&w.0, "losetup", &["-P", "--show", "-f", file]).trim().to_string())
+    }
+
+    /// Partition n, which the kernel is told of where it cannot read the table (a kernel without EFI partitions).
+    pub fn part(&self, n: u32) -> String {
+        let p = format!("{}p{n}", self.0);
+        if !until(3, || Path::new(&p).exists()) {
+            let _ = Command::new("partx").args(["-a", &self.0]).status();
+        }
+        assert!(until(10, || Path::new(&p).exists()), "no {p}");
+        p
+    }
+}
+
+impl Drop for Loop {
+    fn drop(&mut self) {
+        let _ = Command::new("losetup").args(["-d", &self.0]).status();
+    }
+}

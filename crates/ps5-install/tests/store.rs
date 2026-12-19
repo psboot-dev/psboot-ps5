@@ -18,13 +18,6 @@ const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 const IMAGE: &str = "ghcr.io/test/ps5-test:latest";
 const OTHER: &str = "ghcr.io/test/ps5-other:latest";
 
-fn output(w: &Work, env: &[(&str, &str)], args: &[&str]) -> (bool, String) {
-    let o = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
-    let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
-    eprint!("{out}");
-    (o.status.success(), out)
-}
-
 /// The catalog's ps5 list: the test image at `image`'s digest (none: not pushed yet), the runtime at `runtime`'s.
 fn catalog(image: Option<&Oci>, runtime: &Oci) -> String {
     catalog_of(image, None, runtime)
@@ -87,7 +80,7 @@ fn store_into_a_directory() {
     let store = |fs: &'static str, image: &str| {
         let e = env(fs);
         let e: Vec<(&str, &str)> = e.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        output(&w, &e, &["store", image, "--to", "usb"])
+        output(BIN, &w, &e, &["store", image, "--to", "usb"])
     };
 
     eprintln!("=== the image and the runtime by their digests, the catalog beside the image ===");
@@ -138,7 +131,7 @@ fn store_into_a_directory() {
         ("PSBOOT_INSTALL_CATALOG", file.to_str().unwrap()),
         ("PSBOOT_INSTALL_STORE_FS", "vfat"),
     ];
-    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    let (ok, out) = output(BIN, &w, &e, &["store", IMAGE, "--to", "usb"]);
     assert!(ok && out.matches("already; left as it is").count() == 2, "the catalog from a file: {out}");
     // No catalog to read: the one stored beside the image, as when psboot's menu makes its live files offline.
     let e = [
@@ -146,13 +139,13 @@ fn store_into_a_directory() {
         ("PSBOOT_INSTALL_CATALOG", "/nonexistent"),
         ("PSBOOT_INSTALL_STORE_FS", "vfat"),
     ];
-    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    let (ok, out) = output(BIN, &w, &e, &["store", IMAGE, "--to", "usb"]);
     assert!(
         ok && out.contains("the catalog stored beside") && out.matches("already; left as it is").count() == 2,
         "{out}"
     );
     assert_eq!(reg.with(|s| s.blobs_asked.len()), 0);
-    let (ok, out) = output(&w, &e, &["store", OTHER, "--to", "usb"]);
+    let (ok, out) = output(BIN, &w, &e, &["store", OTHER, "--to", "usb"]);
     assert!(!ok && out.contains("/nonexistent"), "an image not stored there has no catalog to fall back on: {out}");
 
     eprintln!("=== a run cut short goes on: the blobs there are not fetched again ===");
@@ -276,7 +269,7 @@ fn a_runtime_named_by_its_index() {
         ("PSBOOT_INSTALL_CATALOG", cat.as_str()),
         ("PSBOOT_INSTALL_STORE_FS", "vfat"),
     ];
-    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    let (ok, out) = output(BIN, &w, &e, &["store", IMAGE, "--to", "usb"]);
     assert!(ok, "{out}");
     assert!(out.contains(&format!("an index; its linux/amd64 manifest {}", amd64.digest)), "{out}");
     let mut want: Vec<String> = image.blobs.iter().chain(&amd64.blobs).map(|b| b.0.clone()).collect();
@@ -297,7 +290,7 @@ fn a_runtime_named_by_its_index() {
     st::check(&dir, &rt.digest).unwrap();
 
     eprintln!("=== again: left as it is ===");
-    let (ok, out) = output(&w, &e, &["store", IMAGE, "--to", "usb"]);
+    let (ok, out) = output(BIN, &w, &e, &["store", IMAGE, "--to", "usb"]);
     assert!(ok && out.matches("already; left as it is").count() == 2, "{out}");
     assert!(blobs_asked(&reg).is_empty());
 
@@ -324,19 +317,6 @@ fn runtime(w: &Work) -> Vec<u8> {
 /// One install at a time: each unpacks its runtime in /run/psboot-install-runtime.
 static INSTALLING: Mutex<()> = Mutex::new(());
 
-fn blkid(w: &Work, tag: &str, dev: &str) -> String {
-    let out = Command::new("blkid").args(["-p", "-o", "value", "-s", tag, dev]).current_dir(&w.0).output().unwrap();
-    String::from_utf8(out.stdout).unwrap().trim().to_string()
-}
-
-struct Loop(String);
-
-impl Drop for Loop {
-    fn drop(&mut self) {
-        let _ = Command::new("losetup").args(["-d", &self.0]).status();
-    }
-}
-
 /// `f` with the loop disk's file system mounted writable.
 fn changed(w: &Work, dev: &str, f: impl FnOnce(&Path)) {
     let m = w.p("m");
@@ -357,13 +337,13 @@ fn install_from_a_store() {
     serve(&reg, &image, &rt);
     sized(&w.p("store.img"), 256 << 20);
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "store.img"]);
-    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "store.img"]).trim().to_string());
+    let usb = Loop::new(&w, "store.img");
     let name = usb.0.trim_start_matches("/dev/").to_string();
     let cat = format!("{}/images.json", reg.url);
 
     eprintln!("=== stored on the USB drive while the registry is there ===");
     let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_CATALOG", cat.as_str())];
-    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(ok, "{out}");
     assert!(!fs::read_to_string("/proc/mounts").unwrap().contains(&usb.0), "unmounted after");
 
@@ -377,7 +357,7 @@ fn install_from_a_store() {
         ("PSBOOT_INSTALL_EFI", "none"),
         ("PSBOOT_INSTALL_USB", name.as_str()),
     ];
-    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(ok, "{out}");
     let from = format!("from the image store on {} (psboot/images/test-latest-{})", usb.0, &image.digest[7..19]);
     assert!(out.contains(&format!("image {IMAGE} {from}")), "{out}");
@@ -403,7 +383,7 @@ fn install_from_a_store() {
         b[100] ^= 1;
         fs::write(&f, b).unwrap();
     });
-    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(
         !ok && out.contains(&format!("/blobs/sha256/{layer_hex}: sha256:{layer_hex}: the data's digest is")),
         "{out}"
@@ -412,19 +392,19 @@ fn install_from_a_store() {
     assert!(!out.contains("method:"));
 
     eprintln!("=== the runtime in no store and no registry: refused before anything is written ===");
-    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(!ok || out.contains("already"), "{out}");
     changed(&w, &usb.0, |m| {
         let images = m.join("psboot/images");
         fs::remove_dir_all(images.join(format!("test-latest-{}", &image.digest[7..19]))).unwrap();
         fs::remove_file(images.join(format!("runtime-{}/index.json", &rt.digest[7..19]))).unwrap();
     });
-    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(ok, "{out}");
     changed(&w, &usb.0, |m| {
         fs::remove_file(m.join(format!("psboot/images/runtime-{}/index.json", &rt.digest[7..19]))).unwrap();
     });
-    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(!ok && out.contains("it is in no image store either"), "{out}");
     assert!(out.contains(&format!("image {IMAGE} {from}")), "{out}");
     assert!(!out.contains("method:"));
@@ -434,7 +414,7 @@ fn install_from_a_store() {
         .unwrap();
     let auto =
         [("PSBOOT_INSTALL_CONF", "install.conf"), ("PSBOOT_INSTALL_NET", "lo"), ("PSBOOT_INSTALL_USB", name.as_str())];
-    let (ok, out) = output(&w, &auto, &["auto", "LABEL=ps5root"]);
+    let (ok, out) = output(BIN, &w, &auto, &["auto", "LABEL=ps5root"]);
     assert!(!ok && out.contains(&format!("{} holds an image store on {}", usb.0, usb.0)), "{out}");
     assert!(out.contains("erasing the drive would lose it") && !out.contains("partitioning"));
     assert_eq!(blkid(&w, "TYPE", &usb.0), "ext4");
@@ -444,10 +424,10 @@ fn install_from_a_store() {
     let old = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 1; exit 0; }\nexit 1\n";
     let rt1 = Oci::new("test/psboot-install-runtime", "old", &[standin::runtime(&w, "rt1", old, &[], &[], None)]);
     serve(&reg, &image2, &rt1);
-    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(ok, "{out}");
     sized(&w.p("root.img"), 64 << 20);
-    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(!ok && out.contains("speaks method contract 1, this ps5-install 3"), "{out}");
     assert!(out.contains(&format!("; it is from the image store on {} (psboot/images/runtime-", usb.0)), "{out}");
     assert!(out.contains("store the image again with this ps5-install's catalog"), "{out}");
@@ -466,11 +446,11 @@ fn install_with_the_runtime_by_its_index() {
     serve(&reg, &image, &rt);
     sized(&w.p("store.img"), 128 << 20);
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "store.img"]);
-    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "store.img"]).trim().to_string());
+    let usb = Loop::new(&w, "store.img");
     let name = usb.0.trim_start_matches("/dev/").to_string();
     let cat = format!("{}/images.json", reg.url);
     let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_CATALOG", cat.as_str())];
-    let (ok, out) = output(&w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
     assert!(ok, "{out}");
 
     eprintln!("=== installed with no registry to reach: the runtime from the store, by its index's digest ===");
@@ -483,7 +463,7 @@ fn install_with_the_runtime_by_its_index() {
         ("PSBOOT_INSTALL_EFI", "none"),
         ("PSBOOT_INSTALL_USB", name.as_str()),
     ];
-    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(ok, "{out}");
     let rt_ref = format!("ghcr.io/{RUNTIME_REPO}@{}", rt.digest);
     assert!(out.contains(&format!("installer runtime {rt_ref} from the image store on {}", usb.0)), "{out}");
@@ -497,7 +477,7 @@ fn install_with_the_runtime_by_its_index() {
         let i = fs::read_to_string(m.join(&index)).unwrap();
         fs::write(m.join(&index), i.replace("arm64", "amd64")).unwrap();
     });
-    let (ok, out) = output(&w, &offline, &["install", IMAGE, "--yes"]);
+    let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(!ok && out.contains(&format!("{index}: the data's digest is")), "{out}");
     assert!(!out.contains("method:"), "{out}");
 }
@@ -519,7 +499,7 @@ fn nothing_written_before_the_image_is_found() {
     for f in ["usb.img", "m2.img"] {
         cmd(&w.0, "cp", &["--sparse=always", f, &format!("{f}.was")]);
     }
-    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "usb.img"]).trim().to_string());
+    let usb = Loop::new(&w, "usb.img");
     let name = usb.0.trim_start_matches("/dev/").to_string();
     let unchanged = || {
         for f in ["usb.img", "m2.img"] {
@@ -543,11 +523,7 @@ fn nothing_written_before_the_image_is_found() {
         if net {
             c.env("PSBOOT_INSTALL_NET", "lo");
         }
-        let o = c.output().unwrap();
-        let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
-        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
-        eprint!("{out}");
-        (o.status.code(), out)
+        output_of(c)
     };
     let usb_conf = format!("target=usb\nusb_size={size}");
 
@@ -586,7 +562,7 @@ fn the_menus_settings_for_a_usb_drive() {
     let file = fs::OpenOptions::new().write(true).open(w.p("usb.img")).unwrap();
     std::os::unix::fs::FileExt::write_all_at(&file, &layer(4096), 500 << 20).unwrap();
     cmd(&w.0, "cp", &["--sparse=always", "usb.img", "usb.img.was"]);
-    let usb = Loop(cmd(&w.0, "losetup", &["--show", "-f", "usb.img"]).trim().to_string());
+    let usb = Loop::new(&w, "usb.img");
     let name = usb.0.trim_start_matches("/dev/").to_string();
     let auto = |bytes: u64, usb_drives: &str| {
         let conf =
@@ -599,12 +575,9 @@ fn the_menus_settings_for_a_usb_drive() {
             ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/psboot-install-runtime:1"),
             ("PSBOOT_INSTALL_USB", usb_drives),
         ]);
-        let o = c.output().unwrap();
-        let _ = Command::new("pkill").args(["-f", "ps5-install serve-log"]).status();
-        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
-        eprint!("{out}");
+        let (code, out) = output_of(c);
         cmd(&w.0, "cmp", &["usb.img", "usb.img.was"]);
-        (o.status.code(), out)
+        (code, out)
     };
 
     eprintln!("=== the drive by its name and size: to be erased, nothing written before the image is found ===");
