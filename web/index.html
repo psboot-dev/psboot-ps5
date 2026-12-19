@@ -98,9 +98,9 @@
 <main>
   <nav class="top">
     <a class="home" href="https://psboot.dev/">psboot</a>
-    <a href="https://images.psboot.dev/?platform=ps5">Images</a>
+    <a href="@IMAGES@/?platform=ps5">Images</a>
     <a href="payloads.json">payloads.json</a>
-    <a href="https://github.com/psboot-dev/psboot-ps5">Source</a>
+    <a href="https://github.com/@REPOSITORY@">Source</a>
   </nav>
 
   <div class="screen" role="img" aria-label="psboot starting on a PS5: its logo, with the kernel's log and psboot's over it">
@@ -116,7 +116,7 @@
   <h2>What you need</h2>
   <ul class="need">
     <li><strong>A PS5, Slim or Pro</strong>on a firmware <a href="https://github.com/ps5-linux/ps5-linux-loader#ps5-firmware">ps5-linux
-      supports</a>: 3.00 to 13.60, the M.2 SSD from 4.00, the Pro from 11.00.</li>
+      supports</a>.</li>
     <li><strong>A way to run payloads</strong>an ELF loader on port 9021 and
       <a href="https://github.com/itsPLK/ps5-payload-manager">ps5-payload-manager</a>.</li>
     <li><strong>Somewhere to install</strong>a USB drive of 64 GB or more (a USB SSD is much faster), or the M.2 SSD.</li>
@@ -142,14 +142,14 @@
     <li>
       <h3>Add psboot to ps5-payload-manager</h3>
       <p>Add this custom repository, then install and run <strong>psboot</strong>:</p>
-      <pre><code>https://ps5.psboot.dev/payloads.json</code></pre>
+      <pre><code>@SITE@/payloads.json</code></pre>
       <p>psboot opens its page in the PS5 browser. A phone or PC on the same network can use it too, at
         <code>http://&lt;PS5&gt;:8085/</code> with the code the PS5 shows (also as a QR code).</p>
     </li>
     <li>
       <h3>Install Linux</h3>
       <p>Under <strong>Install Linux</strong>, pick where it goes and an <strong>Image</strong> from
-        <a href="https://images.psboot.dev/?platform=ps5">the list</a> (Bazzite, Bluefin, Aurora, Fedora Atomic,
+        <a href="@IMAGES@/?platform=ps5">the list</a> (Bazzite, Bluefin, Aurora, Fedora Atomic,
         AlmaLinux, Arch, Debian and more).</p>
       <ul>
         <li><strong>USB drive</strong>: plug it in (a port on the back is a good choice), pick it under
@@ -185,7 +185,7 @@
       <code>image</code> and <code>digest</code> the image list's <code>ps5</code> list gives it, into a folder of its
       own, then the image list beside it:
       <pre><code>skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
-curl -fo /mnt/usb/psboot/images/NAME/catalog.json https://images.psboot.dev/catalog.json</code></pre>
+curl -fo /mnt/usb/psboot/images/NAME/catalog.json @CATALOG@</code></pre>
       and the list's <code>runtime</code> copied the same way into a folder of its own, without the list.</li>
   </ul>
   <p class="dim">The image store is trusted as much as the USB drive: the digests are checked, there are no

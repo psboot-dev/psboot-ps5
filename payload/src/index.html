@@ -79,7 +79,7 @@
     <label class="choice" id="c-install"><input type="radio" name="m2" value="install" onchange="m2mode(this.value)">Install an image
       <span class="dim">When Linux starts and the M.2 SSD has no Linux yet, it ERASES the SSD (games too) after a 30 s countdown, installs the image and boots it.</span></label>
     <label class="choice" id="c-keep"><input type="radio" name="m2" value="keep" onchange="m2mode(this.value)">Keep the Linux on the M.2 SSD
-      <span class="dim">Gets psboot from ghcr.io, without the installer.</span></label>
+      <span class="dim">Gets psboot from the registry, without the installer.</span></label>
   </div>
 
   <label id="image-box">Image
@@ -87,7 +87,7 @@
     <input id="image-other" placeholder="ghcr.io/owner/ps5-name:tag" oninput="chosen[target] = imageValue()">
   </label>
   <label id="fs-box">File system
-    <select id="filesystem" onchange="texts()"><option>ext4</option><option>btrfs</option><option>xfs</option></select>
+    <select id="filesystem" onchange="texts()"></select>
   </label>
 
   <div id="t-usb">
@@ -111,10 +111,10 @@
   <div class="grid">
     <section>
       <h2>Installer on the M.2 SSD</h2>
-      <label><input type="checkbox" id="dryrun">Dry run: only try the network and ghcr.io, write nothing</label>
+      <label><input type="checkbox" id="dryrun">Dry run: only try the network and the registry, write nothing</label>
       <label>Wi-Fi name <input id="wifi-ssid" autocomplete="off"></label>
       <label>Wi-Fi password <input id="wifi-psk" type="password" autocomplete="off"></label>
-      <label>Root label <input id="label" placeholder="ps5root-m2" autocomplete="off"></label>
+      <label>Root label <input id="label" autocomplete="off"></label>
       <div class="dim note" id="wifi-info"></div>
       <button onclick="saveInstaller()">Save</button>
     </section>
@@ -126,7 +126,7 @@
     </section>
     <section>
       <h2>bootc backend</h2>
-      <select id="backend" onchange="saveBackend()"><option>ostree</option><option>composefs</option></select>
+      <select id="backend" onchange="saveBackend()"></select>
       <div class="dim note">composefs puts the kernels and boot entries on an ESP: the USB drive's FAT partition, or on the M.2 SSD a 1 GiB one at its end (the installer partitions an SSD without one again). It always goes through the installer at the next start of Linux.</div>
     </section>
     <section>
@@ -135,7 +135,7 @@
       <label>Tag <input id="boot-ref" placeholder="the image list's"></label>
       <label><input type="checkbox" id="boot-follow" onchange="saveBootFollow()">Replace the ones in <span class="data-dir"></span> when the payload starts</label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
-      <label>Folder without a USB drive <input id="data-dir" placeholder="/data/ps5-linux/" autocomplete="off"></label>
+      <label>Folder without a USB drive <input id="data-dir" autocomplete="off"></label>
       <div class="dim note">Under /data. The files already there stay: get the boot files again after a change.</div>
       <button onclick="saveDataDir()">Save folder</button>
     </section>
@@ -199,6 +199,7 @@
     return !i ? ref : i.tag == 'latest' ? i.name : i.name + ' ' + i.tag;
   }
   function has(f) { return s.data_dir_files.indexOf(f) >= 0; }
+  function options(id, names) { names.forEach(function (n) { $(id).add(new Option(n)); }); }
 
   var names = { linux: 'Starting Linux', store: 'Downloading to the USB drive', reinstall: 'Installing on the USB drive', 'data-dir-boot': 'Getting the boot files', 'boot-files': 'Updating the boot files' };
   function run(name, args) {
@@ -246,7 +247,7 @@
     }
     if (!s.data_dir_boot || from == 'usb') return { from: null, text: 'Nothing to start yet: install Linux below.' };
     if (!s.installer) return { from: 'data_dir', text: 'Boots the Linux on the M.2 SSD.' };
-    if (i.dryrun) return { from: 'data_dir', text: 'Dry run: tries the network and ghcr.io for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
+    if (i.dryrun) return { from: 'data_dir', text: 'Dry run: tries the network and the registry for ' + short(i.image) + ', writes nothing, then boots the Linux on the M.2 SSD if there is one.' };
     return { from: 'data_dir', text: 'Boots the Linux on the M.2 SSD. If it has none yet, ERASES the SSD and installs ' + short(i.image) + ' first.' };
   }
   // What cmdline.txt boots, its previous deployment, or the menu on the TV.
@@ -275,7 +276,7 @@
     });
     sel.innerHTML = '';
     list.forEach(function (i) { sel.add(new Option(short(i.ref), i.ref)); });
-    if (!images) sel.add(new Option(images === null ? 'Looking up the images on ghcr.io…' : 'Could not list the images on ghcr.io', '-'));
+    if (!images) sel.add(new Option(images === null ? 'Looking up the images…' : 'Could not list the images', '-'));
     sel.add(new Option('Other…', ''));
     sel.value = want;
     if (sel.selectedIndex < 0 || !want) sel.value = '';
@@ -435,12 +436,16 @@
       chosen.m2 = i.image || DEFAULT;
       $('dryrun').checked = i.dryrun;
       $('wifi-ssid').value = i.wifi_ssid || '';
-      $('filesystem').value = i.filesystem || 'ext4';
-      $('backend').value = i.backend || 'ostree';
+      options('filesystem', s.filesystems);
+      options('backend', s.backends);
+      $('filesystem').value = i.filesystem || s.default_filesystem;
+      $('backend').value = i.backend || s.default_backend;
+      $('label').placeholder = s.default_label;
       $('label').value = i.label || '';
       $('boot-ref').value = i.boot || '';
       $('usb-data').value = i.usb_data_gib || '';
-      $('data-dir').value = s.data_dir == '/data/ps5-linux/' ? '' : s.data_dir;
+      $('data-dir').placeholder = s.default_data_dir;
+      $('data-dir').value = s.data_dir == s.default_data_dir ? '' : s.data_dir;
       if (s.fat && !has('cmdline.txt')) $('which').value = 'usb/cmdline.txt';
       loadCmdline();
       mode = s.installer || !s.data_dir_boot ? 'install' : 'keep';

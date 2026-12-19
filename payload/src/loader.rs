@@ -247,6 +247,16 @@ mod tests {
         assert!(patch.contains(&format!("(h.vram_size & (({}u << 20) - 1))", VRAM_STEP >> 20)));
     }
 
+    /// The folders the loader looks in for boot files, as far as the patch's context shows them: USB_DIRS's order.
+    #[test]
+    fn usb_dirs_as_the_loader_has_them() {
+        let patch = include_str!("../loader/handoff.patch");
+        let list = patch.split_once("const char *file_paths[] = {\n").unwrap().1;
+        let lines = list.lines().take_while(|l| l.starts_with(' ') && l.contains('"'));
+        let dirs: Vec<&str> = lines.flat_map(|l| l.split('"').skip(1).step_by(2)).collect();
+        assert!(dirs.len() >= 4 && crate::config::USB_DIRS.starts_with(&dirs), "{dirs:?}");
+    }
+
     /// Takes `room` bytes, then fails as a closed connection does.
     struct Conn<'a>(&'a std::cell::Cell<usize>, usize);
 
