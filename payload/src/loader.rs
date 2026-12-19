@@ -214,22 +214,41 @@ fn send(boot: &Path, from_data_dir: bool, once: &str) -> Result<(), String> {
     sock.write_all(elf).map_err(|e| format!("send: {e}"))?;
     let busy = Arc::new(AtomicBool::new(false));
     let m2_busy = busy.clone();
-    // The ELF loader hands the connection to the loader as its stdin and stdout.
-    std::thread::spawn(move || {
+    // The ELF loader hands the connection to the loader as its stdin and stdout, and closes it when the loader ends.
+    // Whether it said it goes to rest mode, and its last line.
+    let output = std::thread::spawn(move || {
+        let (mut rest, mut last) = (false, String::new());
         for line in BufReader::new(out).lines().map_while(Result::ok) {
-            log(&format!("loader: {}", line.trim_end()));
+            let line = line.trim_end();
+            log(&format!("loader: {line}"));
             // "Going to rest mode in 5 seconds": once more if the M.2 was busy.
-            if m2_busy.load(Ordering::Relaxed) && line.contains("rest mode") {
-                ps5os::unmount_m2();
+            if line.contains("rest mode") {
+                rest = true;
+                if m2_busy.load(Ordering::Relaxed) {
+                    ps5os::unmount_m2();
+                }
+            }
+            if !line.is_empty() {
+                last = line.to_string();
             }
         }
+        (rest, last)
     });
     // The M.2 SSD's volumes stay mounted until the loader has the boot files: a start that fails before leaves them
     // to PS5 OS.
     let unmount = || busy.store(!ps5os::unmount_m2(), Ordering::Relaxed);
     handoff.send(&mut sock, unmount).map_err(|e| format!("the boot files to the loader: {e}"))?;
-    log("ps5-linux-loader has the boot files; Linux starts in a moment");
-    Ok(())
+    log("ps5-linux-loader has the boot files; Linux starts once the PS5 is in rest mode");
+    // The job runs until the loader ends, so that nothing else starts meanwhile.
+    let (rest, last) = output.join().map_err(|_| "the loader's output could not be read")?;
+    if rest {
+        return Ok(());
+    }
+    let said = if last.is_empty() { "nothing".to_string() } else { format!("\"{last}\"") };
+    Err(format!(
+        "ps5-linux-loader ended without rest mode, its last line {said}; the M.2 SSD stays unmounted until the PS5 \
+         restarts"
+    ))
 }
 
 #[cfg(test)]

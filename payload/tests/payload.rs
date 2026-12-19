@@ -507,7 +507,12 @@ fn a_usb_drive_without_linux() {
 
     eprintln!("=== the installer in /data, told the drive's size, and Linux started with it ===");
     let got = std::thread::scope(|t| {
-        let got = t.spawn(|| handoff(&mut loader.accept().unwrap().0, &elf));
+        let got = t.spawn(|| {
+            let (mut c, _) = loader.accept().unwrap();
+            let sent = handoff(&mut c, &elf);
+            c.write_all(b"Going to rest mode in 5 seconds\r\n").unwrap();
+            sent
+        });
         assert!(payload.job("reinstall", &install(dev)));
         got.join().unwrap()
     });
@@ -906,18 +911,67 @@ fn the_m2_ssd_busy_at_the_handoff() {
         ps5.serve(&[("PSBOOT_LOADER_SHA256", &sum(&elf)), ("PSBOOT_ELF_LOADER", &at), ("PSBOOT_M2_BUSY", "1")]);
     assert!(payload.job("data-dir-boot", "{}"));
     let tries = || payload.log().matches("M.2 SSD: stays mounted").count();
-    let _conn = std::thread::scope(|t| {
+    std::thread::scope(|t| {
         let got = t.spawn(|| {
             let (mut c, _) = loader.accept().unwrap();
             handoff(&mut c, &elf);
             assert_eq!(tries(), 1, "before the last byte");
             c.write_all(b"Going to rest mode in 5 seconds\r\n").unwrap();
-            c
         });
         assert!(payload.job("linux", "{}"));
         got.join().unwrap()
     });
-    assert!(until(5, || tries() == 2), "once more at rest mode");
+    assert_eq!(tries(), 2, "once more at rest mode, before the job ends");
+}
+
+/// The start of Linux runs until the loader ends, and fails when it ends without going to rest mode.
+#[test]
+fn the_loader_ends() {
+    let ps5 = Ps5::new("psboot-loader-ends");
+    let (elf, _) = loaders();
+    ps5.reg.with(|s| s.loader = elf.clone());
+    let loader = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = loader.local_addr().unwrap().to_string();
+    let payload = ps5.serve(&[("PSBOOT_LOADER_SHA256", &sum(&elf)), ("PSBOOT_ELF_LOADER", &at)]);
+    assert!(payload.job("data-dir-boot", "{}"));
+
+    eprintln!("=== the loader has the boot files and still runs: so does the job, and no other starts ===");
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|t| {
+        let (loader, elf) = (&loader, &elf);
+        let got = t.spawn(move || {
+            let (mut c, _) = loader.accept().unwrap();
+            handoff(&mut c, elf);
+            c.write_all(b"[+] Linux handoff ready\r\n").unwrap();
+            rx.recv().unwrap();
+            c.write_all(b"Going to rest mode in 5 seconds\r\n").unwrap();
+        });
+        payload.post("linux", "{}");
+        assert!(until(10, || payload.log().contains("loader: [+] Linux handoff ready")));
+        assert_eq!(payload.json("status")["job"], "linux");
+        assert_eq!(payload.send("linux", b"{}"), 409);
+        assert!(payload.ends("linux").is_empty());
+        tx.send(()).unwrap();
+        got.join().unwrap();
+    });
+    assert!(until(10, || !payload.ends("linux").is_empty()));
+    assert_eq!(payload.ends("linux"), ["linux: done"]);
+
+    eprintln!("=== the loader gives up after the handoff: the job fails with its last line ===");
+    let failed = std::thread::scope(|t| {
+        let got = t.spawn(|| {
+            let (mut c, _) = loader.accept().unwrap();
+            handoff(&mut c, &elf);
+            c.write_all(b"Exploit failed - Aborting\r\n\r\n").unwrap();
+        });
+        let ok = payload.job("linux", "{}");
+        got.join().unwrap();
+        !ok
+    });
+    assert!(failed);
+    let end = payload.ends("linux").pop().unwrap();
+    assert!(end.contains("ended without rest mode, its last line \"Exploit failed - Aborting\""), "{end}");
+    assert!(end.ends_with("the M.2 SSD stays unmounted until the PS5 restarts"), "{end}");
 }
 
 /// A new payload takes the port over from a running one, unless a job runs there.
