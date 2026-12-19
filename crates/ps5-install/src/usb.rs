@@ -437,7 +437,8 @@ impl Target for Usb {
     }
 
     /// The image's psboot replaces the installer on the FAT; an image without psboot (one that boots the platform
-    /// kernel) keeps the FAT's. Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other.
+    /// kernel) keeps the FAT's. Stage-1 finds a root labelled ps5root itself; cmdline.txt names any other, and is
+    /// there either way.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
         let fat = &self.drive()?.fat;
         let efi = image_psboot(dir);
@@ -455,7 +456,7 @@ impl Target for Usb {
             if root.label != USB_ROOT {
                 log(&format!("cmdline.txt: {}", set_root_arg(m, &root.label)?));
             }
-            Ok(())
+            crate::keep_cmdline(m)
         })
     }
 }

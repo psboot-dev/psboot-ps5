@@ -39,7 +39,8 @@ psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a newer on
 drive's FAT) at every boot, never an older one, as systemd-boot-update.service does. A warm reboot (`psboot-ps5 load`)
 starts the uboot-shim and `psboot.efi` on that FAT with its `cmdline.txt`, as a cold boot does, not the next
 deployment's: a new deployment's newer psboot gets onto the FAT at the deployment's first boot and runs from the
-warm reboot after it.
+warm reboot after it. `ps5-install` leaves a `cmdline.txt` on every FAT it writes the boot files to, with the
+default arguments (`console=tty0 idle=halt preempt=full`) when there was none.
 When the FAT has no psboot or no `cmdline.txt`, a warm reboot starts the next deployment's psboot (the running one's
 when the next ships none) with `psboot.root=` from the kernel's `root=`; `reboot psboot-shim` still takes the FAT's.
 A warm reboot names that FAT in `psboot.ps5.started_from=UUID=`.

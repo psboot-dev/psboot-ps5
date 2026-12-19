@@ -25,6 +25,18 @@ pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
     Ok(())
 }
 
+/// A cmdline.txt with [`DEFAULT_CMDLINE`] in the FAT dir when it has none: a warm reboot then starts the FAT's psboot,
+/// as a cold boot does.
+pub fn keep_cmdline(dir: &Path) -> Res {
+    let file = dir.join(CMDLINE_TXT);
+    if file.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    replace(&file, format!("{DEFAULT_CMDLINE}\n").as_bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+    log(&format!("{}: {DEFAULT_CMDLINE}", file.display()));
+    Ok(())
+}
+
 /// Sets the root in the FAT dir's cmdline.txt (the default one when there is none) to the one labelled label;
 /// returns the new line.
 pub fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
@@ -52,6 +64,18 @@ mod tests {
         fs::write(d.join("cmdline.txt"), "quiet psboot.root=LABEL=a psboot.menu=0\r\n").unwrap();
         assert_eq!(set_root_arg(&d, "b").unwrap(), "quiet psboot.menu=0 psboot.root=LABEL=b");
         assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet psboot.menu=0 psboot.root=LABEL=b\n");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn default_cmdline_kept() {
+        let d = std::env::temp_dir().join(format!("ps5-install-keep-cmdline-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        keep_cmdline(&d).unwrap();
+        assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), format!("{DEFAULT_CMDLINE}\n"));
+        fs::write(d.join("cmdline.txt"), "quiet\n").unwrap();
+        keep_cmdline(&d).unwrap();
+        assert_eq!(fs::read_to_string(d.join("cmdline.txt")).unwrap(), "quiet\n", "the user's stays");
         fs::remove_dir_all(&d).unwrap();
     }
 }
