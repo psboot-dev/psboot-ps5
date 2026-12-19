@@ -12,6 +12,14 @@ pub mod arg {
     pub const MENU: &str = "psboot.menu";
     /// `=1`: the deployment before the default one.
     pub const ROLLBACK: &str = "psboot.ps5.rollback";
+    /// The FAT psboot was started from, as UUID=; [`NO_FAT`] for boot files from /data.
+    pub const STARTED_FROM: &str = "psboot.ps5.started_from";
+    pub const NO_FAT: &str = "none";
+
+    /// The options `once` for a start from /data: [`STARTED_FROM`]=[`NO_FAT`] after them.
+    pub fn from_data_dir(once: &str) -> String {
+        crate::cmdline::set(once, STARTED_FROM, NO_FAT)
+    }
 }
 
 /// Next to the boot files, optional: the kernel arguments' first line, and VRAM in hex.
@@ -105,6 +113,13 @@ pub fn write_boot_files(dir: &Path, shim: &[u8], uki: &[u8]) -> io::Result<bool>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn started_from_data_dir() {
+        use super::arg::from_data_dir;
+        assert_eq!(from_data_dir(""), "psboot.ps5.started_from=none");
+        assert_eq!(from_data_dir("psboot.menu=9"), "psboot.menu=9 psboot.ps5.started_from=none");
+    }
+
     #[test]
     fn write_boot_files() {
         use super::{SHIM, UKI, write_boot_files as write};

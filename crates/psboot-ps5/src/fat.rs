@@ -67,15 +67,14 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
     HOME.get().cloned()
 }
 
-/// The FAT this psboot was started from: the one psboot.ps5.started_from= names (a warm reboot's), else the first
-/// with the boot files off the M.2 SSD, which the loader never reads. None from /data: the loader hands over the
-/// IW620's Wi-Fi firmware only from there (a first PS5's), or when no FAT has the boot files.
+/// The FAT this psboot was started from: the one psboot.ps5.started_from= names (a warm reboot's; none, the payload's
+/// from /data), else the first with the boot files off the M.2 SSD, which the loader never reads. None when no FAT
+/// has the boot files.
 pub fn started_from() -> Option<PathBuf> {
-    if let Some(spec) = psboot_core::kernel_option(opt::STARTED_FROM) {
-        return psboot::disk::node(&spec);
-    }
-    if Path::new("/lib/firmware").join(crate::firmware::IW620).exists() {
-        return None;
+    match psboot_core::kernel_option(opt::STARTED_FROM) {
+        Some(spec) if spec == ps5_platform::arg::NO_FAT => return None,
+        Some(spec) => return psboot::disk::node(&spec),
+        None => {}
     }
     let m2 = |d: &Path| d.file_name().is_some_and(|n| ps5_platform::root::is_m2(&n.to_string_lossy()));
     let (dev, _) = mount_fat(|d| !m2(d))?;

@@ -870,7 +870,11 @@ fn start_linux() {
     assert!(got.initrd.ends_with(&uki) && got.initrd.len() > uki.len(), "the archive, then the UKI");
     assert_eq!(got.vram, 512 << 20);
     let cmdline = fs::read_to_string(p("fs/data/linux2/cmdline.txt")).unwrap();
-    assert_eq!(got.cmdline, cmdline.trim_end());
+    assert_eq!(
+        got.cmdline,
+        format!("{} psboot.ps5.started_from=none", cmdline.trim_end()),
+        "a start from /data says so"
+    );
 
     assert!(until(5, || payload.log().contains("loader: Going to rest mode in 5 seconds\n")), "the loader's output");
     let a = archive(&got.initrd);
@@ -898,7 +902,8 @@ fn start_linux() {
     eprintln!("=== no cmdline.txt or vram.txt: the defaults ===");
     fs::rename(p("fs/data/linux2/cmdline.txt"), p("fs/data/linux2/cmdline.old")).unwrap();
     let got = sent("{}");
-    assert_eq!((got.cmdline.as_str(), got.vram), (ps5_platform::DEFAULT_CMDLINE, 512 << 20));
+    let default = format!("{} psboot.ps5.started_from=none", ps5_platform::DEFAULT_CMDLINE);
+    assert_eq!((got.cmdline.as_str(), got.vram), (default.as_str(), 512 << 20));
     fs::rename(p("fs/data/linux2/cmdline.old"), p("fs/data/linux2/cmdline.txt")).unwrap();
 
     eprintln!("=== a USB drive with a kernel and initrd.img ===");
@@ -926,7 +931,7 @@ fn start_linux() {
 
     eprintln!("=== /data with a USB drive in: the files are /data's ===");
     let got = sent(r#"{"from":"data_dir"}"#);
-    assert_eq!(got.cmdline, cmdline.trim_end(), "no option for stage-1");
+    assert_eq!(got.cmdline, format!("{} psboot.ps5.started_from=none", cmdline.trim_end()));
     assert!(got.kernel == read(&p("fs/data/linux2").join(SHIM)));
     assert!(names(&got.initrd).contains("lib/firmware/nxp/pcieuartiw620_combo_v1.bin"), "Linux cannot read /data");
     assert_eq!(payload.send("linux", br#"{"from":"m2"}"#), 400);
