@@ -1,5 +1,6 @@
-//! Only daNpM nodes are written; whole USB disks (daN) are only read, for
-//! their GPT and size. Never the SSD or the flash: a USB drive without a root is the installer's to partition.
+//! USB drives: their roots, the boot files on their FAT, and the installer for them. Of the nodes, only daNpM are
+//! written; whole USB disks (daN) are only read, for their GPT and size. Never the SSD or the flash: a USB drive
+//! without a root is the installer's to partition.
 use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS, USB_STORES};
 use crate::{log, sys};
 use ps5_platform::cmdline;
