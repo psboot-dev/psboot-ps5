@@ -242,7 +242,7 @@ jobs:
           done
 
   boot-ok:
-    if: ${{ !cancelled() }}
+    if: always()
     needs: [kernel, platform, boot]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
