@@ -93,10 +93,20 @@ jobs:
           [ -n "$site" ] || site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
           site="${site%/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
-          deployed="$(curl -fsSL "$site/build-info.json" 2>/dev/null || true)"
           # Pages already has this payload: nothing to do, or only the page to deploy, with the payload as it is (a
-          # new build would be a new version to every PS5 that has it).
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
+          # new build would be a new version to every PS5 that has it). A failed fetch stops here; 404 is a site
+          # with nothing deployed yet.
+          deployed=
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ]; then
+            code="$(curl -sSL --retry 3 -o "$RUNNER_TEMP/build-info.json" -w '%{http_code}' "$site/build-info.json")" ||
+              { echo "::error::cannot fetch $site/build-info.json"; exit 1; }
+            case $code in
+              200) deployed="$(cat "$RUNNER_TEMP/build-info.json")" ;;
+              404) ;;
+              *) echo "::error::$site/build-info.json: HTTP $code"; exit 1 ;;
+            esac
+          fi
+          if [ -n "$deployed" ] &&
              [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK" ]; then
             if [ "$(jq -r '.page_commit // ""' <<<"$deployed")" = "$psha" ]; then
               echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
