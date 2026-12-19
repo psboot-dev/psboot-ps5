@@ -231,8 +231,12 @@ impl Ps5 {
 
     /// The settings of the installer that waits in `dir`, made of boot/'s files.
     fn installer_conf(&self, dir: &str) -> String {
-        let [file, uki, inst] =
-            [&format!("{dir}/{UKI}"), "boot/psboot.efi", "boot/install.img"].map(|f| read(&self.p(f)));
+        self.installer_conf_of(&read(&self.p(&format!("{dir}/{UKI}"))))
+    }
+
+    /// The settings of the installer `file`, made of boot/'s files.
+    fn installer_conf_of(&self, file: &[u8]) -> String {
+        let [uki, inst] = ["boot/psboot.efi", "boot/install.img"].map(|f| read(&self.p(f)));
         let rest = [&uki[..], &inst, &[0; 3][..inst.len().next_multiple_of(4) - inst.len()]].concat();
         assert!(file.ends_with(&rest), "not the UKI, then the installer and zeros to a multiple of 4");
         let front = &file[..file.len() - rest.len()];
@@ -505,7 +509,7 @@ fn a_usb_drive_without_linux() {
     fs::remove_file(twin).unwrap();
     assert!(read(&blank) == before);
 
-    eprintln!("=== the installer in /data, told the drive's size, and Linux started with it ===");
+    eprintln!("=== the installer, told the drive's size, and Linux started with it ===");
     let got = std::thread::scope(|t| {
         let got = t.spawn(|| {
             let (mut c, _) = loader.accept().unwrap();
@@ -516,18 +520,20 @@ fn a_usb_drive_without_linux() {
         assert!(payload.job("reinstall", &install(dev)));
         got.join().unwrap()
     });
-    let dir = format!("{DATA}/usb-install");
-    let conf = ps5.installer_conf(&dir);
+    let installer = &got.initrd[archive(&got.initrd).len()..];
+    let conf = ps5.installer_conf_of(installer);
     let want =
         "image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\ntarget=usb\nusb_size=100663296\n";
     assert!(conf.starts_with(want), "{conf}");
     assert!(has(&conf, &format!("runtime={}", ps5.runtime)), "{conf}");
     assert!(got.kernel == read(&p("boot/uboot-shim")), "U-Boot");
-    let uki = read(&p(&dir).join(UKI));
-    assert!(got.initrd.ends_with(&uki) && got.initrd.len() > uki.len(), "the archive, then the installer");
+    assert!(
+        cpio_file(&ps5.w, archive(&got.initrd), "psboot/connection.json").contains("networks"),
+        "the archive first"
+    );
     assert_eq!(got.cmdline, ps5_platform::DEFAULT_CMDLINE, "no root named: stage-1 looks for the one it installs");
     assert!(read(&blank) == before, "the installer erases it, not the payload");
-    assert!(!p(DATA).join(UKI).exists() && !p(DATA).join(SHIM).exists(), "nothing for the M.2 SSD");
+    assert_eq!(fs::read_dir(p(DATA)).unwrap().count(), 0, "the installer from memory: nothing on /data");
     assert!(payload.log().contains(&format!("it ERASES {dev} (96 MiB)")));
 }
 

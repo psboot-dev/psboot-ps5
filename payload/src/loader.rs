@@ -61,16 +61,10 @@ fn vram(dir: &Path) -> u64 {
 }
 
 /// cmdline.txt's first line, else the default, with `once` after it.
-fn cmdline(dir: &Path, once: &str) -> Result<String, String> {
+fn cmdline(dir: &Path, once: &str) -> String {
     let text = std::fs::read(dir.join(CMDLINE_TXT)).map(|b| String::from_utf8_lossy(&b).into_owned());
-    let mut line = text.map_or_else(|_| DEFAULT_CMDLINE.to_string(), |t| t.lines().next().unwrap_or("").to_string());
-    if !once.is_empty() {
-        line = [line.as_str(), once].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
-    }
-    if line.len() >= CMDLINE_MAX || line.contains('\0') {
-        return Err(format!("the kernel arguments do not fit the loader ({} bytes)", line.len()));
-    }
-    Ok(line)
+    let line = text.map_or_else(|_| DEFAULT_CMDLINE.to_string(), |t| t.lines().next().unwrap_or("").to_string());
+    [line.as_str(), once].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
 }
 
 /// What follows the loader on the connection.
@@ -84,18 +78,29 @@ impl Handoff {
     /// From the boot files in `dir`, with `cpio` in front of the initrd and `once` after the kernel arguments.
     fn new(dir: &Path, cpio: &[u8], once: &str) -> Result<Self, String> {
         let (k, i) = boot_files(dir).ok_or_else(|| format!("no boot files in {}", dir.display()))?;
-        let read = |p: &Path, max: usize| match std::fs::read(p) {
-            Ok(b) if !b.is_empty() && b.len() <= max => Ok(b),
-            Ok(b) => Err(format!("{}: {} bytes", p.display(), b.len())),
-            Err(e) => Err(format!("{}: {e}", p.display())),
-        };
-        let kernel = read(&k, KERNEL_MAX)?;
-        let mut initrd = cpio.to_vec();
-        initrd.extend(read(&i, INITRD_MAX - cpio.len().min(INITRD_MAX))?);
-        let cmdline = cmdline(dir, once)?;
+        let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+        let (kernel, initrd) = (read(&k)?, read(&i)?);
+        let h = Self::of(kernel, cpio, &initrd, &cmdline(dir, once), vram(dir))?;
         log(&format!("boot files: {} and {}", k.display(), i.display()));
+        Ok(h)
+    }
+
+    /// From the bytes: `kernel`, `cpio` and `initrd` as the initrd, and the kernel arguments and VRAM, if the loader
+    /// takes them.
+    fn of(kernel: Vec<u8>, cpio: &[u8], initrd: &[u8], cmdline: &str, vram: u64) -> Result<Self, String> {
+        if kernel.is_empty() || kernel.len() > KERNEL_MAX {
+            return Err(format!("the kernel: {} bytes, more than the loader takes or none", kernel.len()));
+        }
+        let size = cpio.len() + initrd.len();
+        if initrd.is_empty() || size > INITRD_MAX {
+            return Err(format!("the initrd: {size} bytes, more than the loader takes or none"));
+        }
+        if cmdline.len() >= CMDLINE_MAX || cmdline.contains('\0') {
+            return Err(format!("the kernel arguments do not fit the loader ({} bytes)", cmdline.len()));
+        }
+        let initrd = [cpio, initrd].concat();
         let mut header = MAGIC.to_vec();
-        for n in [kernel.len() as u64, initrd.len() as u64, vram(dir)] {
+        for n in [kernel.len() as u64, initrd.len() as u64, vram] {
             header.extend(n.to_le_bytes());
         }
         header.extend(cmdline.as_bytes());
@@ -189,26 +194,35 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
         (Source::DataDir, _) | (_, None) => (data_dir(), true),
         (_, Some(d)) => (d, false),
     };
-    send(&boot, from_data_dir, once)
-}
-
-/// Starts Linux from the boot files in `dir` on /data, as they are.
-pub fn start_from(dir: &Path) -> Result<(), String> {
-    send(dir, true, "")
-}
-
-fn send(boot: &Path, from_data_dir: bool, once: &str) -> Result<(), String> {
-    let elf = loader()?;
-    let elf = &elf[..elf_len(&elf).ok_or("ps5-linux-loader is not a whole ELF file")?];
     if !once.is_empty() {
         log(&format!("for this start: {once}"));
     }
-    ps5os::dump(boot);
+    send(&boot, from_data_dir, |cpio| Handoff::new(&boot, cpio, once))
+}
+
+/// Starts Linux with the installer for a USB drive, from memory: U-Boot `shim`, then `installer` as its initrd, with
+/// the default kernel arguments. The firmware is dumped into data_dir, as for a start from there.
+pub fn start_installer(shim: Vec<u8>, installer: &[u8]) -> Result<(), String> {
+    let dir = data_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    send(&dir, true, |cpio| {
+        let h = Handoff::of(shim, cpio, installer, DEFAULT_CMDLINE, DEFAULT_VRAM)?;
+        log("boot files: U-Boot and the installer, from memory");
+        Ok(h)
+    })
+}
+
+/// The loader, then what `make` makes of the archive for Linux, the firmware dumped into `dir` and read from
+/// there (`from_data_dir`: its Wi-Fi firmware too, as Linux cannot read /data).
+fn send(dir: &Path, from_data_dir: bool, make: impl FnOnce(&[u8]) -> Result<Handoff, String>) -> Result<(), String> {
+    let elf = loader()?;
+    let elf = &elf[..elf_len(&elf).ok_or("ps5-linux-loader is not a whole ELF file")?];
+    ps5os::dump(dir);
     // The pairings go in memory: none in a file, where loaders before this one put them.
-    for dir in disk::fat_dir().into_iter().chain([data_dir()]) {
-        let _ = std::fs::remove_file(dir.join(handoff::BT_SYNC));
+    for d in disk::fat_dir().into_iter().chain([data_dir()]) {
+        let _ = std::fs::remove_file(d.join(handoff::BT_SYNC));
     }
-    let handoff = Handoff::new(boot, &handoff::archive(boot, from_data_dir)?, once)?;
+    let handoff = make(&handoff::archive(dir, from_data_dir)?)?;
     let mut sock = elf_loader()?;
     let out = sock.try_clone().map_err(|e| format!("the ELF loader's connection: {e}"))?;
     sock.write_all(elf).map_err(|e| format!("send: {e}"))?;
