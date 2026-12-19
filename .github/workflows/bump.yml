@@ -18,17 +18,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs the repository's scripts with no write token; the psboot-bump job takes its changes as a patch.
   psboot:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      old: ${{ steps.lock.outputs.old }}
+      new: ${{ steps.lock.outputs.new }}
+      patch: ${{ steps.lock.outputs.patch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Lock files at psboot's main
         id: lock
         run: |
@@ -53,14 +54,29 @@ jobs:
           git diff --stat
           echo "old=$old" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"
+          echo "patch=$(git diff -- Cargo.lock shim/Cargo.lock payload/Cargo.lock psboot.digest | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+  psboot-bump:
+    needs: psboot
+    if: github.event_name != 'pull_request' && needs.psboot.outputs.new
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: The psboot-bump pull request
-        if: github.event_name != 'pull_request' && steps.lock.outputs.new
         env:
-          OLD: ${{ steps.lock.outputs.old }}
-          NEW: ${{ steps.lock.outputs.new }}
+          OLD: ${{ needs.psboot.outputs.old }}
+          NEW: ${{ needs.psboot.outputs.new }}
+          PATCH: ${{ needs.psboot.outputs.patch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           locks=(Cargo.lock shim/Cargo.lock payload/Cargo.lock psboot.digest)
-          if git diff --quiet -- "${locks[@]}"; then echo "the lock files are at psboot's main"; exit 0; fi
+          if [ -z "$PATCH" ]; then echo "the lock files are at psboot's main"; exit 0; fi
+          base64 -d <<<"$PATCH" | git apply
           if git fetch -q origin psboot-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- "${locks[@]}"; then
             echo "psboot-bump already has this"; exit 0
           fi
