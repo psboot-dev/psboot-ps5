@@ -19,6 +19,7 @@ mod firmware;
 mod installer;
 #[cfg(feature = "display-debug")]
 mod modeset;
+mod opt;
 mod reboot;
 #[cfg(feature = "display-debug")]
 mod regdump;
@@ -57,7 +58,7 @@ static PLUGINS: OnceLock<Vec<&'static dyn Plugin>> = OnceLock::new();
 
 /// psboot.ps5.rollback=1 on the kernel's command line, which no config saves: for this boot.
 fn rollback() -> bool {
-    psboot_core::kernel_option("ps5.rollback").as_deref().and_then(psboot_core::boolean) == Some(true)
+    opt::kernel_on(opt::ROLLBACK)
 }
 
 /// A mount point given as a C string, as text.
@@ -130,7 +131,7 @@ impl Plugin for Ps5 {
     }
 
     fn options(&self) -> &'static [&'static str] {
-        &["ps5.keep_display"]
+        &[opt::KEEP_DISPLAY]
     }
 
     /// The shim's, for this kernel: its programs' writes to /dev/kmsg stay rate-limited. psboot keeps its quiet and
@@ -215,8 +216,8 @@ impl Plugin for Ps5 {
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
         let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
-        let entry = || cmdline::get(&b.options.join(" "), "psboot.ps5.keep_display").map(str::to_string);
-        let n = psboot_core::option("ps5.keep_display").or_else(entry).unwrap_or_else(|| "1".into());
+        let entry = || cmdline::get(&b.options.join(" "), &opt::arg(opt::KEEP_DISPLAY)).map(str::to_string);
+        let n = psboot_core::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
         // No amdgpu: no picture to keep.
         if p.exists()
             && let Err(e) = fs::write(p, &n)

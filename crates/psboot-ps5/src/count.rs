@@ -5,7 +5,7 @@ pub const COUNTER: Counter = Counter {
     blessed: "/var/lib/psboot-ps5/blessed",
     tried: "/var/lib/psboot-ps5/tried",
     bind: "/run/psboot-ps5-entries",
-    option: "ps5.boot_tries",
+    option: crate::opt::BOOT_TRIES,
 };
 
 #[cfg(test)]
