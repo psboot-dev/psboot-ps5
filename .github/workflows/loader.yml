@@ -28,7 +28,6 @@ env:
   SDK: v0.50
   SDK_COMMIT: 4122b714c7e7a9449d403812b9d640bf7a55af3f
   SDK_SHA256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
   changes:
@@ -63,6 +62,7 @@ jobs:
         env:
           FORCE: ${{ inputs.force }}
           PATHS: ${{ needs.changes.outputs.paths }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           self/payload/loader/fetch.sh "$PS5_LINUX_LOADER_SRC"
           . self/payload/loader/upstream
@@ -119,6 +119,8 @@ jobs:
 
       - name: Install the SDK and Rust
         if: steps.v.outputs.skip != 'true' && steps.v.outputs.page_only != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xxd libclang-dev >/dev/null
           (cd self/payload && rustup toolchain install)
