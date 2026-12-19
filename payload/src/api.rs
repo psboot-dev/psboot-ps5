@@ -140,13 +140,19 @@ fn query_arg<'a>(query: &'a str, key: &str) -> &'a str {
     query.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')).unwrap_or("")
 }
 
+/// `res` to `req`; an API answer, which can hold the token, kept by no browser.
+fn respond(req: Request, api: bool, res: Resp) {
+    let res = if api { res.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()) } else { res };
+    let _ = req.respond(res);
+}
+
 pub fn handle(mut req: Request) {
-    if let Some(why) = refused(&req) {
-        let _ = req.respond(reply(403, "text/plain", why.as_bytes().to_vec()));
-        return;
-    }
     let url = req.url().to_string();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let api = path.starts_with("/api/");
+    if let Some(why) = refused(&req) {
+        return respond(req, api, json_reply(403, json!({ "error": why })));
+    }
     let auth = if matches!(path, "/" | "/logo.bmp") { Auth::Ok } else { auth(&req, path) };
     let refusal = match auth {
         Auth::Ok => None,
@@ -154,8 +160,7 @@ pub fn handle(mut req: Request) {
         Auth::Locked => Some((429, "a wrong code came a moment ago: try again in a second")),
     };
     if let Some((code, why)) = refusal {
-        let _ = req.respond(json_reply(code, json!({ "error": why })));
-        return;
+        return respond(req, api, json_reply(code, json!({ "error": why })));
     }
     let res = match (req.method().clone(), path) {
         (Method::Get, "/") => page(),
@@ -190,13 +195,13 @@ pub fn handle(mut req: Request) {
             Some(j) => json_reply(409, json!({ "error": format!("{j} is running") })),
             None => {
                 log("a new psboot takes over");
-                let _ = req.respond(json_reply(200, json!({})));
+                respond(req, api, json_reply(200, json!({})));
                 std::process::exit(0);
             }
         },
-        _ => reply(404, "text/plain", b"not found".to_vec()),
+        _ => json_reply(404, json!({ "error": "not found" })),
     };
-    let _ = req.respond(res);
+    respond(req, api, res);
 }
 
 fn running() -> Option<Job> {
@@ -304,16 +309,18 @@ fn status(from_ps5: bool) -> Value {
         .unwrap_or_default();
     let default_image = images::known();
     let on = settings::lan_token(&conf);
+    let ip = local_ip();
+    let shown = ip.as_deref().unwrap_or("?");
     let lan = from_ps5.then(|| {
         let code = if on { format!("?token={}", token()) } else { String::new() };
-        format!("http://{}:{}/{code}", local_ip(), port())
+        format!("http://{shown}:{}/{code}", port())
     });
     json!({
         "version": VERSION,
         "default_image": default_image,
         "boot_repo": crate::psboot_ps5(Some("")).trim_end_matches(':').to_string(),
-        "ip": local_ip(),
-        "lan_qr": lan.as_deref().filter(|_| on).and_then(crate::qr::svg),
+        "ip": shown,
+        "lan_qr": lan.as_deref().filter(|_| on && ip.is_some()).and_then(crate::qr::svg),
         "lan": lan,
         "lan_token": on,
         "uptime": uptime(),
