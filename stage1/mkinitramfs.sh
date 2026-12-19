@@ -32,21 +32,24 @@ apk add --no-cache cargo clang musl-dev rust-src >/dev/null
 # With --target, RUSTFLAGS leave out the build scripts. Small, as psboot's build/rust.sh builds psboot: std built
 # with it for size, no unwind tables (a panic aborts). Still PIE: Alpine's gcc links no static non-PIE Rust.
 target="$(rustc -vV | sed -n 's/^host: //p')"
-T="${CARGO_TARGET_DIR:-/tmp/target}/$target/release"
-build() { # <binary> [<Cargo.toml>] [<features>]
-    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/target}" RUSTC_BOOTSTRAP=1 \
+TARGET="${CARGO_TARGET_DIR:-/tmp/target}"
+T="$TARGET/$target/release"
+build() { # <binary> [<Cargo.toml>] [<features>] [<target dir>]
+    d="${4:-$TARGET}"
+    CARGO_TARGET_DIR="$d" RUSTC_BOOTSTRAP=1 \
         RUSTFLAGS="-C target-feature=+crt-static -C force-unwind-tables=no" \
         cargo build --quiet --release --locked --target "$target" --manifest-path "${2:-/src/Cargo.toml}" -p "$1" \
         --features "${3:-}" -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
-    if readelf -d "$T/$1" | grep NEEDED; then
+    if readelf -d "$d/$target/release/$1" | grep NEEDED; then
         echo "$1 is not static" >&2
         exit 1
     fi
 }
-# For the tests: with the environment hooks release builds leave out, in test/ beside the images.
+# For the tests: with the environment hooks release builds leave out, in test/ beside the images. Built apart from
+# the release ones, which are shipped.
 build_test() { # <binary>
-    build "$1" /src/Cargo.toml test-hooks
-    install -D -m 0755 "$T/$1" "$TEST/$1"
+    build "$1" /src/Cargo.toml test-hooks "$TARGET/test"
+    install -D -m 0755 "$TARGET/test/$target/release/$1" "$TEST/$1"
 }
 TEST="$(dirname "$1")/test"
 build psboot-ps5
@@ -69,7 +72,7 @@ pack() { # <root> <out>
     cp -a "$1" "$sets/base/files"
     SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap,https,live PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
         UBOOT_SHIM=/shim/uboot-shim PSBOOT_HTTPS=/shim/psboot-https.so PSBOOT_LIVE=/shim/psboot-live \
-        "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | grep -v "^base\|: 0 modules"
+        "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | sed '/^base/d; /: 0 modules/d'
     mv "$o/stage1.initrd" "$2"
     rm -rf "$sets" "$o" "$tree"
     echo "$(basename "$2"): $(du -h "$2" | cut -f1)"

@@ -10,6 +10,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PODMAN="${PODMAN:-podman}"
+# The images the builds run in, by digest: bumped by hand, as Rust below is.
+ALPINE=docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+UBUNTU=docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 abs() { mkdir -p "$(dirname "$1")" && echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 OUT="$(abs "$1")"
 ROOT="$(dirname "$HERE")"
@@ -47,8 +50,8 @@ fi
 # downloads and builds between runs.
 SHIM="$(mktemp -d)"
 trap 'rm -rf "$SHIM"' EXIT
-read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
-grep -q "psboot#$rev\"" "$ROOT/shim/Cargo.lock" || { echo "shim/Cargo.lock is not at psboot $rev" >&2; exit 1; }
+pin="$("$HERE/psboot-rev.sh" "$ROOT/Cargo.lock" "$ROOT/shim/Cargo.lock")"
+read -r url rev <<<"$pin"
 owner="${url#https://github.com/}"
 PSBOOT="ghcr.io/${owner%%/*}/psboot:${rev::12}"
 PSBOOT="${PSBOOT,,}"
@@ -110,7 +113,7 @@ else
     rust=(-e RUST=1.100.1 -e RUSTUP=1.29.3
         -e RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55)
     "$PODMAN" run --rm --platform linux/amd64 -v "$SHIM:/out" -v "$ROOT/shim:/shim:ro" "${rust[@]}" \
-        -e DEBIAN_FRONTEND=noninteractive docker.io/library/ubuntu:26.04 sh -c '
+        -e DEBIAN_FRONTEND=noninteractive "$UBUNTU" sh -c '
         apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git gcc libc6-dev make \
             bison flex bc libssl-dev libgnutls28-dev uuid-dev python3 >/dev/null &&
         curl -sSfo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init" &&
@@ -132,7 +135,7 @@ if build="$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M --abbrev
 fi
 
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
-    docker.io/library/alpine:3.25 \
+    "$ALPINE" \
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
 # Beside stage-1: U-Boot for the loader, which starts psboot.efi.
 install -m 0644 "$SHIM/uboot-shim" "$(dirname "$OUT")/"
