@@ -7,6 +7,7 @@ use ps5_platform::probe::{PROBE, fs_in, probe};
 use ps5_platform::root::{Disks, PENDING, USB_ROOT};
 use psboot_images::settings::{Backend, EXT4, Filesystem};
 use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
@@ -246,18 +247,38 @@ fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), Str
         crate::settings::InstallTarget::Usb(None),
     );
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
-    ps5_platform::write_boot_files(&dir, &files[crate::config::ART_SHIM], &installer)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
-    let f = open_rw(root)?;
-    let mut head = PENDING.to_vec();
-    head.resize(1 << 20, 0);
-    f.write_all_at(&head, 0).and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()))?;
+    arm(&dir, root, &files[crate::config::ART_SHIM], &installer)?;
     let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
         "Start Linux with the ethernet cable in{net}: it installs {image} on the USB drive as {fs} on {backend}, then boots it."
     ));
     crate::toast(&format!("Start Linux to install {image} on the USB drive as {fs} on {backend}."));
     Ok(())
+}
+
+/// The installer on the FAT in `dir` and the root left for it, or neither: the root is opened before anything is
+/// written, and the FAT's boot files are put back as they were when the root cannot be written.
+fn arm(dir: &Path, root: &Root, shim: &[u8], installer: &[u8]) -> Result<(), String> {
+    let f = open_rw(root)?;
+    let names = [ps5_platform::UKI, ps5_platform::SHIM];
+    let before = names.map(|n| std::fs::read(dir.join(n)).ok());
+    let mut head = PENDING.to_vec();
+    head.resize(1 << 20, 0);
+    let mark =
+        || f.write_all_at(&head, 0).and_then(|()| f.sync_all()).map_err(|e| format!("{}: {e}", root.dev.display()));
+    let armed = ps5_platform::write_boot_files(dir, shim, installer).map_err(|e| format!("{}: {e}", dir.display()));
+    let Err(e) = armed.and_then(|_| mark()) else { return Ok(()) };
+    let back = names.iter().zip(&before).try_for_each(|(n, b)| match b {
+        Some(b) => ps5_platform::replace(&dir.join(n), b),
+        None => match std::fs::remove_file(dir.join(n)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    });
+    Err(match back {
+        Ok(()) => e,
+        Err(b) => format!("{e}; the installer stays in {} ({b}): the next start of Linux runs it", dir.display()),
+    })
 }
 
 #[cfg(test)]
@@ -275,5 +296,35 @@ mod tests {
         let root = Root { dev: dev.clone(), size: 1 << 20, fs: "none", uuid: None };
         assert!(open_rw(&root).is_err(), "another size");
         std::fs::remove_file(dev).unwrap();
+    }
+
+    /// The installer goes on the FAT only with the root left for it.
+    #[test]
+    fn armed_or_not_at_all() {
+        use ps5_platform::{SHIM, UKI};
+        let tmp = std::env::temp_dir().join(format!("psboot-arm-{}", std::process::id()));
+        let fat = tmp.join("fat");
+        std::fs::create_dir_all(fat.join("EFI/BOOT")).unwrap();
+        std::fs::write(fat.join(UKI), b"old uki").unwrap();
+        let read = |n: &str| std::fs::read(fat.join(n)).ok();
+        let dev = tmp.join("root");
+        std::fs::write(&dev, vec![7; 2 << 20]).unwrap();
+
+        let swapped = Root { dev: dev.clone(), size: 1 << 20, fs: "ext4", uuid: None };
+        assert!(arm(&fat, &swapped, b"shim", b"installer").unwrap_err().contains("swapped"));
+        assert_eq!((read(UKI), read(SHIM)), (Some(b"old uki".to_vec()), None), "nothing written");
+
+        // A root that takes no write.
+        let full = Root { dev: "/dev/full".into(), size: 0, fs: "ext4", uuid: None };
+        assert!(arm(&fat, &full, b"shim", b"installer").is_err());
+        assert_eq!((read(UKI), read(SHIM)), (Some(b"old uki".to_vec()), None), "put back as it was");
+
+        let root = Root { dev: dev.clone(), size: 2 << 20, fs: "ext4", uuid: None };
+        arm(&fat, &root, b"shim", b"installer").unwrap();
+        assert_eq!((read(UKI), read(SHIM)), (Some(b"installer".to_vec()), Some(b"shim".to_vec())));
+        let now = std::fs::read(&dev).unwrap();
+        assert!(now.starts_with(PENDING) && now[PENDING.len()..1 << 20].iter().all(|&b| b == 0));
+        assert!(now[1 << 20..].iter().all(|&b| b == 7));
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 }

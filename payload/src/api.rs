@@ -185,7 +185,7 @@ pub fn handle(mut req: Request) {
         (Method::Post, "/api/linux") => install::<method::Linux>(&mut req),
         (Method::Post, "/api/store") => install::<method::Store>(&mut req),
         (Method::Post, "/api/cancel") => cancel(),
-        (Method::Post, "/api/quit") => match running() {
+        (Method::Post, "/api/quit") => match quit() {
             Some(j) => json_reply(409, json!({ "error": format!("{j} is running") })),
             None => {
                 log("a new psboot takes over");
@@ -200,6 +200,13 @@ pub fn handle(mut req: Request) {
 
 fn running() -> Option<Job> {
     STATE.lock().unwrap().job
+}
+
+/// The job that keeps the payload from quitting; with none, no job starts from now on.
+fn quit() -> Option<Job> {
+    let mut s = STATE.lock().unwrap();
+    s.quitting |= s.job.is_none();
+    s.job
 }
 
 fn log_since(from: usize) -> Resp {
@@ -333,6 +340,9 @@ pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) 
         if let Some(j) = s.job {
             return json_reply(409, json!({ "error": format!("{j} is running") }));
         }
+        if s.quitting {
+            return json_reply(409, json!({ "error": "a new psboot takes over" }));
+        }
         s.job = Some(job);
         CANCEL.store(false, Ordering::Relaxed);
     }
@@ -362,6 +372,14 @@ pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Once a new payload is told it may take over, no job starts under it.
+    #[test]
+    fn no_job_starts_once_quitting() {
+        assert!(quit().is_none());
+        assert_eq!(start(Job::Store, || Ok(())).status_code().0, 409);
+        assert!(running().is_none());
+    }
 
     /// A wrong token keeps its sender out for a moment, and nobody else.
     #[test]

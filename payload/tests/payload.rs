@@ -1149,6 +1149,33 @@ fn an_image_store_with_the_runtime_by_its_index() {
     assert_eq!(asked, want, "the image's and the amd64 runtime's blobs only");
 }
 
+/// Saves from two devices at once each keep their key.
+#[test]
+fn settings_saved_at_once() {
+    let ps5 = Ps5::new("psboot-saves");
+    let payload = ps5.serve(&[]);
+    let keys = [
+        ("image", "ghcr.io/x/y:t"),
+        ("boot", "pr-1"),
+        ("filesystem", "xfs"),
+        ("backend", "composefs"),
+        ("label", "mine"),
+        ("usb_data_gib", "8"),
+        ("data_dir", "/data/linux2"),
+        ("wifi_ssid", "home"),
+    ];
+    std::thread::scope(|t| {
+        for (k, v) in keys {
+            let payload = &payload;
+            t.spawn(move || (0..20).for_each(|_| drop(payload.post("settings", &json!({ k: v }).to_string()))));
+        }
+    });
+    let conf = fs::read_to_string(ps5.p("fs/data/psboot.conf")).unwrap();
+    for (k, v) in keys {
+        assert!(has(&conf, &format!("{k}={v}")), "{k}: {conf}");
+    }
+}
+
 #[test]
 fn the_data_partition_setting() {
     let ps5 = Ps5::new("psboot-usb-data");
