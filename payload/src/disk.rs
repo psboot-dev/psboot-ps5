@@ -1,6 +1,6 @@
 //! Only daNpM nodes are written; whole USB disks (daN) are only read, for
 //! their GPT and size. Never the SSD or the flash: a USB drive without a root is the installer's to partition.
-use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS};
+use crate::config::{USB_DIRS, USB_DISKS, USB_PARTITIONS, USB_STORES};
 use crate::{log, sys};
 use ps5_platform::cmdline;
 use ps5_platform::probe::{PROBE, fs_in, probe};
@@ -118,6 +118,17 @@ pub fn fat_dir() -> Option<PathBuf> {
     USB_DIRS.iter().map(|d| sys(d)).find(|d| crate::data_dir_boot::has_boot_files(d))
 }
 
+/// fat_dir() for a write: refused when more than one USB drive has boot files, as nothing tells which one has the
+/// root.
+pub fn fat_dir_to_write() -> Result<Option<PathBuf>, String> {
+    let found: Vec<&str> = USB_DIRS.iter().copied().filter(|d| crate::data_dir_boot::has_boot_files(&sys(d))).collect();
+    let drives = USB_STORES.iter().filter(|top| found.iter().any(|d| Path::new(d).starts_with(top))).count();
+    if drives > 1 {
+        return Err("more than one USB drive with boot files; unplug all USB drives but one".into());
+    }
+    Ok(found.first().map(|d| sys(d)))
+}
+
 /// The image reinstall() last wrote, on the FAT: after a failed run the root no longer says.
 const LAST: &str = "ps5-reinstall.last";
 
@@ -142,6 +153,7 @@ pub fn reinstall(image: &str, fs: &str, backend: &str, drive: &str) -> Result<()
         return erase(Path::new(drive), image, fs.name, backend.name());
     }
     let root = find_root()?;
+    let fat = fat_dir_to_write()?;
     let dev = root.dev.display().to_string();
     let image = match image {
         "" => usb_image(&root).map_err(|e| format!("cannot tell which image {dev} has ({e}); name one"))?,
@@ -149,13 +161,13 @@ pub fn reinstall(image: &str, fs: &str, backend: &str, drive: &str) -> Result<()
     };
     log(&format!("looking up {image}"));
     crate::registry::find_layer(&image)?;
-    if let Some(d) = fat_dir() {
+    if let Some(d) = &fat {
         let saved = std::fs::write(d.join(LAST), format!("# psboot: the image it installs here\n{image}\n"));
         if let Err(e) = saved {
             log(&format!("cannot save {LAST}: {e}"));
         }
     }
-    in_linux(&root, &image, fs.name, backend.name())
+    in_linux(&root, fat, &image, fs.name, backend.name())
 }
 
 /// A USB drive as the page lists it.
@@ -222,9 +234,9 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
     crate::loader::start_installer(shim, &installer)
 }
 
-/// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
-fn in_linux(root: &Root, image: &str, fs: &str, backend: &str) -> Result<(), String> {
-    let dir = fat_dir().ok_or("the USB drive's FAT partition is not mounted")?;
+/// PS5 OS cannot make these: the installer in stage-1 does, at the next start, from the FAT in `fat`.
+fn in_linux(root: &Root, fat: Option<PathBuf>, image: &str, fs: &str, backend: &str) -> Result<(), String> {
+    let dir = fat.ok_or("the USB drive's FAT partition is not mounted")?;
     let files = crate::data_dir_boot::boot_files("")?;
     crate::registry::find_layer(&crate::images::runtime()?)?;
     let cmdline = std::fs::read_to_string(dir.join(ps5_platform::CMDLINE_TXT)).unwrap_or_default();
