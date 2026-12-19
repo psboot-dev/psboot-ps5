@@ -15,7 +15,8 @@ trap 'rm -rf "$W"' EXIT
 
 src="${PSBOOT_SRC:-}"
 if [ -z "$src" ]; then
-    read -r url rev < <(sed -n 's/^source = "git+\(https:[^#]*\/psboot\)#\([0-9a-f]*\)"$/\1 \2/p' "$ROOT/Cargo.lock" | head -1)
+    pin="$("$ROOT/stage1/psboot-rev.sh" "$ROOT/Cargo.lock")"
+    url="${pin% *}" rev="${pin#* }"
     src="$W/psboot"
     git init -q "$src" && git -C "$src" fetch -q --depth 1 "$url" "$rev" && git -C "$src" checkout -q FETCH_HEAD
 fi
