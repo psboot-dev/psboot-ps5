@@ -16,7 +16,7 @@ fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
     write_in(&data_dir(), name, parts)
 }
 
-pub fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
+fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     let dst = dir.join(name);
     ps5_platform::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
 }

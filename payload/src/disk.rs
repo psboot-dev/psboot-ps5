@@ -182,11 +182,8 @@ pub fn drives() -> Vec<Drive> {
         .collect()
 }
 
-/// Where the installer for a USB drive without a root waits on /data for the start this payload makes.
-const ERASE_DIR: &str = "usb-install";
-
-/// The installer for `drive`, which has no root, in /data, and Linux started with it: it finds the drive by its size,
-/// erases and partitions it, and installs `image`. PS5 OS cannot write a FAT the loader reads.
+/// Linux started with the installer for `drive`, which has no root: it finds the drive by its size, erases and
+/// partitions it, and installs `image`. PS5 OS cannot write a FAT the loader reads.
 fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let all = drives();
     let dev = drive.display();
@@ -206,19 +203,15 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
     }
     log(&format!("looking up {image}"));
     crate::registry::find_layer(image)?;
-    let files = crate::data_dir_boot::boot_files("")?;
+    let mut files = crate::data_dir_boot::boot_files("")?;
     crate::registry::find_layer(&crate::images::runtime()?)?;
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb(Some(d.size)),
     );
-    let dir = crate::settings::data_dir().join(ERASE_DIR);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
-    let write = |name: &str, b: &[u8]| crate::data_dir_boot::write_in(&dir, name, &[b]);
-    write(ps5_platform::SHIM, &files[crate::config::ART_SHIM])?;
-    write(ps5_platform::UKI, &installer)?;
-    write(ps5_platform::CMDLINE_TXT, format!("{}\n", ps5_platform::DEFAULT_CMDLINE).as_bytes())?;
+    let shim = files.remove(crate::config::ART_SHIM).unwrap_or_default();
+    drop(files);
     let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
         "Linux starts the installer: with the ethernet cable in{net}, it ERASES {dev} ({} MiB), installs {image} on \
@@ -226,7 +219,7 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
         d.size >> 20
     ));
     crate::toast(&format!("Starting Linux to erase the USB drive and install {image}."));
-    crate::loader::start_from(&dir)
+    crate::loader::start_installer(shim, &installer)
 }
 
 /// PS5 OS cannot make these: the installer in stage-1 does, at the next start.
