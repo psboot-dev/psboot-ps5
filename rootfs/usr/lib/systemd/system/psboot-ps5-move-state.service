@@ -8,7 +8,7 @@ Description=Move the PS5 stage-1 state to its new place
 DefaultDependencies=no
 RequiresMountsFor=/var/lib
 After=local-fs.target
-Before=sysinit.target shutdown.target ps5-stage-firmware.service ps5-bt-sync-stage1.service psboot-ps5-blessed.service ps5-warm-reboot.service
+Before=sysinit.target shutdown.target systemd-tmpfiles-setup.service ps5-stage-firmware.service ps5-bt-sync-stage1.service psboot-ps5-blessed.service ps5-warm-reboot.service
 Conflicts=shutdown.target
 
 [Service]
