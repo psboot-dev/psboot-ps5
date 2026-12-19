@@ -112,11 +112,15 @@
     <section>
       <h2>Installer on the M.2 SSD</h2>
       <label><input type="checkbox" id="dryrun">Dry run: only try the network and the registry, write nothing</label>
+      <label>Root label <input id="label" autocomplete="off"></label>
+      <button onclick="saveInstaller()">Save</button>
+    </section>
+    <section>
+      <h2>Wi-Fi for Linux</h2>
       <label>Wi-Fi name <input id="wifi-ssid" autocomplete="off"></label>
       <label>Wi-Fi password <input id="wifi-psk" type="password" autocomplete="off"></label>
-      <label>Root label <input id="label" autocomplete="off"></label>
       <div class="dim note" id="wifi-info"></div>
-      <button onclick="saveInstaller()">Save</button>
+      <button onclick="saveWifi()">Save</button>
     </section>
     <section>
       <h2>USB drive erased whole</h2>
@@ -327,13 +331,21 @@
 
   // USB drives without Linux, which an install erases whole.
   function drives() { return (s.usb_drives || []).filter(function (d) { return !d.linux; }); }
-  function fillDrives() {
-    var sel = $('drive'), was = sel.value;
+  // A select's options, [text, value] each, put in again only when they changed: a list filled while open closes.
+  function fill(sel, entries) {
+    var key = JSON.stringify(entries);
+    if (sel.dataset.entries == key) return;
+    sel.dataset.entries = key;
+    var was = sel.value;
     sel.innerHTML = '';
-    if (s.usb) sel.add(new Option(s.usb.dev + ': its Linux', ''));
-    drives().forEach(function (d) { sel.add(new Option(d.dev + ', ' + gib(d.bytes) + ': erase it all', d.dev)); });
+    entries.forEach(function (e) { sel.add(new Option(e[0], e[1])); });
     sel.value = was;
     if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+  }
+  function fillDrives() {
+    var entries = s.usb ? [[s.usb.dev + ': its Linux', '']] : [];
+    drives().forEach(function (d) { entries.push([d.dev + ', ' + gib(d.bytes) + ': erase it all', d.dev]); });
+    fill($('drive'), entries);
   }
   function reinstall() {
     var image = imageValue() || (s.usb && s.usb.image);
@@ -342,17 +354,13 @@
     var ask = d
       ? 'ERASE ALL of ' + d.dev + ' (' + gib(d.bytes) + ')? Everything on this USB drive is lost.\n\nLinux starts now and installs ' + image + ' as ' + fs + ' on ' + backend + ' on it.'
       : 'ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?';
-    if (d && !image) return alert('Pick an image.');
+    if (!image) return alert('Pick an image.');
     if (confirm(ask)) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, drive: drive, erase_ok: true });
   }
   // USB drives PS5 OS has mounted, but not the one with Linux, whose FAT partition the installer writes.
   function storeFolders() { return (s.usb_folders || []).filter(function (f) { return !f.boot; }); }
   function fillStores() {
-    var sel = $('store-to'), was = sel.value;
-    sel.innerHTML = '';
-    storeFolders().forEach(function (f) { sel.add(new Option(f.dir + (f.store ? ': has an image store' : ''), f.dir)); });
-    sel.value = was;
-    if (sel.selectedIndex < 0) sel.selectedIndex = 0;
+    fill($('store-to'), storeFolders().map(function (f) { return [f.dir + (f.store ? ': has an image store' : ''), f.dir]; }));
     $('store-info').textContent = storeFolders().length
       ? 'Stores the image and the installer runtime in psboot/images, checked by their digests; files up to 4 GiB, as on FAT (exFAT cannot be told apart here). Downloading an image again replaces its earlier copy and fetches only what changed. Plugged in when Linux starts, it needs no network. Trusted as much as the USB drive: digests are checked, there are no signatures.'
       : 'No USB drive for an offline install: plug in a FAT or exFAT USB drive other than the one with Linux.';
@@ -374,8 +382,11 @@
     });
   }
   function saveInstaller() {
+    post('/api/settings', { dryrun: $('dryrun').checked, label: v('label').trim() }).then(function () { status(); });
+  }
+  function saveWifi() {
     var ssid = v('wifi-ssid'), psk = v('wifi-psk');
-    post('/api/settings', { dryrun: $('dryrun').checked, wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : ''), label: v('label').trim() }).then(function () { $('wifi-psk').value = ''; status(); });
+    post('/api/settings', { wifi_ssid: ssid, wifi_psk: psk || (ssid ? null : '') }).then(function () { $('wifi-psk').value = ''; status(); });
   }
   function saveUsbData() {
     post('/api/settings', { usb_data_gib: v('usb-data').trim() }).then(function () { status(); });
