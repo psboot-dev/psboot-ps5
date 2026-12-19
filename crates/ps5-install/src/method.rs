@@ -1,7 +1,7 @@
 //! The PS5's part of `ps5-install method ARGS` (psboot_install::method): `--target m2|usb` names a drive, which the
 //! method gets as devices; the PS5's steps it asks for while it runs are [`step`]'s.
 use crate::m2::{self, disk_path, layout, open_disk, part};
-use crate::shipped_boot_files;
+use crate::{keep_cmdline, shipped_boot_files};
 use ps5_platform::probe::probe;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT, is_m2};
 use ps5_platform::{boot_files, gpt, write_boot_files};
@@ -22,7 +22,8 @@ pub fn drive(target: &str) -> Res<Drive> {
             let args = ["--root", &root, "--esp", &fat, "--label", USB_ROOT].map(String::from).to_vec();
             let parts = vec![root, fat.clone()];
             // The method formats the FAT, which is the loader's, and bootctl puts systemd-boot on it: psboot goes back,
-            // the new install's, else (an image that boots the platform kernel) the one there before.
+            // the new install's, else (an image that boots the platform kernel) the one there before, with the default
+            // cmdline.txt.
             let mut before: Option<(Vec<u8>, Vec<u8>)> = None;
             let _ = with_mounted(&fat, |m| {
                 if let Some((s, u)) = boot_files(m) {
@@ -33,12 +34,13 @@ pub fn drive(target: &str) -> Res<Drive> {
             let then = move |tree: &Path| match (image_psboot(tree), &before) {
                 (Ok(efi), _) => {
                     log("FAT partition: the new install's psboot");
-                    with_mounted(&fat, |m| shipped_boot_files(m, &efi))
+                    with_mounted(&fat, |m| shipped_boot_files(m, &efi).and_then(|()| keep_cmdline(m)))
                 }
                 (Err(e), Some((shim, uki))) => {
                     log(&format!("FAT partition: its psboot from before the install ({e})"));
                     with_mounted(&fat, |m| {
-                        write_boot_files(m, shim, uki).map(drop).map_err(|e| format!("{}: {e}", m.display()))
+                        write_boot_files(m, shim, uki).map_err(|e| format!("{}: {e}", m.display()))?;
+                        keep_cmdline(m)
                     })
                 }
                 (Err(e), None) => Err(e),

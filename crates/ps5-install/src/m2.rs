@@ -1,5 +1,5 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
-use crate::{DEVICE_WAIT, set_root_arg, shipped_boot_files};
+use crate::{DEVICE_WAIT, keep_cmdline, set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL};
 use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT};
 use ps5_platform::{boot_files, cmdline, is_ps5};
@@ -270,9 +270,9 @@ fn fat_files(efi: &Path, dir: &Path, root: &Root) -> Res<String> {
     set_root_arg(efi, &root.label)
 }
 
-/// The image's psboot onto the ESP after the root, `esp`, with the root labelled `label` in its cmdline.txt: the
-/// installed system mounts that ESP and updates its psboot, and stage-1 started from elsewhere boots the root through
-/// it. An image without psboot leaves it as the method made it.
+/// The image's psboot onto the ESP after the root, `esp`, with the root labelled `label` (else the default) in its
+/// cmdline.txt: the installed system mounts that ESP and updates its psboot, and stage-1 started from elsewhere boots
+/// the root through it. An image without psboot leaves it as the method made it.
 pub fn esp_files(esp: &str, tree: &Path, label: Option<&str>) -> Res {
     let psboot = match image_psboot(tree) {
         Ok(p) => p,
@@ -284,10 +284,10 @@ pub fn esp_files(esp: &str, tree: &Path, label: Option<&str>) -> Res {
     log(&format!("{esp}: the image's psboot"));
     with_mounted(esp, |m| {
         shipped_boot_files(m, &psboot)?;
-        if let Some(l) = label {
-            set_root_arg(m, l)?;
+        match label {
+            Some(l) => set_root_arg(m, l).map(drop),
+            None => keep_cmdline(m),
         }
-        Ok(())
     })
 }
 
