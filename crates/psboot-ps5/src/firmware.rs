@@ -67,19 +67,32 @@ pub fn inside(var: &Path, dir: &Path) -> io::Result<()> {
     }
 }
 
-/// from to the file to under var, neither through a symlink nor out of var.
+/// from to the file to under var, neither through a symlink nor out of var. It goes through `<to>.new`: after a
+/// power cut the old file or the new one is there.
 fn copy(var: &Path, mut from: impl io::Read, to: &Path, mode: u32) -> io::Result<()> {
     let dir = to.parent().unwrap();
     inside(var, dir)?;
     fs::create_dir_all(dir)?;
     inside(var, dir)?;
+    if fs::symlink_metadata(to).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::from_raw_os_error(libc::ELOOP));
+    }
+    let mut new = to.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
+    let _ = fs::remove_file(&new);
     let mut o = fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true).mode(mode).custom_flags(libc::O_NOFOLLOW);
-    let mut out = o.open(to)?;
-    io::copy(&mut from, &mut out)?;
-    out.set_permissions(fs::Permissions::from_mode(mode))?;
-    out.sync_all()?;
-    File::open(to.parent().unwrap())?.sync_all()
+    o.write(true).create_new(true).mode(mode).custom_flags(libc::O_NOFOLLOW);
+    let written = o.open(&new).and_then(|mut out| {
+        io::copy(&mut from, &mut out)?;
+        out.set_permissions(fs::Permissions::from_mode(mode))?;
+        out.sync_all()
+    });
+    if let Err(e) = written.and_then(|()| fs::rename(&new, to)) {
+        let _ = fs::remove_file(&new);
+        return Err(e);
+    }
+    File::open(dir)?.sync_all()
 }
 
 pub fn same(a: &Path, b: &Path) -> bool {
@@ -130,7 +143,7 @@ fn viola_initrd(fw: &Path, initrd: &Path, out: &Path) -> io::Result<()> {
     let dirs =
         ["usr", "usr/lib", "usr/lib/firmware", "usr/lib/firmware/amdgpu"].map(|d| Entry::new(d, DIR | 0o755, &[]));
     let files = names.iter().zip(&data).map(|(n, d)| Entry::new(n, FILE | 0o644, d));
-    in_front(dirs.into_iter().chain(files), initrd, out, 0o666)
+    in_front(dirs.into_iter().chain(files), initrd, out, 0o644)
 }
 
 /// On a PS5 Pro, the initrd with the Viola GPU firmware in front: amdgpu loads it
@@ -315,6 +328,13 @@ mod tests {
         copy(&var, from, &var.join("lib/psboot-ps5/a/kept"), 0o600).unwrap();
         let mode = fs::metadata(var.join("lib/psboot-ps5/a/kept")).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "an existing file readable by all");
+        // Not in place: the old file stays whole for whoever has it open.
+        fs::hard_link(var.join("lib/psboot-ps5/a/kept"), t.join("old")).unwrap();
+        symlink(out.join("new-target"), var.join("lib/psboot-ps5/a/kept.new")).unwrap();
+        copy(&var, b"yz".as_slice(), &var.join("lib/psboot-ps5/a/kept"), 0o600).unwrap();
+        assert_eq!(fs::read_to_string(var.join("lib/psboot-ps5/a/kept")).unwrap(), "yz");
+        assert_eq!(fs::read_to_string(t.join("old")).unwrap(), "x");
+        assert!(!out.join("new-target").exists() && !var.join("lib/psboot-ps5/a/kept.new").exists());
         symlink(&out, var.join("lib/out")).unwrap();
         assert!(copy(&var, from, &var.join("lib/out/new/kept"), 0o600).is_err());
         assert!(!out.join("new").exists());
