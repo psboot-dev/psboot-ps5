@@ -1,6 +1,5 @@
 //! What the payload asks of PS5 OS.
-use crate::log;
-use crate::port;
+use crate::{log, m2, port};
 use ps5::sys::{sceSystemServiceLaunchWebBrowser, sceUserServiceInitialize};
 
 #[link(name = "SceSystemService")]
@@ -152,13 +151,9 @@ fn mounts() -> Vec<(String, std::ffi::CString)> {
         .collect()
 }
 
-/// PS5 OS's volumes on the M.2 SSD: ssd1..9 (ssd0 is the internal one).
+/// PS5 OS's volumes on the M.2 SSD.
 fn m2_mounts() -> Vec<(String, std::ffi::CString)> {
-    let m2 = |from: &str| {
-        let d = from.strip_prefix("/dev/").unwrap_or(from).as_bytes();
-        d.starts_with(b"ssd") && matches!(d.get(3), Some(b'1'..=b'9'))
-    };
-    mounts().into_iter().filter(|(from, _)| m2(from)).collect()
+    mounts().into_iter().filter(|(from, _)| m2::is_m2(from)).collect()
 }
 
 fn sysctl_bytes(mib: &[i32]) -> Option<Vec<u8>> {
@@ -175,34 +170,8 @@ fn sysctl_bytes(mib: &[i32]) -> Option<Vec<u8>> {
     )
 }
 
-/// Records of a kern.proc sysctl, each led by its size.
-fn records(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let mut rest = buf;
-    std::iter::from_fn(move || {
-        let len = i32::from_ne_bytes(rest.get(..4)?.try_into().ok()?) as usize;
-        let (r, next) = (rest.get(..len.max(4))?, &rest[len.max(4)..]);
-        rest = next;
-        (len > 0).then_some(r)
-    })
-}
-
-/// `p` is `dir` or under it.
-fn inside(p: &str, dir: &str) -> bool {
-    p.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/'))
-}
-
-/// Mounts inside `on` or of a path in it (nullfs, such as /mnt/original_m2 of /mnt/ext1),
-/// the deepest first.
 fn inner_mounts(on: &str) -> Vec<(String, std::ffi::CString)> {
-    let mut m: Vec<_> = mounts()
-        .into_iter()
-        .filter(|(from, o)| {
-            let o = o.to_string_lossy();
-            o != on && (inside(&o, on) || inside(from, on))
-        })
-        .collect();
-    m.sort_by_key(|(_, o)| std::cmp::Reverse(o.as_bytes().len()));
-    m
+    m2::inner(mounts(), on)
 }
 
 const CTL_KERN: i32 = 1;
@@ -216,7 +185,7 @@ const KI_COMM: std::ops::Range<usize> = 447..464;
 /// What keeps `on` busy: mounts inside it or from it, and processes with files (or their
 /// working directory) in it.
 fn holders(on: &str) -> Vec<String> {
-    let inside = |p: &str| inside(p, on);
+    let inside = |p: &str| m2::inside(p, on);
     let mut out: Vec<String> =
         inner_mounts(on).iter().map(|(from, o)| format!("mount {from} on {}", o.to_string_lossy())).collect();
     let Some(procs) = sysctl_bytes(&[CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0]) else {
@@ -224,12 +193,12 @@ fn holders(on: &str) -> Vec<String> {
         return out;
     };
     let needle = on.as_bytes();
-    for p in records(&procs).filter(|p| p.len() >= KI_COMM.end) {
+    for p in m2::records(&procs).filter(|p| p.len() >= KI_COMM.end) {
         let pid = i32::from_ne_bytes(p[KI_PID..KI_PID + 4].try_into().unwrap());
         let name = std::ffi::CStr::from_bytes_until_nul(&p[KI_COMM]).map(|c| c.to_string_lossy()).unwrap_or_default();
         let Some(files) = sysctl_bytes(&[CTL_KERN, KERN_PROC, KERN_PROC_FILEDESC, pid]) else { continue };
         // The path anywhere in a kinfo_file record, so its layout does not matter.
-        let mut paths: Vec<String> = records(&files)
+        let mut paths: Vec<String> = m2::records(&files)
             .filter_map(|f| {
                 let at = f.windows(needle.len()).position(|w| w == needle)?;
                 let path = std::ffi::CStr::from_bytes_until_nul(&f[at..]).ok()?.to_string_lossy().into_owned();

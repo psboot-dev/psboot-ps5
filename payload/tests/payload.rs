@@ -35,6 +35,20 @@ fn port_in(log: &str) -> Option<u16> {
 }
 
 impl Payload {
+    /// Once it serves its page.
+    fn up(mut self) -> Payload {
+        assert!(
+            until(10, || port_in(&self.log()).map(|port| self.port = port).is_some()),
+            "the payload did not come up"
+        );
+        assert!(until(10, || self.get("status").is_ok()), "no status");
+        self
+    }
+
+    fn exited(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_some()
+    }
+
     fn api(&self, path: &str) -> String {
         format!("http://localhost:{}/api/{path}", self.port)
     }
@@ -143,7 +157,12 @@ impl Ps5 {
     }
 
     fn start(&self, registry: Option<&str>, env: &[(&str, &str)]) -> Payload {
-        let log = self.p("log");
+        self.spawn("log", registry, env).up()
+    }
+
+    /// The payload started, its output in `log`, not waited for.
+    fn spawn(&self, log: &str, registry: Option<&str>, env: &[(&str, &str)]) -> Payload {
+        let log = self.p(log);
         let out = File::create(&log).unwrap();
         let mut c = Command::new(env!("CARGO_BIN_EXE_psboot"));
         c.env("PSBOOT_FS", self.p("fs")).env("PSBOOT_PORT", "0");
@@ -154,10 +173,7 @@ impl Ps5 {
             }
             None => c.env_remove("PSBOOT_REGISTRY"),
         };
-        let mut p = Payload { child: c.spawn().unwrap(), port: 0, log };
-        assert!(until(10, || port_in(&p.log()).map(|port| p.port = port).is_some()), "the payload did not come up");
-        assert!(until(10, || p.get("status").is_ok()), "no status");
-        p
+        Payload { child: c.spawn().unwrap(), port: 0, log }
     }
 
     fn mkfs(&self, tree: Option<&str>, out: &str, size: &str) {
@@ -876,6 +892,64 @@ fn start_linux() {
     ps5.reg.with(|s| s.loader = old_loader.clone());
     assert!(!payload.job("linux", "{}"));
     assert!(payload.log().contains("not the one this payload was built for"));
+}
+
+/// A busy M.2 SSD is unmounted once more when the loader says it goes to rest mode.
+#[test]
+fn the_m2_ssd_busy_at_the_handoff() {
+    let ps5 = Ps5::new("psboot-m2-busy");
+    let (elf, _) = loaders();
+    ps5.reg.with(|s| s.loader = elf.clone());
+    let loader = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = loader.local_addr().unwrap().to_string();
+    let payload =
+        ps5.serve(&[("PSBOOT_LOADER_SHA256", &sum(&elf)), ("PSBOOT_ELF_LOADER", &at), ("PSBOOT_M2_BUSY", "1")]);
+    assert!(payload.job("data-dir-boot", "{}"));
+    let tries = || payload.log().matches("M.2 SSD: stays mounted").count();
+    let _conn = std::thread::scope(|t| {
+        let got = t.spawn(|| {
+            let (mut c, _) = loader.accept().unwrap();
+            handoff(&mut c, &elf);
+            assert_eq!(tries(), 1, "before the last byte");
+            c.write_all(b"Going to rest mode in 5 seconds\r\n").unwrap();
+            c
+        });
+        assert!(payload.job("linux", "{}"));
+        got.join().unwrap()
+    });
+    assert!(until(5, || tries() == 2), "once more at rest mode");
+}
+
+/// A new payload takes the port over from a running one, unless a job runs there.
+#[test]
+fn a_new_payload_takes_over() {
+    let ps5 = Ps5::new("psboot-takeover");
+    let (elf, _) = loaders();
+    ps5.reg.with(|s| s.loader = elf.clone());
+    // An ELF loader that never takes the connection: the start of Linux waits on it.
+    let loader = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = loader.local_addr().unwrap().to_string();
+    let mut first = ps5.serve(&[("PSBOOT_LOADER_SHA256", &sum(&elf)), ("PSBOOT_ELF_LOADER", &at)]);
+    assert!(first.job("data-dir-boot", "{}"));
+    // More than the connection holds unread.
+    fs::write(ps5.p(DATA).join(UKI), random(64 * MIB)).unwrap();
+    first.post("linux", "{}");
+    assert_eq!(first.json("status")["job"], "linux");
+
+    eprintln!("=== a job runs: no other starts, and a new payload leaves it be ===");
+    assert_eq!(first.send("reinstall", erase("{}").as_bytes()), 409);
+    let port = first.port.to_string();
+    let mut second = ps5.spawn("log-second", Some(&ps5.reg.url), &[("PSBOOT_PORT", &port)]);
+    assert!(until(10, || second.exited()), "the new payload gives up");
+    assert!(!first.exited() && first.json("status")["job"] == "linux");
+
+    eprintln!("=== no job: the running payload quits for the new one ===");
+    drop(loader);
+    assert!(until(30, || first.json("status")["job"].is_null()), "the start of Linux fails");
+    let second = ps5.spawn("log-second", Some(&ps5.reg.url), &[("PSBOOT_PORT", &port)]).up();
+    assert!(until(10, || first.exited()));
+    assert!(first.log().contains("a new psboot takes over"));
+    assert_eq!(second.port, first.port);
 }
 
 #[test]

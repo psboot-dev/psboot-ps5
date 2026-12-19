@@ -27,7 +27,12 @@ pub fn bluetooth_slots() -> Vec<Vec<u8>> {
     vec![pad, removed, vec![0; crate::handoff::BT_SLOT_SIZE]]
 }
 pub fn dump(_dir: &std::path::Path) {}
+/// PSBOOT_M2_BUSY (tests): the M.2 SSD stays mounted, and each try says so in the log.
 pub fn unmount_m2() -> bool {
-    true
+    let busy = crate::registry::test_hook("PSBOOT_M2_BUSY").is_some();
+    if busy {
+        crate::log("M.2 SSD: stays mounted");
+    }
+    !busy
 }
 pub fn m2_report() {}
