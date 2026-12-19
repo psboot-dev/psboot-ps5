@@ -11,6 +11,9 @@ mod handoff;
 mod images;
 mod installed;
 mod loader;
+// ps5os.rs's helpers that need no PS5 OS: only the tests use them off the PS5.
+#[cfg_attr(not(target_vendor = "sie"), allow(dead_code))]
+mod m2;
 mod method;
 #[cfg_attr(not(target_vendor = "sie"), path = "host.rs")]
 mod ps5os;
