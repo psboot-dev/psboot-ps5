@@ -24,15 +24,20 @@ pub fn fix(edid: &mut [u8]) {
 
 /// How much of what the bridge sent is EDID: the base block if its header holds (byte 0 is the bridge's flags,
 /// and the bridge leaves the checksum wrong: fix() sets it again), then the extensions it counts
-/// while their checksums hold; 0 for none.
+/// while their checksums hold; 0 for none. An HDMI Forum EEODB, the first data block of a first CTA extension of
+/// revision 3 or later, counts the extensions in place of the base block.
 pub fn len(e: &[u8]) -> usize {
     let sum = |b: &[u8]| b.iter().fold(0u8, |s, &x| s.wrapping_add(x));
     let Some(base) = e.get(..128) else { return 0 };
     if base[1..8] != [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0] {
         return 0;
     }
+    let count = match e.get(128..135) {
+        Some(&[2, rev, d, _, h, 0x78, c]) if base[126] != 0 && rev >= 3 && d >= 7 && h >> 5 == 7 && h & 31 >= 2 => c,
+        _ => base[126],
+    };
     let mut n = 128;
-    while n < 128 * (1 + base[126] as usize) && e.get(n..n + 128).is_some_and(|b| sum(b) == 0) {
+    while n < 128 * (1 + count as usize) && e.get(n..n + 128).is_some_and(|b| sum(b) == 0) {
         n += 128;
     }
     n
@@ -69,7 +74,7 @@ pub fn dtds(edid: &[u8]) -> impl Iterator<Item = (u64, u64, u64, u64)> {
 }
 
 /// Whether the TV takes the mode: as a VIC or a timing, within its TMDS rate (an HDMI 1.x TV says it in its
-/// HDMI block, 2.x in its HDMI Forum one; 165 MHz without either, as Linux). A mode without a VIC is the bridge's
+/// HDMI block, 2.x in its HDMI Forum VSDB or SCDB; 165 MHz without any, as Linux). A mode without a VIC is the bridge's
 /// setting for one timing, so only a timing of its clock (Linux takes 241.5 and 241.7 MHz for 1440p).
 pub fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
     let mut tmds = 165_000;
@@ -80,7 +85,8 @@ pub fn takes(edid: &[u8], v: &[u64; 5]) -> bool {
             (2, _) if v[3] != 0 => {
                 vic |= p.iter().any(|&s| (if (129..=192).contains(&s) { s & 0x7f } else { s }) as u64 == v[3])
             }
-            (3, [0x03, 0x0c, 0x00, _, _, _, t, ..]) | (3, [0xd8, 0x5d, 0xc4, _, t, ..]) => {
+            // The SCDB (extended tag 0x79) has the VSDB's layout from its version on.
+            (3, [0x03, 0x0c, 0x00, _, _, _, t, ..]) | (3, [0xd8, 0x5d, 0xc4, _, t, ..]) | (0x81, [_, _, _, t, ..]) => {
                 tmds = tmds.max(*t as u64 * 5000)
             }
             _ => {}
@@ -208,6 +214,26 @@ pub mod tests {
         // A native mode's bit 7.
         assert!(takes(&edid(timing(2520, 640, 160, 480, 45), &[(2, &[0x90])], &[]), &M1080));
         assert!(!takes(&edid(timing(2520, 640, 160, 480, 45), &[(2, &[4])], &[]), &M1080));
+    }
+
+    #[test]
+    fn hdmi_forum_scdb() {
+        let scdb: &[u8] = &[0x79, 0, 0, 1, 120];
+        assert!(takes(&edid(P1080, &[(2, &[97]), (3, HDMI), (7, scdb)], &[]), &M2160));
+    }
+
+    #[test]
+    fn hdmi_forum_eeodb() {
+        let mut e = edid(P1080, &[(7, &[0x78, 2]), (2, &[16]), (3, HDMI), (3, HDMI_FORUM)], &[]);
+        e.extend_from_slice(&edid(P1080, &[(2, &[97])], &[])[128..]);
+        assert_eq!(len(&e), 384);
+        assert!(takes(&e, &M2160) && !takes(&e[..256], &M2160));
+        // Not in an extension of revision 2.
+        let mut rev2 = e.clone();
+        (rev2[129], rev2[255]) = (2, rev2[255].wrapping_add(1));
+        assert_eq!(len(&rev2), 256);
+        e.truncate(256);
+        assert_eq!(len(&e), 256);
     }
 
     #[test]

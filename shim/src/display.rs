@@ -46,7 +46,7 @@ unsafe fn cmdline(bp: u64) -> &'static [u8] {
 pub unsafe fn wanted(bp: u64) -> bool {
     // A log from before a rest-mode resume is not this boot's.
     wr(LOG, 0u64);
-    !cmdline(bp).split(|&c| c == b' ').any(|a| a == b"psboot.ps5.shim_display=0")
+    crate::args::display_on(cmdline(bp))
 }
 
 /// Adds the words to the kernel's command line, as uboot-shim hands it to U-Boot, unless their keys are there.
