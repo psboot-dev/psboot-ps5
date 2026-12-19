@@ -185,8 +185,9 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
           tags="${COMMIT::12}"
+          main=
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            tags+=" latest"
+            main=1
           else
             # Not main's run: no tag main's runs write. A commit already on main keeps main's build.
             status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
@@ -195,16 +196,18 @@ jobs:
           fi
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           cd out
-          for t in $tags; do
+          # latest is made here from the same files and pushed once the tests below pass.
+          for t in $tags ${main:+latest}; do
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
               psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar psboot.tar
-            sudo podman artifact push "$image:$t"
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
-            sudo podman artifact push "$image:test-$t"
             # The platform kernel's bundle, which ps5-install kernel takes (latest by default).
-            (cd platform && sudo podman artifact add "$image-platform:$t" vmlinuz bundle.img cmdline release native &&
-              sudo podman artifact push "$image-platform:$t")
+            (cd platform && sudo podman artifact add "$image-platform:$t" vmlinuz bundle.img cmdline release native)
+            [ "$t" = latest ] && continue
+            sudo podman artifact push "$image:$t"
+            sudo podman artifact push "$image:test-$t"
+            sudo podman artifact push "$image-platform:$t"
           done
       - name: Stage-1 with a stub kexec
         run: sudo bash tests/stage1-test.sh out/initrd.img out/test/psboot-ps5
@@ -217,6 +220,13 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "${TEST_IMAGE:-ghcr.io/$owner/ps5-bazzite:latest}" \
             "${TEST_RUNTIME:-ghcr.io/$owner/psboot-install-runtime:latest}"
+      - name: Push latest
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
+          for a in "$image:latest" "$image:test-latest" "$image-platform:latest"; do
+            sudo podman artifact push "$a"
+          done
 
   boot-ok:
     if: ${{ !cancelled() }}
