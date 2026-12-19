@@ -1,0 +1,8 @@
+# Applied in this order after ps5-linux-patches (kernel/source.sh).
+# Drop at linux.rev v7.3.8, which has it.
+btrfs-fsverity-range.patch
+ps5-bgrt-sysfs.patch
+ps5-efi-subarch.patch
+ps5-keep-display-kexec.patch
+ps5-keep-display-spcie.patch
+ps5-keep-display-seamless.patch

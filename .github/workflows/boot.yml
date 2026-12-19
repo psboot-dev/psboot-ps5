@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Tagged by kernel/: a change elsewhere reuses the kernel built for it.
+  # Tagged by what it is compiled from (kernel/key.sh): a change elsewhere reuses the kernel built for it.
   kernel:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -41,7 +41,7 @@ jobs:
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          key="$(find kernel -type f | sort | xargs cat | sha256sum | cut -c1-12)"
+          key="$(kernel/key.sh kernel/psboot.config)"
           kernel="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-kernel"
           ref="$kernel:$key"
           # Logged in: a new package starts private.
@@ -100,8 +100,7 @@ jobs:
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          key="$(find kernel/source.sh kernel/*.rev kernel/patches kernel/os.config kernel/build.sh -type f | sort |
-            xargs cat | sha256sum | cut -c1-12)"
+          key="$(kernel/key.sh kernel/os.config)"
           kernel="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-os-kernel"
           ref="$kernel:$key"
           echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin

@@ -18,6 +18,7 @@ read -r PATCHES_TAG _ < "$HERE/ps5-linux-patches.rev"
 (cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "$CONFIG")
 
 echo "=== compile ==="
+# ps5-linux-image's Dockerfile takes debian:trixie by tag, and Debian's packages as they are that day.
 "$PODMAN" build -q -t localhost/ps5-kernel-builder \
     -f "$W/ps5-linux-image/docker/kernel-builder/Dockerfile" "$W/ps5-linux-image"
 mkdir -p "$W/out" "$W/ccache"

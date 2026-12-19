@@ -1,11 +1,12 @@
 #!/bin/bash
 # Usage: kernel/source.sh <dir>
 # The PS5 kernel source, which psboot's kernel (kernel/build.sh) and an image list's PS5 kernels start from:
-# <dir>/linux is Linux at linux.rev with ps5-linux-patches (ps5-linux-patches.rev) and kernel/patches applied, the
-# patches' .config its .config; beside it <dir>/patches and <dir>/ps5-linux-image (the kernel-builder, at
-# ps5-linux-image.rev, whose build_image.sh must name the same patches). A tag that no longer names the commit
-# beside it fails. PATCHES_REF=<ref>: other patches for the same Linux. UPSTREAM_REF, UPSTREAM_REPO, PATCHES_REPO,
-# LINUX_REPO.
+# <dir>/linux is Linux at linux.rev with ps5-linux-patches (ps5-linux-patches.rev) and kernel/patches (in the order
+# of patches/series) applied, the patches' .config its .config; beside it <dir>/patches and <dir>/ps5-linux-image
+# (the kernel-builder, at ps5-linux-image.rev, whose build_image.sh must name the same patches). A tag that no longer
+# names the commit beside it fails. PATCHES_REF=<ref>: other patches for the same Linux. UPSTREAM_REF,
+# UPSTREAM_REPO, PATCHES_REPO, LINUX_REPO. The kernels are for PS5 media only: ps5-efi-subarch.patch takes any AMD
+# CPU of family 17h, model 46h to 48h or 4dh, for a PS5.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -50,8 +51,19 @@ want="v$(sed -nE 's/^# Linux\/[^ ]+ ([0-9]+\.[0-9]+(\.[0-9]+)?) .*/\1/p' "$W/pat
 
 echo "=== linux $LINUX_TAG ==="
 clone_rev "$LINUX_REPO" "$HERE/linux.rev" "$W/linux"
-for p in "$W"/patches/*.patch "$HERE"/patches/*.patch; do
-    echo "applying $(basename "$p")"
-    git -C "$W/linux" apply --exclude=Makefile "$p"
+for p in "$HERE"/patches/*.patch; do
+    grep -qxF "$(basename "$p")" "$HERE/patches/series" || { echo "$p is not in patches/series" >&2; exit 1; }
 done
+# As build_image.sh: the top Makefile, with Linux's version, stays the tag's.
+apply() {
+    echo "applying $(basename "$1")"
+    git -C "$W/linux" apply --exclude=Makefile "$1"
+}
+for p in "$W"/patches/*.patch; do
+    apply "$p"
+done
+while read -r p; do
+    case $p in '' | '#'*) continue ;; esac
+    apply "$HERE/patches/$p"
+done < "$HERE/patches/series"
 cp "$W/patches/.config" "$W/linux/.config"
