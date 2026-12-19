@@ -277,6 +277,55 @@ fn usb() {
     assert_eq!(blkid(&w, "LABEL", &root), "ps5root");
 }
 
+/// `auto` with target=m2 on an SSD PS5 OS formatted, without Linux: erased after the countdown, PS5 OS's own sectors
+/// kept, installed. With Linux on it then, it is not erased again.
+#[test]
+#[ignore = "needs root"]
+fn m2_erased_by_auto() {
+    let w = Work::new("ps5-install-m2-auto");
+    let p = |rel: &str| w.p(rel);
+    // A method that installs into a file of its own: the root.img the installer names is not in its chroot.
+    let method = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 3; exit 0; }\necho \"method: $*\"\n\
+                  mke2fs -q -F -t ext4 -d /tree /root.img 16M && mkdir -p /target /run/psboot-install &&\n\
+                  mount /root.img /target && echo /target > /run/psboot-install/tree\n";
+    fs::create_dir_all(p("tree")).unwrap();
+    fs::write(p("tree/data"), "installed\n").unwrap();
+    let rt = standin::runtime(&w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"));
+    let reg = Registry::start(rt, None);
+    sized(&p("ssd.img"), 8 << 30);
+    let (head, tail) = (random(32 * MIB), random(PS5_TAIL as usize * 512));
+    write_at(&p("ssd.img"), 0, &head);
+    write_at(&p("ssd.img"), (8 << 30) - tail.len() as u64, &tail);
+    sized(&p("root.img"), 64 << 20);
+    let root = p("root.img").to_string_lossy().into_owned();
+    let image = "ghcr.io/test/ps5-test:latest";
+    fs::write(p("install.conf"), format!("image={image}\ntarget=m2\nruntime={RUNTIME}\n")).unwrap();
+    let env = [
+        ("PSBOOT_REGISTRY", reg.url.as_str()),
+        ("PSBOOT_INSTALL_CONF", "install.conf"),
+        ("PSBOOT_INSTALL_NET", "lo"),
+        ("PSBOOT_INSTALL_DISK", "ssd.img"),
+        ("PSBOOT_INSTALL_PART", root.as_str()),
+        ("PSBOOT_INSTALL_EFI", "none"),
+    ];
+    let (ok, out) = output(BIN, &w, &env, &["auto", "LABEL=ps5root-m2"]);
+    assert!(ok, "{out}");
+    assert!(out.contains(&format!("It will be ERASED for {image}")), "{out}");
+    for left in [30, 25, 20, 15, 10, 5] {
+        assert!(out.contains(&format!("erasing in {left} s;")), "{out}");
+    }
+    eprintln!("partition 1: {:?}", check_gpt(&p("ssd.img")));
+    let ssd = File::open(p("ssd.img")).unwrap();
+    let (mut h, mut t) = (vec![0; head.len()], vec![0; tail.len()]);
+    ssd.read_exact_at(&mut h, 0).unwrap();
+    ssd.read_exact_at(&mut t, (8 << 30) - tail.len() as u64).unwrap();
+    assert!(h == head && t == tail, "PS5 OS's sectors kept");
+
+    eprintln!("=== Linux on it now: not erased again ===");
+    let (ok, out) = output(BIN, &w, &env, &["auto", "LABEL=ps5root-m2"]);
+    assert!(!ok && out.contains("has a Linux partition") && !out.contains("ERASED"), "{out}");
+}
+
 #[test]
 fn pinned_image() {
     let w = Work::new("ps5-install-pinned");
