@@ -47,5 +47,6 @@ mod tests {
     #[test]
     fn the_payloads_names() {
         assert_eq!(arg(ROLLBACK), ps5_platform::arg::ROLLBACK);
+        assert_eq!(arg(STARTED_FROM), ps5_platform::arg::STARTED_FROM);
     }
 }

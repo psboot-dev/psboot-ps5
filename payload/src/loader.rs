@@ -194,6 +194,8 @@ pub fn start(once: &str, source: Source) -> Result<(), String> {
         (Source::DataDir, _) | (_, None) => (data_dir(), true),
         (_, Some(d)) => (d, false),
     };
+    // Stage-1 cannot tell a start from /data by itself.
+    let once = &if from_data_dir { ps5_platform::arg::from_data_dir(once) } else { once.to_string() };
     if !once.is_empty() {
         log(&format!("for this start: {once}"));
     }
