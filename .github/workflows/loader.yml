@@ -219,9 +219,13 @@ jobs:
 
       - name: Page
         if: steps.v.outputs.skip != 'true'
+        env:
+          SITE: ${{ steps.v.outputs.site }}
+          CATALOG: ${{ vars.CATALOG }}
         run: |
-          # The site's page: how to get started.
-          cp self/web/index.html site/index.html
+          # The site's page: how to get started, with this repository's site, its source and its image list.
+          sed -e "s|@SITE@|$SITE|g" -e "s|@REPOSITORY@|$GITHUB_REPOSITORY|g" -e "s|@CATALOG@|$CATALOG|g" \
+            -e "s|@IMAGES@|${CATALOG%/*}|g" self/web/index.html > site/index.html
           cp self/payload/icon.png site/icon.png
           cp self/web/psboot-log.woff2 site/
 

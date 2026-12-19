@@ -1,9 +1,10 @@
 //! The page and its JSON API.
-use crate::config::{DRIVES_KEPT, MAX_BODY, STACK, WRONG_TOKEN_WAIT};
+use crate::config::{DATA_DIR, DRIVES_KEPT, MAX_BODY, STACK, WRONG_TOKEN_WAIT};
 use crate::method::{self, InstallMethod};
 use crate::{Job, SSID, STATE, VERSION, data_dir_boot, disk, images, local_ip, log, port, settings, toast, uptime};
 use ps5_platform::cmdline;
-use psboot_images::settings as conf;
+use ps5_platform::root::M2_ROOT;
+use psboot_images::settings::{self as conf, Backend, EXT4, FILESYSTEMS};
 use psboot_registry::CANCEL;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -329,7 +330,13 @@ fn status(from_ps5: bool) -> Value {
         "data_dir_files": data,
         "data_dir_boot": data_dir_boot::has_boot_files(&data_dir),
         "data_dir": data_dir_str,
+        "default_data_dir": DATA_DIR,
         "default_cmdline": ps5_platform::DEFAULT_CMDLINE,
+        "default_label": M2_ROOT,
+        "filesystems": FILESYSTEMS.map(|f| f.name),
+        "default_filesystem": EXT4.name,
+        "backends": Backend::ALL.map(Backend::name),
+        "default_backend": Backend::default().name(),
         "installer": data_dir_boot::has_installer(&data_dir),
         "boot_replaced": data_dir_boot::replaced(),
         "install": {
@@ -412,5 +419,21 @@ mod tests {
         assert!(matches!(check_token(token(), from(3)), Auth::Ok));
         std::thread::sleep(WRONG_TOKEN_WAIT);
         assert!(matches!(check_token(token(), from(2)), Auth::Ok));
+    }
+
+    /// The pages' words for what the installer does, as ps5-install does it.
+    #[test]
+    fn the_pages_say_what_the_installer_does() {
+        let (page, site) = (include_str!("index.html"), include_str!("../../web/index.html"));
+        let m2 = include_str!("../../crates/ps5-install/src/m2.rs");
+        let usb = include_str!("../../crates/ps5-install/src/usb.rs");
+        let delay =
+            m2.split_once("const ERASE_DELAY: Duration = Duration::from_secs(").and_then(|(_, r)| r.split_once(')'));
+        let secs = delay.unwrap().0;
+        assert!(
+            page.contains(&format!("after a {secs} s countdown")) && site.contains(&format!("after a {secs} second"))
+        );
+        assert!(usb.contains(r#"pub const DATA: &str = "psbootdata";"#) && page.contains("named psbootdata"));
+        assert!(m2.contains("const ESP_SECTORS: u64 = 2048 * 1024;") && page.contains("a 1 GiB one"));
     }
 }
