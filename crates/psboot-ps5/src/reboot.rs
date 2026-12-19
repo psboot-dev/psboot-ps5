@@ -30,21 +30,22 @@ fn shipped(root: &Path) -> Option<(PathBuf, PathBuf)> {
     (efi.is_file() && shim.is_file()).then_some((shim, efi))
 }
 
-/// The uboot-shim and psboot.efi of the deployment the next boot starts: the staged or queued rollback one's, else
-/// the running one's. The returned Next keeps a composefs one mounted.
+/// The deployment the next boot starts, the staged or queued rollback one, and the uboot-shim and psboot.efi it
+/// ships, else the running one's. The returned Next keeps a composefs one mounted.
 fn next_boot() -> (Option<(PathBuf, PathBuf)>, Option<next::Next>) {
-    let running = || shipped(Path::new("/"));
-    let Some(n) = next::find(Path::new("/run/psboot-ps5-next/next")) else { return (running(), None) };
-    match shipped(&n.root) {
-        Some(files) => {
-            log!("the next deployment's psboot: {}", n.root.display());
-            (Some(files), Some(n))
-        }
-        None => {
-            log!("{}: no psboot; the running one's", n.root.display());
-            (running(), None)
-        }
+    let n = next::find(Path::new("/run/psboot-ps5-next/next"));
+    (next_files(n.as_ref().map(|n| n.root.as_path()), Path::new("/")), n)
+}
+
+/// The psboot that deployment `next` ships, else the one of the running root `running`.
+fn next_files(next: Option<&Path>, running: &Path) -> Option<(PathBuf, PathBuf)> {
+    let files = next.and_then(shipped);
+    match (next, &files) {
+        (Some(n), Some(_)) => log!("the next deployment's psboot: {}", n.display()),
+        (Some(n), None) => log!("{}: no psboot; the running one's", n.display()),
+        (None, _) => {}
     }
+    files.or_else(|| shipped(running))
 }
 
 /// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
@@ -248,6 +249,25 @@ mod tests {
         assert_eq!(plan("fat", None, "", root, "", false), None, "no psboot shipped");
         let menu = format!("{fat_args} psboot.menu={}", u64::MAX);
         assert_eq!(plan("fat", Some(with_txt), "", "", "menu=3", true), load("fat", &menu), "a key held");
+    }
+
+    #[test]
+    fn next_deployments_psboot() {
+        let d = std::env::temp_dir().join(format!("psboot-ps5-next-{}", std::process::id()));
+        let (next, running, bare) = (d.join("next"), d.join("running"), d.join("bare"));
+        for r in [&next, &running] {
+            let efi = r.join(PSBOOT_EFI);
+            fs::create_dir_all(efi.parent().unwrap()).unwrap();
+            fs::write(&efi, "").unwrap();
+            fs::write(efi.with_file_name(ps5_platform::UBOOT_SHIM), "").unwrap();
+        }
+        fs::create_dir_all(&bare).unwrap();
+        let of = |r: &Path| shipped(r).unwrap();
+        assert_eq!(next_files(Some(&next), &running), Some(of(&next)));
+        assert_eq!(next_files(Some(&bare), &running), Some(of(&running)), "a next deployment without psboot");
+        assert_eq!(next_files(None, &running), Some(of(&running)));
+        assert_eq!(next_files(Some(&bare), &bare), None);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
