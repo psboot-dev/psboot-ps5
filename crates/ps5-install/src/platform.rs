@@ -16,6 +16,17 @@ pub struct Ps5;
 
 pub static PS5: Ps5 = Ps5;
 
+/// The platform kernel's bundle (README) for an image without a PS5 kernel: the one this repository's CI pushes from
+/// main.
+pub fn kernel_bundle() -> String {
+    bundle_of(env!("CARGO_PKG_REPOSITORY"))
+}
+
+fn bundle_of(repository: &str) -> String {
+    let owner = repository.trim_end_matches('/').rsplit('/').nth(1).unwrap_or_default();
+    format!("ghcr.io/{}/psboot-ps5-platform:latest", owner.to_lowercase())
+}
+
 static NAMES: Names = Names {
     list: "ps5",
     command: "ps5-install",
@@ -85,12 +96,25 @@ impl Platform for Ps5 {
     fn step(&self, step: &[String]) -> Res {
         method::step(step)
     }
+
+    fn kernel_bundle(&self) -> Option<String> {
+        Some(kernel_bundle())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ps5_platform::root::{M2_ROOT, USB_ROOT};
+
+    #[test]
+    fn the_bundle_is_the_repositorys_owners() {
+        assert_eq!(
+            bundle_of("https://github.com/psboot-dev/psboot-ps5"),
+            "ghcr.io/psboot-dev/psboot-ps5-platform:latest"
+        );
+        assert_eq!(bundle_of("https://github.com/Someone/psboot-ps5/"), "ghcr.io/someone/psboot-ps5-platform:latest");
+    }
 
     #[test]
     fn the_target_is_named() {

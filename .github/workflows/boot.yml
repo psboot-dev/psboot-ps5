@@ -168,8 +168,7 @@ jobs:
           sudo podman pull -q "$OS_KERNEL"
           sudo mkdir -p work/os
           sudo cp -a "$(sudo podman image mount "$OS_KERNEL")/lib" work/os/
-          sudo env PS5_INSTALL=out/ps5-install bash kernel/platform-bundle.sh work/os/lib/modules out/platform \
-            work/os/lib/firmware
+          sudo env PS5_INSTALL=out/ps5-install bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware
       - name: psboot-ps5's unit tests, for the test tag
         run: |
           tests="$(cargo test --quiet --locked -p psboot-ps5 --no-run --message-format=json |
@@ -203,8 +202,8 @@ jobs:
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
             sudo podman artifact push "$image:test-$t"
-            # The platform kernel's bundle, which ps5-install platform takes (latest by default).
-            (cd platform && sudo podman artifact add "$image-platform:$t" vmlinuz platform.img cmdline release &&
+            # The platform kernel's bundle, which ps5-install kernel takes (latest by default).
+            (cd platform && sudo podman artifact add "$image-platform:$t" vmlinuz bundle.img cmdline release native &&
               sudo podman artifact push "$image-platform:$t")
           done
       - name: Stage-1 with a stub kexec

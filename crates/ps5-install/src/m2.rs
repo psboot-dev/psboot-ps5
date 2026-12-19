@@ -402,7 +402,6 @@ impl Target for M2 {
 
     /// The FAT's, and the M.2 SSD's ESP's unless the root is a partition config names.
     fn boot_files(&mut self, dir: &Path, root: &Root) -> Res {
-        crate::kernel::for_install(dir)?;
         if let Fat::Mounted(efi) | Fat::Dir(efi) = &self.fat {
             self.line = fat_files(efi, dir, root)?;
         }

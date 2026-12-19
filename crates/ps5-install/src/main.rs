@@ -1,6 +1,6 @@
 //! ps5-install: the M.2 SSD's partitions and an install onto them, and stage-1's installer (`auto`).
+use ps5_install::m2;
 use ps5_install::platform::PS5;
-use ps5_install::{kernel, m2};
 use ps5_platform::gpt::ps5_table;
 use ps5_platform::root::M2_ROOT;
 use psboot_install::platform::{self, Platform, names};
@@ -24,7 +24,7 @@ Usage:
                                  store IMAGE and the installer runtime, by the catalog's digests, in the image
                                  store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the directory
                                  one is mounted on, for an install without the network
-  ps5-install platform [ROOT]    the platform kernel, which an image without a PS5 kernel boots, into the /var of
+  ps5-install kernel [ROOT]      the platform kernel, which an image without a PS5 kernel boots, into the /var of
                                  ROOT (an install's root, mounted), else of this system; nothing when it is current
 
 Options:
@@ -169,7 +169,9 @@ fn main() {
             None => usage_error("store needs --to DRIVE"),
         },
         // Writes where its user may.
-        ["platform", ref root @ ..] if root.len() < 2 => kernel::command(root.first().copied()),
+        ["kernel", ref root @ ..] if root.len() < 2 => {
+            psboot_install::kernel::command(root.first().copied(), Some(&ps5_install::platform::kernel_bundle()))
+        }
         _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
         ["init"] => m2::init(yes),
         ["install", ref image @ ..] if image.len() < 2 => {

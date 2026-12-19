@@ -17,7 +17,6 @@ mod firmware;
 mod installer;
 #[cfg(feature = "display-debug")]
 mod modeset;
-mod platform;
 mod reboot;
 #[cfg(feature = "display-debug")]
 mod regdump;
@@ -98,7 +97,7 @@ fn main() {
     let mut plugins: Vec<&'static dyn Plugin> = vec![];
     #[cfg(feature = "display-debug")]
     plugins.push(&display_debug::DisplayDebug);
-    plugins.extend([&boot_logs::BootLogs as &dyn Plugin, &PS5, &installer::Installer, &platform::Platform]);
+    plugins.extend([&boot_logs::BootLogs as &dyn Plugin, &PS5, &installer::Installer]);
     plugins.push(&firmware::Handed);
     plugins.extend(psboot::builtin());
     let _ = PLUGINS.set(plugins.clone());
