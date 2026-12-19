@@ -38,6 +38,7 @@ jobs:
         id: key
         env:
           PR: ${{ github.event.number }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           key="$(find kernel -type f | sort | xargs cat | sha256sum | cut -c1-12)"
@@ -56,7 +57,12 @@ jobs:
             fi
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          if have "$ref"; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
+          if have "$ref"; then
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FORK" = true ]; then
+            echo "::error::a pull request from a fork cannot push $ref, which the boot job takes: its kernel/ changes run from a branch of this repository"
+            exit 1
+          fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.key.outputs.have != 'true'
         with:
@@ -91,6 +97,7 @@ jobs:
         id: key
         env:
           PR: ${{ github.event.number }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           key="$(find kernel/source.sh kernel/*.rev kernel/patches kernel/os.config kernel/build.sh -type f | sort |
@@ -108,7 +115,12 @@ jobs:
             fi
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          if have "$ref"; then echo "have=true" >> "$GITHUB_OUTPUT"; fi
+          if have "$ref"; then
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FORK" = true ]; then
+            echo "::error::a pull request from a fork cannot push $ref, which the boot job takes: its kernel/ changes run from a branch of this repository"
+            exit 1
+          fi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.key.outputs.have != 'true'
         with:
@@ -171,6 +183,7 @@ jobs:
           sudo env PS5_INSTALL=out/ps5-install bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware
       - name: psboot-ps5's unit tests, for the test tag
         run: |
+          rustup toolchain install
           tests="$(cargo test --quiet --locked -p psboot-ps5 --no-run --message-format=json |
             jq -r 'select(.profile.test and .executable != null and .target.name == "psboot-ps5") | .executable')"
           sudo install -m 0755 "$tests" out/test/psboot-ps5-tests
