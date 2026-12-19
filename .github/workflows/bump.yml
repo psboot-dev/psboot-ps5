@@ -33,7 +33,8 @@ jobs:
       - name: Lock files at psboot's main
         id: lock
         run: |
-          old="$(grep -om1 '/psboot#[0-9a-f]\{40\}' Cargo.lock | cut -d'#' -f2)"
+          old="$(stage1/psboot-rev.sh Cargo.lock)"
+          old="${old#* }"
           # On its own line: a failed ls-remote fails the job, with no empty pin made of it.
           refs="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot" refs/heads/main)"
           new="${refs%%[[:space:]]*}"
