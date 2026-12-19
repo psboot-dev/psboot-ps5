@@ -7,7 +7,7 @@ use psboot::disk::{mount_at, umount};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 const FAT: &CStr = c"/fat";
 
@@ -28,7 +28,11 @@ pub fn mount_with_boot_files(dev: &Path, at: &CStr) -> Option<&'static str> {
 
 /// The first FAT with the boot files that `with` takes, mounted on /fat: its node, and their folder on it.
 fn mount_fat(with: impl Fn(&Path) -> bool) -> Option<(PathBuf, &'static str)> {
-    Sysfs.devices().into_iter().filter(|d| with(d)).find_map(|d| Some((d.clone(), mount_with_boot_files(&d, FAT)?)))
+    mount_fat_in(Sysfs.devices(), with)
+}
+
+fn mount_fat_in(devices: Vec<PathBuf>, with: impl Fn(&Path) -> bool) -> Option<(PathBuf, &'static str)> {
+    devices.into_iter().filter(|d| with(d)).find_map(|d| Some((d.clone(), mount_with_boot_files(&d, FAT)?)))
 }
 
 /// `text` as `name` next to the boot files.
@@ -45,8 +49,18 @@ pub fn write(name: &str, text: &str) {
 /// psboot's directory: `psboot` where the boot files' layout starts, the top of the FAT or their folder.
 pub fn home() -> Option<(PathBuf, PathBuf)> {
     static HOME: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    // The devices when none had the boot files: they are not mounted again until a device comes or goes.
+    static MISSED: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
     if HOME.get().is_none() {
-        let (dev, dir) = mount_fat(|_| true)?;
+        let devices = Sysfs.devices();
+        let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+        if *missed == devices {
+            return None;
+        }
+        let Some((dev, dir)) = mount_fat_in(devices.clone(), |_| true) else {
+            *missed = devices;
+            return None;
+        };
         umount(FAT);
         let _ = HOME.set((dev, Path::new(dir).join("psboot")));
     }
