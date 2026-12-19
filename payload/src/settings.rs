@@ -222,9 +222,9 @@ mod tests {
 
     #[test]
     fn values_keep_their_spaces() {
-        let conf = lines("  image=a \r\n# x\n\nwifi_ssid= my net \nwifi_psk=pass word  \nnoise\n");
-        assert_eq!(conf, "image=a\nwifi_ssid= my net \nwifi_psk=pass word  \n");
+        let conf = lines("  image=a \r\n# x\n\nwifi_ssid= my net \nlabel=my root  \nnoise\n");
+        assert_eq!(conf, "image=a\nwifi_ssid= my net \nlabel=my root\n");
         assert_eq!(conf::get(&conf, "wifi_ssid"), Some(" my net "));
-        assert_eq!(conf::get(&conf, "wifi_psk"), Some("pass word  "));
+        assert_eq!(conf::get(&conf, "label"), Some("my root"), "only a Wi-Fi name keeps its spaces");
     }
 }

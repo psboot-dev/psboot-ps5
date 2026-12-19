@@ -17,9 +17,9 @@ pub trait InstallMethod: DeserializeOwned + Default + Send + 'static {
     fn run(self) -> Result<(), String>;
 }
 
-/// An image from ghcr.io on a USB drive, by the installer in Linux ([`disk::reinstall`]): on the root of the USB drive
-/// that has one, at the next start; or, with `drive`, on that USB drive, which has none, erased and partitioned,
-/// Linux started now.
+/// An image from the registry on a USB drive, by the installer in Linux ([`disk::reinstall`]): on the root of the USB
+/// drive that has one, at the next start; or, with `drive`, on that USB drive, which has none, erased and
+/// partitioned, Linux started now.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Reinstall {
@@ -48,7 +48,7 @@ impl InstallMethod for Reinstall {
     }
 }
 
-/// Boot files in /data: the M.2 SSD's installer, or the kernel and stage-1 that keep the Linux on it.
+/// Boot files in /data: the M.2 SSD's installer, or U-Boot and the UKI that keep the Linux on it.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct DataDirBoot {
