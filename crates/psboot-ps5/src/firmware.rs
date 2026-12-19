@@ -21,6 +21,9 @@ const ROOT_C: &std::ffi::CStr = c"/run/psboot-ps5-root";
 const ROOT: &str = crate::text(ROOT_C);
 /// The handed pairings, which the image's ps5-bt-sync-stage1.service imports into BlueZ.
 pub const KEPT_PAIRINGS: &str = "lib/psboot-ps5/ps5-bt-sync.json";
+/// Made in /var by psboot-ps5's image (rootfs/usr/lib/tmpfiles.d/psboot-ps5.conf), which has the units that read
+/// what stage-1 keeps: a composefs install's /var without it is not written.
+const IMAGE_MARK: &str = "lib/psboot-ps5/stage1-keeps";
 /// An older stage-1's copy of the handed connection.json, with the Wi-Fi passphrases.
 const OLD_CONNECTION: &str = "lib/psboot-ps5/connection.json";
 
@@ -40,8 +43,9 @@ fn find_var(options: &[String]) -> Option<PathBuf> {
     })
 }
 
-/// On the root `top`, else composefs' on the one `root` mounts. Only an ostree deployment, which `ostree=` names,
-/// has stage-1; composefs' is in an EROFS image, not looked into.
+/// On the root `top`, else composefs' on the one `root` mounts; only psboot-ps5's image's. An ostree deployment,
+/// which `ostree=` names, has stage-1 in its tree; composefs' tree is in an EROFS image, not looked into, so its /var
+/// has [`IMAGE_MARK`].
 fn var_on(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     let var = psboot_bootc_layout::var(options)?;
     let args: Vec<&str> = options.iter().map(String::as_str).collect();
@@ -49,7 +53,7 @@ fn var_on(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>
         let ours = top.join(tree.trim_start_matches('/')).join(PSBOOT_EFI).is_file();
         return Some(top.join(var)).filter(|v| ours && v.is_dir());
     }
-    let there = |r: &Path| Some(r.join(&var)).filter(|v| v.is_dir());
+    let there = |r: &Path| Some(r.join(&var)).filter(|v| v.join(IMAGE_MARK).is_file());
     there(top).or_else(|| there(&root()?))
 }
 
@@ -269,8 +273,9 @@ mod tests {
         let efi = ostree.join("ostree/boot.1/default/ab/0").join(PSBOOT_EFI);
         fs::create_dir_all(efi.parent().unwrap()).unwrap();
         fs::write(efi, "").unwrap();
-        fs::create_dir_all(cfs.join("state/os/default/var")).unwrap();
-        fs::create_dir_all(other.join("state/os/default/var")).unwrap();
+        fs::create_dir_all(cfs.join("state/os/default/var/lib/psboot-ps5")).unwrap();
+        fs::write(cfs.join("state/os/default/var").join(IMAGE_MARK), "").unwrap();
+        fs::create_dir_all(other.join("state/os/default/var/lib/psboot-ps5")).unwrap();
         let cases = [
             "root=x ostree=/ostree/boot.1/default/ab/0 rw",
             "ostree=/ostree/boot.1/fedora/cd/0",
@@ -284,26 +289,30 @@ mod tests {
         ];
         let mut found = vec![];
         for (name, top) in [("ostree", &ostree), ("cfs", &cfs), ("none", &other.join("none"))] {
-            for root in [Some(other.clone()), None] {
+            for (with, root) in [("other", Some(other.clone())), ("cfs", Some(cfs.clone())), ("-", None)] {
                 for (i, c) in cases.iter().enumerate() {
                     let o: Vec<String> = c.split_whitespace().map(String::from).collect();
-                    found.extend(var_on(top, &o, || root.clone()).map(|v| (name, root.is_some(), i, v)));
+                    found.extend(var_on(top, &o, || root.clone()).map(|v| (name, with, i, v)));
                 }
             }
         }
         let ours = ostree.join("ostree/deploy/default/var");
         let state = |r: &Path| r.join("state/os/default/var");
+        // Not other's: its /var has no IMAGE_MARK.
         let want = [
-            ("ostree", true, 0, ours.clone()),
-            ("ostree", true, 5, state(&other)),
-            ("ostree", true, 6, state(&other)),
-            ("ostree", false, 0, ours),
-            ("cfs", true, 5, state(&cfs)),
-            ("cfs", true, 6, state(&cfs)),
-            ("cfs", false, 5, state(&cfs)),
-            ("cfs", false, 6, state(&cfs)),
-            ("none", true, 5, state(&other)),
-            ("none", true, 6, state(&other)),
+            ("ostree", "other", 0, ours.clone()),
+            ("ostree", "cfs", 0, ours.clone()),
+            ("ostree", "cfs", 5, state(&cfs)),
+            ("ostree", "cfs", 6, state(&cfs)),
+            ("ostree", "-", 0, ours),
+            ("cfs", "other", 5, state(&cfs)),
+            ("cfs", "other", 6, state(&cfs)),
+            ("cfs", "cfs", 5, state(&cfs)),
+            ("cfs", "cfs", 6, state(&cfs)),
+            ("cfs", "-", 5, state(&cfs)),
+            ("cfs", "-", 6, state(&cfs)),
+            ("none", "cfs", 5, state(&cfs)),
+            ("none", "cfs", 6, state(&cfs)),
         ];
         assert_eq!(found, want);
         fs::remove_dir_all(&t).unwrap();
