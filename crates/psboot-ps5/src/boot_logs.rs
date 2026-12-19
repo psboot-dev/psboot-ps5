@@ -17,8 +17,8 @@ const DMESG_KEPT: &str = "dmesg.txt";
 /// The most of the kernel's log kept, its end: more than its ring buffer holds.
 const DMESG_MAX: usize = 256 << 10;
 /// Where the FAT is mounted to keep them.
-const AT: &str = "/run/psboot-ps5-logs";
 const AT_C: &CStr = c"/run/psboot-ps5-logs";
+const AT: &str = crate::text(AT_C);
 const FLAGS: libc::c_ulong = libc::MS_NODEV | libc::MS_NOSUID | libc::MS_NOEXEC;
 
 /// This kernel's log as dmesg prints it, from /dev/kmsg ("<prio>,<seq>,<usec>,<flags>;<text>").

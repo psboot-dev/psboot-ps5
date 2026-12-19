@@ -5,7 +5,7 @@
 //! `cargo test -- --include-ignored`.
 
 use ps5_platform::DEFAULT_CMDLINE;
-use ps5_platform::gpt::{self, crc32, le};
+use ps5_platform::gpt::{self, PS5_HEADER_LBA, PS5_MBR_LBA, PS5_TAIL, crc32, le};
 use standin::*;
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
@@ -13,7 +13,6 @@ use std::path::Path;
 use std::process::Command;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
-const PS5_TAIL: u64 = 34224;
 
 fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> bool {
     let out = Command::new(BIN).args(args).envs(env.iter().copied()).current_dir(&w.0).output().unwrap();
@@ -30,9 +29,9 @@ fn check_gpt(img: &Path) -> (u64, u64) {
         v
     };
     let last = f.metadata().unwrap().len() / 512 - 1 - PS5_TAIL;
-    let mbr = lba(65536, 1);
+    let mbr = lba(PS5_MBR_LBA, 1);
     assert_eq!(&mbr[510..512], b"\x55\xaa");
-    assert_eq!((mbr[446 + 4], le(&mbr, 446 + 8, 4)), (0xEE, 65537));
+    assert_eq!((mbr[446 + 4], le(&mbr, 446 + 8, 4)), (0xEE, PS5_HEADER_LBA));
     let header = |n: u64| {
         let h = lba(n, 1);
         assert_eq!((&h[..8], le(&h, 12, 4)), (&b"EFI PART"[..], 92));
@@ -70,7 +69,7 @@ fn check_gpt(img: &Path) -> (u64, u64) {
     assert!(s2 == e + 1 && e2 - s2 + 1 == 2048 * 1024 && (e2 + 1) % 2048 == 0 && e2 <= lastu && lastu - e2 < 2048);
     assert!(entries[256..].iter().all(|&b| b == 0));
     // What stage-1's PS5 plugin reads.
-    assert_eq!(gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).map(|t| t.len()), Some(2));
+    assert_eq!(gpt::read_at(&f, PS5_HEADER_LBA, 512).map(|t| t.len()), Some(2));
     (s, e)
 }
 

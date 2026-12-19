@@ -12,11 +12,13 @@ use psboot::disk::{remount_ro_at, remount_rw_at, umount};
 use psboot::{Boot, Plugin, bls, log};
 use psboot_core::cpio::{DIR, Entry, FILE};
 use std::cell::Cell;
+use std::ffi::CStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const MOUNT: &str = "/run/psboot-ps5-esp";
+const MOUNT_C: &CStr = c"/run/psboot-ps5-esp";
+const MOUNT: &str = crate::text(MOUNT_C);
 const WORK: &str = "/run/psboot-ps5-trampoline";
 /// On the command line of the psboot started so.
 pub const CHAINED: &str = "psboot.ps5.chained";
@@ -32,9 +34,9 @@ pub fn boot(b: &Boot, plugins: &[&'static dyn Plugin]) {
     if fat::started_from().as_deref() == Some(&*esp) {
         return;
     }
-    let Some(dir) = fat::mount_with_boot_files(&esp, MOUNT) else { return };
+    let Some(dir) = fat::mount_with_boot_files(&esp, MOUNT_C) else { return };
     let staged = stage(b, &Path::new(MOUNT).join(dir));
-    umount(c"/run/psboot-ps5-esp");
+    umount(MOUNT_C);
     let (shim, initrd, args) = match staged {
         Some(Ok(s)) => s,
         Some(Err(e)) => return gone(format!("{}: its psboot not staged ({e}): booting {} here", esp.display(), b.id)),

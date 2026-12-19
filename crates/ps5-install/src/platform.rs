@@ -4,7 +4,7 @@ use crate::m2::{Fat, M2};
 use crate::method;
 use crate::usb::Usb;
 use ps5_platform::conf;
-use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME};
+use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME, is_m2};
 use psboot_images::settings::{self, get};
 use psboot_install::Res;
 use psboot_install::platform::{Drive, Names, Platform};
@@ -78,7 +78,7 @@ impl Platform for Ps5 {
     }
 
     fn installs_to(&self, disk: &str) -> Option<&'static str> {
-        disk.starts_with("nvme").then_some("the M.2 SSD")
+        is_m2(disk).then_some("the M.2 SSD")
     }
 
     /// The first Wi-Fi network the loader handed over in memory: the one PS5 OS uses.

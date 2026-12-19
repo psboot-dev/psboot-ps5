@@ -1,6 +1,6 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
-use crate::{set_root_arg, shipped_boot_files};
-use ps5_platform::gpt::{self, Entry, Layout};
+use crate::{DEVICE_WAIT, set_root_arg, shipped_boot_files};
+use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL};
 use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT};
 use ps5_platform::{boot_files, cmdline, is_ps5};
 use psboot_install::auto::cancel_point;
@@ -19,19 +19,16 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::Duration;
 
-/// ps5-linux-tools' m2_init layout: PS5 OS keeps the first 32 MiB and the last 34224 sectors.
-const MBR_LBA: u64 = 65536;
-const TAIL: u64 = 34224;
 const ENTRIES: u32 = 32;
 const ENTRY_SECTORS: u64 = ENTRIES as u64 * 128 / 512;
 /// The ESP after the root: psboot's boot files, and the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
+/// The least room for the root.
+const ROOT_MIN_SECTORS: u64 = 4 * 2048 * 1024;
 const PS5_DISK: &str = "/dev/nvme0n1";
 /// How long `auto` waits before it erases the SSD for its first install, and how often it says so.
 const ERASE_DELAY: Duration = Duration::from_secs(30);
 const ERASE_NOTICE: Duration = Duration::from_secs(5);
-/// How long a disk or partition takes to show up.
-const DEVICE_WAIT: u32 = 10;
 
 /// Where the boot files go after an M.2 SSD install.
 #[derive(Clone)]
@@ -80,10 +77,10 @@ pub fn open_disk(write: bool) -> Res<(Dev, u64)> {
         return Err(format!("{path} does not have 512-byte sectors"));
     }
     let sectors = d.size / 512;
-    if sectors < MBR_LBA + 4 * 2048 * 1024 + TAIL + 2 {
+    if sectors < PS5_MBR_LBA + ROOT_MIN_SECTORS + PS5_TAIL + 2 {
         return Err(format!("{path} is too small"));
     }
-    Ok((d, sectors - 1 - TAIL))
+    Ok((d, sectors - 1 - PS5_TAIL))
 }
 
 fn zeros(f: &File, off: u64, len: u64) -> Res<bool> {
@@ -108,7 +105,7 @@ pub fn guid() -> Res<String> {
 
 /// Where init puts the root and the ESP after it: first, last LBA of the root, last of the ESP.
 pub fn layout(last_lba: u64) -> (u64, u64, u64) {
-    let first = MBR_LBA + 1 + ENTRY_SECTORS + 1;
+    let first = PS5_MBR_LBA + 1 + ENTRY_SECTORS + 1;
     let last = last_lba - ENTRY_SECTORS - 1;
     let start = first.div_ceil(2048) * 2048;
     let esp_end = (last + 1) / 2048 * 2048 - 1;
@@ -119,9 +116,9 @@ pub fn layout(last_lba: u64) -> (u64, u64, u64) {
 /// 32 entries, the backup at last_lba.
 fn table(last_lba: u64, disk_guid: &str) -> Layout {
     Layout {
-        first_usable: MBR_LBA + 2 + ENTRY_SECTORS,
+        first_usable: PS5_MBR_LBA + 2 + ENTRY_SECTORS,
         last_usable: last_lba - ENTRY_SECTORS - 1,
-        ..Layout::new(512, MBR_LBA, last_lba, ENTRIES, disk_guid)
+        ..Layout::new(512, PS5_MBR_LBA, last_lba, ENTRIES, disk_guid)
     }
 }
 
@@ -150,7 +147,7 @@ fn init_ready(write: bool) -> Res<(Dev, u64)> {
     let path = disk_path()?;
     let (d, last_lba) = open_disk(write)?;
     // Never formatted by PS5 OS: it would ask to, erasing this.
-    if zeros(&d.f, 0, MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, TAIL * 512)? {
+    if zeros(&d.f, 0, PS5_MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, PS5_TAIL * 512)? {
         return Err(format!("{path} looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."));
     }
     Ok((d, last_lba))
@@ -161,7 +158,7 @@ fn init_ready(write: bool) -> Res<(Dev, u64)> {
 /// backup. An error when that cannot be told: the disk is not read, or a table on it fails its checks.
 fn root_in(f: &File, sectors: u64) -> Res<bool> {
     let mut failed = false;
-    for lba in [1, sectors.saturating_sub(1), gpt::PS5_HEADER_LBA, sectors.saturating_sub(1 + TAIL)] {
+    for lba in [1, sectors.saturating_sub(1), gpt::PS5_HEADER_LBA, sectors.saturating_sub(1 + PS5_TAIL)] {
         if lba == 0 || lba >= sectors {
             continue;
         }
@@ -207,7 +204,7 @@ fn init_as(yes: bool, first: bool) -> Res {
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
     log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
-    log(&format!("partition 2: LBA {}..{esp_end} (1 GiB), the ESP, named {M2_ESP}", end + 1));
+    log(&format!("partition 2: LBA {}..{esp_end} ({} GiB), the ESP, named {M2_ESP}", end + 1, ESP_SECTORS >> 21));
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
     let mut parts = vec![
         entry(1, gpt::ROOT_X86_64, guid()?, start, end, M2_ROOT),
@@ -437,7 +434,7 @@ mod tests {
         let img = std::env::temp_dir().join(format!("ps5-m2-table-{}.img", std::process::id()));
         let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
         f.set_len(8 << 30).unwrap();
-        let last = (8 << 30) / 512 - 1 - TAIL;
+        let last = (8 << 30) / 512 - 1 - PS5_TAIL;
         let (start, end, esp_end) = layout(last);
         assert_eq!((last, start, end, esp_end), (16742991, 67584, 14645247, 16742399));
         let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
@@ -447,7 +444,9 @@ mod tests {
             b
         };
         // The primary header, its entries, the backup's entries, its header.
-        let crcs = || [(MBR_LBA + 1, 1), (MBR_LBA + 2, 8), (last - 8, 8), (last, 1)].map(|(at, n)| crc32(&read(at, n)));
+        let crcs = || {
+            [(PS5_MBR_LBA + 1, 1), (PS5_MBR_LBA + 2, 8), (last - 8, 8), (last, 1)].map(|(at, n)| crc32(&read(at, n)))
+        };
         let both = [0x84fc987b, 0xad15532d, 0xad15532d, 0x161e787f];
 
         // init without the ESP, as older versions made it, then migrate's edit: as init makes it now.
@@ -464,12 +463,12 @@ mod tests {
         assert_eq!(gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).as_deref(), Some(&parts[..]));
         assert_eq!(gpt::read_at(&f, last, 512).as_deref(), Some(&parts[..]));
 
-        let mbr = read(MBR_LBA, 1);
+        let mbr = read(PS5_MBR_LBA, 1);
         assert!(mbr[..446].iter().chain(&mbr[462..510]).all(|&b| b == 0) && mbr[510..] == [0x55, 0xaa]);
         // Type 0xee from LBA 65537, 16677455 sectors; before: 0, 0, 0, 0, 0xee, 0, 0, 0 and the same LBAs.
         assert_eq!(mbr[446..462], [0, 0, 2, 0, 0xee, 0xff, 0xff, 0xff, 1, 0, 1, 0, 0x4f, 0x7a, 0xfe, 0]);
         // PS5 OS's first 32 MiB and its end are not written.
-        assert!(zeros(&f, 0, MBR_LBA * 512).unwrap() && zeros(&f, (last + 1) * 512, TAIL * 512).unwrap());
+        assert!(zeros(&f, 0, PS5_MBR_LBA * 512).unwrap() && zeros(&f, (last + 1) * 512, PS5_TAIL * 512).unwrap());
 
         // The root's attributes and GUID stay when the ESP is added.
         let marked = Entry { attrs: 1 << 63 | 1 << 2, ..alone };
@@ -479,10 +478,10 @@ mod tests {
         assert_eq!(now, [Entry { last_lba: end, ..marked }, parts[1].clone()]);
 
         // A table that fails its checks is not written again.
-        f.write_all_at(b"X", (MBR_LBA + 2) * 512 + 56).unwrap();
-        let broken = (crcs(), read(MBR_LBA, 1));
+        f.write_all_at(b"X", (PS5_MBR_LBA + 2) * 512 + 56).unwrap();
+        let broken = (crcs(), read(PS5_MBR_LBA, 1));
         assert!(add_esp(&f, last, g(3)).unwrap_err().contains("checks"));
-        assert!((crcs(), read(MBR_LBA, 1)) == broken);
+        assert!((crcs(), read(PS5_MBR_LBA, 1)) == broken);
         let _ = fs::remove_file(&img);
     }
 
@@ -494,7 +493,7 @@ mod tests {
         let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
         f.set_len(8 << 30).unwrap();
         let sectors = (8 << 30) / 512;
-        let last = sectors - 1 - TAIL;
+        let last = sectors - 1 - PS5_TAIL;
         let (start, end, _) = layout(last);
         let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
         let named = |name: &str| [entry(1, gpt::ROOT_X86_64, g(1), start, end, name)];
@@ -506,7 +505,7 @@ mod tests {
         let unread = File::options().write(true).open(&img).unwrap();
         assert!(root_in(&unread, sectors).unwrap_err().starts_with("read: "));
         // The primary gone: the backup says it still.
-        f.write_all_at(&[0; 512], (MBR_LBA + 1) * 512).unwrap();
+        f.write_all_at(&[0; 512], (PS5_MBR_LBA + 1) * 512).unwrap();
         assert_eq!(root_in(&f, sectors), Ok(true));
         // The backup's entries changed under its CRC32: no table says there is a root, and none that there is not.
         f.write_all_at(b"X", (last - ENTRY_SECTORS) * 512 + 56).unwrap();
