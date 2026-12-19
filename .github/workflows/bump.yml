@@ -77,12 +77,20 @@ jobs:
           locks=(Cargo.lock shim/Cargo.lock payload/Cargo.lock psboot.digest)
           if [ -z "$PATCH" ]; then echo "the lock files are at psboot's main"; exit 0; fi
           base64 -d <<<"$PATCH" | git apply
-          if git fetch -q origin psboot-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- "${locks[@]}"; then
-            echo "psboot-bump already has this"; exit 0
+          bot="41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch -q origin psboot-bump 2>/dev/null; then
+            if git diff --quiet FETCH_HEAD -- "${locks[@]}"; then
+              echo "psboot-bump already has this"; exit 0
+            fi
+            # A commit made by hand on the branch stays: the bump waits until the branch is deleted.
+            if [ "$(git log -1 --format=%ae FETCH_HEAD)" != "$bot" ]; then
+              echo "::notice::psboot-bump ends in a commit not made by this job: psboot ${NEW::7} is not pushed over it"
+              exit 0
+            fi
           fi
           title="psboot ${NEW::7}"
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "$bot"
           git commit -qm "$title" -- "${locks[@]}"
           git push -f origin HEAD:refs/heads/psboot-bump
           body="cargo update to psboot $NEW in the three lock files: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/${OLD::12}...${NEW::12}
