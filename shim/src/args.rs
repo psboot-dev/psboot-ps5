@@ -5,6 +5,11 @@ pub fn option<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     line.split(|&c| c == b' ').filter_map(|a| a.strip_prefix(key)).next_back()
 }
 
+/// Not psboot.ps5.shim_display=0, the last value winning as for every option.
+pub fn display_on(line: &[u8]) -> bool {
+    option(line, b"psboot.ps5.shim_display=") != Some(b"0")
+}
+
 /// `line[..n]` with the words whose keys it lacks, before a `--` (the rest is init's): its new length, under
 /// `line`'s.
 pub fn with_words(line: &mut [u8], mut n: usize, words: &[&[u8]]) -> usize {
@@ -62,6 +67,13 @@ mod tests {
         assert_eq!(super::option(line, b"psboot.ps5.shim_quiet="), Some(b"0".as_slice()));
         assert_eq!(super::option(b"a psboot.ps5.shim_quietx=0", b"psboot.ps5.shim_quiet="), None);
         assert_eq!(super::option(b"", b"psboot.ps5.shim_quiet="), None);
+    }
+
+    #[test]
+    fn last_display_wins() {
+        assert!(super::display_on(b"a"));
+        assert!(!super::display_on(b"psboot.ps5.shim_display=1 psboot.ps5.shim_display=0"));
+        assert!(super::display_on(b"psboot.ps5.shim_display=0 b psboot.ps5.shim_display=1"));
     }
 
     #[test]
