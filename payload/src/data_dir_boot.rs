@@ -205,9 +205,10 @@ pub fn follow() -> Result<(), String> {
 }
 
 pub fn update(r: &str) -> Result<(), String> {
+    let fat = disk::fat_dir_to_write()?;
     let files = boot_files(r)?;
     let mut places = 0;
-    if let Some(dir) = disk::fat_dir() {
+    if let Some(dir) = fat {
         update_in(&dir, &files, None)?;
         write_in(&dir, INSTALL_IMG, &[&files[ART_INSTALL]])?;
         log(&format!("updated the boot files in {}", dir.display()));

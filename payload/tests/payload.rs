@@ -457,6 +457,19 @@ fn reinstall_the_usb_drives_root() {
     let last = fs::read_to_string(p("fs/mnt/usb0/ps5-reinstall.last")).unwrap();
     assert!(last.lines().any(|l| l == "ghcr.io/someone/ps5-bazzite:latest"));
     assert_eq!(payload.json("status")["usb"]["image"], "ghcr.io/someone/ps5-bazzite:latest", "from the FAT now");
+
+    eprintln!("=== a second USB drive with boot files: which one has the root is unknown, so nothing is written ===");
+    fs::create_dir_all(p("fs/mnt/usb1/PS5/Linux")).unwrap();
+    fs::write(p("fs/mnt/usb1/PS5/Linux/bzImage"), "k").unwrap();
+    let (uki, last, root) = (read(&p(USB).join(UKI)), read(&p(USB).join("ps5-reinstall.last")), read(&dev));
+    let body = erase(r#"{"image":"ghcr.io/someone/ps5-aurora:latest"}"#);
+    for (job, body) in [("reinstall", body.as_str()), ("boot-files", "{}")] {
+        assert!(!payload.job(job, body), "{job}");
+        let end = payload.ends(job).pop().unwrap();
+        assert!(end.ends_with("more than one USB drive with boot files; unplug all USB drives but one"), "{end}");
+    }
+    assert!(read(&p(USB).join(UKI)) == uki && read(&p(USB).join("ps5-reinstall.last")) == last && read(&dev) == root);
+    assert!(!p("fs/mnt/usb1/PS5/Linux").join(SHIM).exists());
 }
 
 /// A USB drive of `size` bytes as PS5 OS has it, `/dev/daN`.
