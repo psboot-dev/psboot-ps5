@@ -7,7 +7,7 @@ use ps5_platform::conf;
 use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME, is_m2};
 use psboot_images::settings::{self, get};
 use psboot_install::Res;
-use psboot_install::platform::{Drive, Names, Platform};
+use psboot_install::platform::{Bundle, Drive, Names, Platform};
 use psboot_install::target::{self, Target};
 use std::fs;
 use std::path::Path;
@@ -21,6 +21,9 @@ pub static PS5: Ps5 = Ps5;
 pub fn kernel_bundle() -> String {
     bundle_of(env!("CARGO_PKG_REPOSITORY"))
 }
+
+/// The kernel config symbol of a PS5 kernel, by which an install needs no bundle (kernel/bundle.sh's NATIVE).
+const NATIVE: &str = "CONFIG_X86_PS5";
 
 fn bundle_of(repository: &str) -> String {
     let owner = repository.trim_end_matches('/').rsplit('/').nth(1).unwrap_or_default();
@@ -97,8 +100,8 @@ impl Platform for Ps5 {
         method::step(step)
     }
 
-    fn kernel_bundle(&self) -> Option<String> {
-        Some(kernel_bundle())
+    fn kernel_bundle(&self) -> Option<Bundle> {
+        Some(Bundle { image: kernel_bundle(), native: Some(NATIVE.into()) })
     }
 }
 

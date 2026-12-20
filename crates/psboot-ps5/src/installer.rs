@@ -18,8 +18,6 @@ const WAIT: u64 = 30;
 const WAIT_INSTALLING: u64 = 10;
 /// Seconds before the SSD's root is tried too, when no root was named.
 const M2_AFTER: u64 = 10;
-/// The installer's exit code for "no network": stage-1 reboots, PS5 OS starts again.
-const OFFLINE: i32 = 2;
 const PAUSE: Duration = Duration::from_secs(5);
 /// The settings "Install Linux…" chose, which the installer follows.
 const MENU_SETTINGS: &str = "/run/psboot-ps5-install.conf";
@@ -39,7 +37,8 @@ fn settings() -> Option<String> {
 fn run(root: &str) -> bool {
     match Command::new(installer()).args(["auto", root]).status().map(|s| s.code()) {
         Ok(Some(0)) => true,
-        Ok(Some(OFFLINE)) => {
+        Ok(Some(psboot_install::auto::EXIT_NO_NETWORK)) => {
+            // No network: stage-1 reboots, PS5 OS starts again.
             log!("rebooting in {} s", PAUSE.as_secs());
             sleep(PAUSE);
             fail(psboot::power(psboot::Power::Restart))
