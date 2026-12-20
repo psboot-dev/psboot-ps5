@@ -6,8 +6,8 @@ use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use ps5_platform::{CMDLINE_TXT, boot_files};
 use psboot::{cmdline, kexec, log};
 use psboot_bootc_layout::next;
+use psboot_bootc_layout::reboot::{self as warm, PARAM};
 use psboot_core::cpio::{DIR, Entry, FILE};
-use psboot_core::reboot::{self as warm, PARAM};
 use std::fs;
 use std::path::{Path, PathBuf};
 
