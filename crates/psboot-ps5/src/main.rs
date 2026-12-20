@@ -97,7 +97,14 @@ fn main() {
             return regdump::dump(Path::new(&to)).unwrap_or_else(|e| fail(format!("dump-display: {e}")));
         }
         Some("load") => return reboot::load().unwrap_or_else(|e| fail(format!("{e}; the reboot will not use kexec"))),
-        Some("blessed") => return count::COUNTER.bless().unwrap_or_else(|e| fail(format!("blessed: {e}"))),
+        Some("blessed") => {
+            match count::COUNTER.bless() {
+                Ok(true) => {}
+                Ok(false) => log!("not the default entry's deployment: the boot files stay"),
+                Err(e) => fail(format!("blessed: {e}")),
+            }
+            return;
+        }
         Some("move-state") => return state::moved(Path::new("/var"), || true),
         _ => {}
     }

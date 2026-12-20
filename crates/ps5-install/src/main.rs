@@ -44,7 +44,7 @@ Options:
   Roots come from the image list's runtime.
   -h, --help                    show this";
 
-/// sysexits.h's EX_USAGE. Not 2, which `auto` exits with for stage-1 to reboot.
+/// sysexits.h's EX_USAGE. Not `auto::EXIT_NO_NETWORK` (2), with which `auto` has stage-1 reboot.
 const EXIT_USAGE: i32 = 64;
 
 #[derive(Default)]
