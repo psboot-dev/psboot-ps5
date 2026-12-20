@@ -179,7 +179,15 @@ jobs:
           sudo podman pull -q "$OS_KERNEL"
           sudo mkdir -p work/os
           sudo cp -a "$(sudo podman image mount "$OS_KERNEL")/lib" work/os/
-          sudo env PS5_INSTALL=out/ps5-install bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware
+          # The psboot-build of the psboot artifact Build pulled (at psboot.digest's digest).
+          pin="$(stage1/psboot-rev.sh Cargo.lock)"
+          url="${pin% *}" rev="${pin#* }"
+          owner="${url#https://github.com/}"
+          psboot="ghcr.io/${owner%%/*}/psboot:${rev::12}"
+          sudo podman artifact extract --title psboot-build-x86_64 "${psboot,,}" work/psboot-build
+          sudo chmod 0755 work/psboot-build
+          sudo env PS5_INSTALL=out/ps5-install PSBOOT_BUILD=work/psboot-build \
+            bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware
       - name: psboot-ps5's unit tests, for the test tag
         run: |
           rustup toolchain install
