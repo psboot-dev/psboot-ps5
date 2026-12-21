@@ -1,38 +1,31 @@
-//! `ps5-install method` against a stand-in runtime whose method is a shell script: the method contract's
-//! version check on both sides, `--target m2` as devices, the environment, and the PS5's steps the method runs.
-//! Chroots, so: sudo, `cargo test -- --include-ignored`.
+//! `ps5-install method --target m2` against a stand-in runtime whose method is a shell script: the M.2 SSD as the
+//! method's devices, the command it is run again with, and the PS5's steps the method runs. The contract and the
+//! environment are psboot-install's tests'. Chroots, so: sudo, `cargo test -- --include-ignored`.
 
-use standin::*;
+use psboot_test::standin::*;
 use std::path::Path;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
-
-/// A runtime with method, and ps5-install's libraries for the platform's copy.
-fn runtime(w: &Work, name: &str, method: &str) -> Vec<u8> {
-    standin::runtime(w, name, method, &[], &[BIN], None)
-}
 
 #[test]
 #[ignore = "needs root"]
 fn method() {
     let w = Work::new("ps5-install-method");
-    let script = |contract: &str| {
-        format!(
-            "#!/bin/sh\n[ \"$1\" = contract ] && {{ echo {contract}; exit 0; }}\n\
-             echo \"args: $*\"\necho \"contract: $METHOD_CONTRACT\"\necho \"command: $METHOD_COMMAND\"\n\
-             \"$METHOD_PLATFORM\" devices /dev/null && echo 'devices: done'\n\
-             \"$METHOD_PLATFORM\" frobnicate || echo 'frobnicate: refused'\nexit 3\n"
-        )
-    };
-    let reg = Registry::start(runtime(&w, "rt", &script("3")), None);
+    let script = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 3; exit 0; }\n\
+                  echo \"args: $*\"\necho \"command: $METHOD_COMMAND\"\n\
+                  \"$METHOD_PLATFORM\" devices /dev/null && echo 'devices: done'\n\
+                  \"$METHOD_PLATFORM\" frobnicate || echo 'frobnicate: refused'\nexit 3\n";
+    // ps5-install's libraries for the platform's copy.
+    let reg = Registry::start(psboot_test::standin::runtime(&w, "rt", script, &[], &[BIN], None), None);
 
     // init as it was before the ESP: the method gets the room the root gives up for one.
     sized(&w.p("ssd.img"), 8 << 30);
     write_at(&w.p("ssd.img"), 0, b"PS5 OS");
     let ssd = w.p("ssd.img").to_string_lossy().into_owned();
+    let runtime = format!("ghcr.io/test/runtime@{}", reg.with(|s| sha256(&s.manifest())));
     let env = [
         ("PSBOOT_REGISTRY", reg.url.as_str()),
-        ("PSBOOT_INSTALL_RUNTIME", "ghcr.io/test/runtime:1"),
+        ("PSBOOT_INSTALL_RUNTIME", runtime.as_str()),
         ("PSBOOT_INSTALL_DISK", ssd.as_str()),
     ];
     assert!(output(BIN, &w, &[env[2], ("PSBOOT_INSTALL_ESP", "0")], &["init", "--yes"]).0);
@@ -41,19 +34,8 @@ fn method() {
     assert!(!ok && out.contains("failed (exit status: 3)"), "the method's exit status is ps5-install's failure");
     let want = format!("args: convert --root {ssd}1 --esp {ssd}2 --label ps5root-m2 --format-esp --shrink-for-esp");
     assert!(out.lines().any(|l| l.starts_with(&want) && l.ends_with(" -y")), "{want}");
-    assert!(out.contains("\ncontract: 3\n"));
     assert!(out.contains("\ncommand: sudo ps5-install method convert --target m2\n"));
     assert!(out.contains("\ndevices: done\n") && out.contains("\nfrobnicate: refused\n"));
     assert!(out.contains("platform: unknown step: frobnicate"));
     assert!(!Path::new("/run/psboot-install-runtime").exists());
-
-    eprintln!("=== a runtime whose method speaks another contract ===");
-    let other = runtime(&w, "rt0", &script("0"));
-    reg.with(|s| {
-        s.digest = sha256(&other);
-        s.blob = other;
-    });
-    let (ok, out) = output(BIN, &w, &env, &["method", "convert", "--target", "m2", "-y"]);
-    assert!(!ok && out.contains("method speaks method contract 0, this ps5-install 3"));
-    assert!(!out.contains("args:"), "the method is not run");
 }

@@ -87,7 +87,7 @@ fn shared(dir: &Path, name: &str) -> bool {
 /// Each of `logs` in `dir`, each beside the one there and renamed over it, synced with the directory.
 fn write(dir: &Path, logs: &[&(&str, Vec<u8>)]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    logs.iter().try_for_each(|(name, data)| psboot_core::config::replace(&dir.join(name), data))
+    logs.iter().try_for_each(|(name, data)| psboot::config::replace(&dir.join(name), data))
 }
 
 /// Whether the file system on the block device `dev` (major:minor) is mounted read-write somewhere, in mountinfo.

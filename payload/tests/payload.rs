@@ -2,8 +2,8 @@
 //! a PS5 of its own and a free port for each scenario. GHCR_BOOT=<psboot-ps5 tag> also gets real boot files
 //! from ghcr.io.
 
+use psboot_test::standin::*;
 use serde_json::{Value, json};
-use standin::*;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

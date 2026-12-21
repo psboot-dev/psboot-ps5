@@ -83,13 +83,13 @@ fn test_hook(_: &str) -> Option<String> {
 
 fn main() {
     psboot::set_name(PREFIX);
-    let mut line = psboot_core::kernel_cmdline();
+    let mut line = psboot::kernel_cmdline();
     // Boots count also where LoaderBootCountPath cannot be set: `psbootctl bless good` marks them good by
     // psboot.counted=.
     if cmdline::get(&line, "psboot.count").is_none() {
         line.push_str(" psboot.count=always");
     }
-    psboot_core::set_kernel_cmdline(&line);
+    psboot::set_kernel_cmdline(&line);
     match std::env::args().nth(1).as_deref() {
         #[cfg(feature = "display-debug")]
         Some("dump-display") => {
@@ -153,11 +153,11 @@ impl Plugin for Ps5 {
     }
 
     fn has_modules(&self, group: &str) -> bool {
-        Path::new(psboot_install::kmod::DIR).join(list(group)).exists()
+        Path::new(psboot_install::MODULES_DIR).join(list(group)).exists()
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
-        if self.has_modules(group) { psboot_install::kmod::load(&list(group)) } else { vec![] }
+        if self.has_modules(group) { psboot_install::load_modules(&list(group)) } else { vec![] }
     }
 
     fn home(&self) -> Option<(PathBuf, PathBuf)> {
@@ -205,7 +205,7 @@ impl Plugin for Ps5 {
         }
         ASKED.call_once(|| {
             let list = self.listed.get().map_or(&[][..], Vec::as_slice);
-            let word = match previous(list, psboot_core::option("entry").as_deref()) {
+            let word = match previous(list, psboot::option("entry").as_deref()) {
                 Some(id) => {
                     log!("psboot.ps5.rollback: the previous deployment, {id}");
                     format!("psboot.entry={id}")
@@ -215,7 +215,7 @@ impl Plugin for Ps5 {
                     format!("psboot.menu={}", u64::MAX)
                 }
             };
-            psboot_core::config::once(&word);
+            psboot::config::once(&word);
         });
     }
 
@@ -224,7 +224,7 @@ impl Plugin for Ps5 {
     fn prepare(&self, b: &mut Boot) {
         let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
         let entry = || cmdline::get(&b.options.join(" "), &opt::arg(opt::KEEP_DISPLAY)).map(str::to_string);
-        let n = psboot_core::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
+        let n = psboot::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
         // No amdgpu: no picture to keep.
         if p.exists()
             && let Err(e) = fs::write(p, &n)

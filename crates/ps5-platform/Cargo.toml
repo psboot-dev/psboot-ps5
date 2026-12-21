@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 psboot-blk.workspace = true
+psboot-formats.workspace = true
+psboot-images.workspace = true

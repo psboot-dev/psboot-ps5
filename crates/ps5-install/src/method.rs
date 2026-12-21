@@ -5,9 +5,9 @@ use crate::{keep_cmdline, shipped_boot_files};
 use ps5_platform::probe::probe;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT, is_m2};
 use ps5_platform::{boot_files, gpt, write_boot_files};
-use psboot_install::platform::Drive;
-use psboot_install::root::image_psboot;
-use psboot_install::udev::write_db;
+use psboot_install::Drive;
+use psboot_install::image_psboot;
+use psboot_install::write_udev_db as write_db;
 use psboot_install::{Res, dev_name, log, with_mounted};
 use std::fs::{self, File};
 use std::path::Path;
@@ -101,7 +101,7 @@ fn usb_part(name: &str) -> Res<String> {
     }
 }
 
-/// The steps the method asks for, run as the runtime's METHOD_PLATFORM (psboot_install::runtime::PLATFORM) inside
+/// The steps the method asks for, run as the runtime's METHOD_PLATFORM (psboot_install::METHOD_PLATFORM) inside
 /// it: `devices DEV`, udev's database for DEV's disk, which lsblk and bootc read and udev cannot write for the M.2
 /// SSD's GPT; `esp`, the M.2 SSD's ESP after its root, which the method has shrunk to make room.
 pub fn step(step: &[String]) -> Res {
@@ -128,7 +128,7 @@ pub fn step(step: &[String]) -> Res {
 /// The M.2 SSD's partitions n, first..=last (LBA), as its table now says: the PS5 kernel re-reads the table when
 /// the writer closes the SSD, others (a test's loop disk) cannot read it.
 fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
-    psboot_install::blkpg::kernel_parts(&disk_path()?, 512, parts)
+    psboot_install::kernel_parts(&disk_path()?, 512, parts)
         .map_err(|e| format!("{e}; boot again and run convert again"))
 }
 

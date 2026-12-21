@@ -64,12 +64,18 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The CI scripts psboot's repositories share are the ones .github/shared.sha256 names
+        run: sha256sum --strict -c .github/shared.sha256
       - name: The three lock files and psboot.digest pin one psboot revision
         run: |
           pin="$(stage1/psboot-rev.sh Cargo.lock shim/Cargo.lock payload/Cargo.lock 2>&1)" || { echo "::error::$pin"; exit 1; }
           echo "psboot $pin"
-          read -r digest _ < psboot.digest
-          [ "$digest" = "${pin#* }" ] || { echo "::error::psboot.digest is for $digest, the lock files pin ${pin#* }"; exit 1; }
+          { read -r line; read -r digest more || true; } < psboot.digest
+          if [ "$(wc -l < psboot.digest)" != 2 ] || [ -n "$more" ] || ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::psboot.digest is not two lines: <url> <commit> as the lock files pin them, then sha256:<psboot's artifact's manifest digest>"
+            exit 1
+          fi
+          [ "$line" = "$pin" ] || { echo "::error::psboot.digest is for $line, the lock files pin $pin"; exit 1; }
 
   tests-ok:
     if: always()

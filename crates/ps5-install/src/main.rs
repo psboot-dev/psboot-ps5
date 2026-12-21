@@ -3,14 +3,11 @@ use ps5_install::m2;
 use ps5_install::platform::PS5;
 use ps5_platform::gpt::ps5_table;
 use ps5_platform::root::M2_ROOT;
-use psboot_install::platform::{self, Platform, names};
-use psboot_install::root::{self, Root};
-use psboot_install::runtime::PLATFORM;
-use psboot_install::target::Target;
-use psboot_install::{Res, auto, config, log, me, method, net, store, target, udev};
+use psboot_install::{
+    Args, Config, Program, Res, Root, Target, as_root, find_runtime, log, main_with, names, udev_props,
+};
 use psboot_registry::size;
-use std::path::Path;
-use std::process::{Command, exit};
+use std::process::Command;
 
 const USAGE: &str = "\
 Installs a Linux image from an image list on the PS5's M.2 SSD. Run it on a PS5 started from a USB drive.
@@ -44,130 +41,63 @@ Options:
   Roots come from the image list's runtime.
   -h, --help                    show this";
 
-/// sysexits.h's EX_USAGE. Not `auto::EXIT_NO_NETWORK` (2), with which `auto` has stage-1 reboot.
-const EXIT_USAGE: i32 = 64;
+/// The PS5's installer program: the M.2 SSD's commands beside every installer's.
+struct Ps5Install;
 
-#[derive(Default)]
-struct Args {
-    yes: bool,
-    dry: bool,
-    help: bool,
-    fs: String,
-    label: Option<String>,
-    backend: String,
-    disk: Option<String>,
-    to: Option<String>,
-    catalog: Option<String>,
-    settings: Option<String>,
-    net: Option<String>,
-    live: bool,
-    words: Vec<String>,
-}
-
-impl Args {
-    fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
-        let mut a = Args::default();
-        let mut argv = argv.into_iter();
-        while let Some(arg) = argv.next() {
-            if a.words.first().is_some_and(|w| w == "method") {
-                a.words.push(arg);
-                a.words.extend(argv);
-                break;
-            }
-            let (name, inline) = match arg.split_once('=') {
-                Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
-                _ => (arg.as_str(), None),
-            };
-            let mut value = || inline.clone().or_else(|| argv.next()).ok_or_else(|| format!("{name} needs a value"));
-            let switch = || inline.is_none().then_some(true).ok_or_else(|| format!("{name} takes no value"));
-            match name {
-                "-y" | "--yes" => a.yes = switch()?,
-                "--dry-run" => a.dry = switch()?,
-                "--live" => a.live = switch()?,
-                "-h" | "--help" => a.help = switch()?,
-                "--filesystem" => a.fs = value()?,
-                "--label" => a.label = Some(value()?),
-                "--backend" => a.backend = value()?,
-                "--disk" => a.disk = Some(value()?),
-                "--to" => a.to = Some(value()?),
-                "--catalog" => a.catalog = Some(value()?),
-                "--settings" => a.settings = Some(value()?),
-                "--net" => a.net = Some(value()?),
-                "--" => {
-                    a.words.extend(argv);
-                    break;
-                }
-                n if n.starts_with('-') && n.len() > 1 => return Err(format!("unknown option {n}")),
-                _ => a.words.push(arg),
-            }
-        }
-        Ok(a)
+impl Program for Ps5Install {
+    fn command(&self) -> &'static str {
+        "ps5-install"
     }
-}
 
-fn usage_error(msg: &str) -> ! {
-    eprintln!("ps5-install: {msg}\n\n{USAGE}");
-    exit(EXIT_USAGE)
+    fn usage(&self) -> &'static str {
+        USAGE
+    }
+
+    fn options(&self) -> &'static [(&'static str, bool)] {
+        &[("--dry-run", false), ("--filesystem", true), ("--label", true), ("--backend", true), ("--disk", true)]
+    }
+
+    /// Its lines in the log, and no progress lines.
+    fn registry_hooks(&self) -> psboot_registry::Hooks {
+        psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} }
+    }
+
+    /// A line of the log, as the method's own lines are.
+    fn step_failed(&self, e: &str) {
+        log(e);
+    }
+
+    fn kernel_bundle(&self, _: &Args) -> Option<String> {
+        Some(ps5_install::platform::kernel_bundle())
+    }
+
+    fn config(&self, a: &Args, c: &mut Config) {
+        c.disk = a.value("--disk").map(String::from).or(c.disk.take());
+    }
+
+    fn run(&self, a: &Args, words: &[&str]) -> Option<Res> {
+        let r = match words {
+            ["udev", name] => {
+                for (k, v) in udev_props(name, ps5_table) {
+                    println!("{k}={v}");
+                }
+                Ok(())
+            }
+            ["init"] => as_root().and_then(|()| m2::init(a.yes)),
+            ["install", image @ ..] if image.len() < 2 => as_root().and_then(|()| {
+                let (fs, backend) = (a.value("--filesystem").unwrap_or(""), a.value("--backend").unwrap_or(""));
+                let label = a.value("--label").unwrap_or(M2_ROOT);
+                Root::parse(fs, label, backend, None)
+                    .and_then(|r| install(image.first().copied(), a.yes, a.switch("--dry-run"), r))
+            }),
+            _ => return None,
+        };
+        Some(r)
+    }
 }
 
 fn main() {
-    platform::set(&PS5);
-    psboot_registry::set_hooks(psboot_registry::Hooks { log, progress: |_, _, _| {}, tick: || {} });
-    // The copy in the runtime, which the method runs for the PS5's steps.
-    if me() == Path::new(PLATFORM) {
-        let step: Vec<String> = std::env::args().skip(1).collect();
-        if let Err(e) = PS5.step(&step) {
-            log(&e);
-            exit(1);
-        }
-        exit(0);
-    }
-    let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
-    if a.help {
-        println!("{USAGE}");
-        exit(0);
-    }
-    let mut c = config::Config::from_env();
-    c.disk = a.disk.clone().or(c.disk);
-    c.settings = a.settings.clone().map_or(c.settings, Into::into);
-    c.net = a.net.clone().or(c.net);
-    config::set(c);
-    let (yes, dry, label) = (a.yes, a.dry, a.label.as_deref().unwrap_or(M2_ROOT));
-    let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["udev", name] => {
-            for (k, v) in udev::props(name, ps5_table) {
-                println!("{k}={v}");
-            }
-            Ok(())
-        }
-        // Root only for a partition, which it mounts.
-        ["store", image] => match &a.to {
-            Some(to) => store::command(image, to, a.catalog.as_deref(), a.live),
-            None => usage_error("store needs --to DRIVE"),
-        },
-        // Writes where its user may.
-        ["kernel", ref root @ ..] if root.len() < 2 => {
-            psboot_install::kernel::command(root.first().copied(), Some(&ps5_install::platform::kernel_bundle()))
-        }
-        _ if unsafe { libc::geteuid() } != 0 => Err("run as root".into()),
-        ["init"] => m2::init(yes),
-        ["install", ref image @ ..] if image.len() < 2 => {
-            Root::parse(&a.fs, label, &a.backend, None).and_then(|r| install(image.first().copied(), yes, dry, r))
-        }
-        ["method", ref args @ ..] if !args.is_empty() => method::run(args),
-        ["auto", root] => auto::run(root),
-        ["serve-log"] => auto::serve_log(),
-        [event @ ("deconfig" | "bound" | "renew" | "leasefail" | "nak")] => {
-            net::dhcp_event(event);
-            Ok(())
-        }
-        [] => usage_error("no command"),
-        _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
-    };
-    if let Err(e) = r {
-        log(&e);
-        exit(1);
-    }
+    main_with(&PS5, &Ps5Install)
 }
 
 /// `install`: on the M.2 SSD, the one target the command line has; what image stores have from them.
@@ -183,12 +113,12 @@ fn install(image: Option<&str>, yes: bool, dry: bool, mut root: Root) -> Res {
             Some(l) => log(&format!("{image}: {} MiB in {l}; dry run, nothing written", l.size() >> 20)),
             None => log(&format!("{image}: {} MiB to download; dry run, nothing written", size(&image)? >> 20)),
         }
-        return root::find_runtime(&root);
+        return find_runtime(&root);
     }
     if let Some((what, e)) = root.look_up_the_rest(&image).first() {
-        return Err(format!("{what}: {e}; it is in no image store either: {}", names().store_how));
+        return Err(format!("{what}: {e}; it is in no image store either: {}", names().words.store_how()));
     }
-    target::install(&mut m2, &image, yes, &root)
+    psboot_install::install(&mut m2, &image, yes, &root)
 }
 
 fn followed_image() -> Res<String> {
@@ -208,11 +138,11 @@ mod tests {
 
     #[test]
     fn args() {
-        let p = |v: &[&str]| Args::parse(v.iter().map(|s| s.to_string()));
+        let p = |v: &[&str]| Args::parse(v.iter().map(|s| s.to_string()), Ps5Install.options());
         let a = p(&["install", "--label=x", "--filesystem", "btrfs", "-y", "img"]).unwrap();
         assert_eq!(
-            (a.words, a.label.as_deref(), a.fs.as_str(), a.yes),
-            (vec!["install".into(), "img".into()], Some("x"), "btrfs", true)
+            (a.value("--label"), a.value("--filesystem"), a.yes, a.words.clone()),
+            (Some("x"), Some("btrfs"), true, vec!["install".to_string(), "img".into()])
         );
         assert_eq!(p(&["--", "-x"]).unwrap().words, ["-x"]);
         let a = p(&["auto", "LABEL=ps5root", "--settings", "/run/x.conf", "--net=eth0"]).unwrap();

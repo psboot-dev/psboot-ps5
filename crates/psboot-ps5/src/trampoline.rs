@@ -8,9 +8,9 @@ use ps5_platform::gpt::ESP;
 use ps5_platform::probe::probe;
 use ps5_platform::root::{CONNECTION, Disks, Sysfs, disk_of};
 use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, VIOLA_FIRMWARE, boot_files, cmdline, conf};
+use psboot::cpio::{DIR, Entry, FILE};
 use psboot::disk::{remount_ro_at, remount_rw_at, umount};
 use psboot::{Boot, Plugin, bls, log};
-use psboot_core::cpio::{DIR, Entry, FILE};
 use std::cell::Cell;
 use std::ffi::CStr;
 use std::fs;
@@ -23,7 +23,7 @@ const WORK: &str = "/run/psboot-ps5-trampoline";
 
 /// Boots `b` through its disk's ESP's psboot; returns when it does not. `plugins`: psboot's, whose kexec hooks run.
 pub fn boot(b: &Boot, plugins: &[&'static dyn Plugin]) {
-    if opt::kernel_on(opt::CHAINED) || psboot_core::kexec::locked_down() {
+    if opt::kernel_on(opt::CHAINED) || psboot::kexec::locked_down() {
         return;
     }
     let Some(esp) = esp_of(&b.dev) else { return };
@@ -107,7 +107,7 @@ fn args(base: &str, spec: &str, id: &str) -> String {
 /// Takes back the count of this boot (the entry `file`, renamed +LEFT-DONE before the boot), which the next psboot
 /// counts: one boot, one count. Its error unloads the kernel.
 fn uncount(file: &Path) -> io::Result<()> {
-    take_back(file, &|rw| if rw { remount_rw_at(psboot_core::MNT_C) } else { remount_ro_at(psboot_core::MNT_C) })
+    take_back(file, &|rw| if rw { remount_rw_at(psboot::MNT_C) } else { remount_ro_at(psboot::MNT_C) })
 }
 
 /// [`uncount`], with `remount` making the root read-write (true) and read-only again.
@@ -226,7 +226,7 @@ mod tests {
         // The shim finds the UKI right after the archive's end, as after the loader's.
         let (archive, rest) = got.split_at(got.len() - 6);
         assert!(rest == b"MZ uki" && archive.len() % 4 == 0);
-        let entries = psboot_core::cpio::read(archive).unwrap();
+        let entries = psboot::cpio::read(archive).unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name).collect();
         let want = ["lib", "lib/firmware", "lib/firmware/amdgpu", "psboot", CONNECTION, conf::TIME];
         assert_eq!(names, [&want[..], &["lib/firmware/amdgpu/viola_ce.bin"]].concat());

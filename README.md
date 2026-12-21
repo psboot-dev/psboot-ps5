@@ -242,7 +242,7 @@ digest that artifact's manifest has into `psboot.digest` (`<commit> sha256:<hex>
 
 ## Credits
 
-The boot logo and the BGRT's word psboot are [psboot](https://github.com/psboot-dev/psboot)'s (`crates/psboot-logo`
+The boot logo and the BGRT's word psboot are [psboot](https://github.com/psboot-dev/psboot)'s (`crates/lib/psboot-logo`
 there, with their credits: Tux by Larry Ewing and Garrett LeSage, CC0; Terminus Font, SIL OFL 1.1).
 
 ## License

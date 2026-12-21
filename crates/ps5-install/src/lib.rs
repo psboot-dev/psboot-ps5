@@ -6,7 +6,7 @@ pub mod platform;
 pub mod usb;
 
 use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, UBOOT_SHIM, cmdline, write_boot_files};
-use psboot_core::config::replace;
+use psboot_install::replace;
 use psboot_install::{Res, log};
 use std::fs::{self, File};
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::path::Path;
 /// How long a disk or partition takes to show up.
 const DEVICE_WAIT: u32 = 10;
 
-/// An image's psboot, [`psboot_install::root::PSBOOT_EFI`] and uboot-shim beside it, into dir as the boot files.
+/// An image's psboot, [`psboot_install::PSBOOT_EFI`] and uboot-shim beside it, into dir as the boot files.
 pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
     let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
     let (shim, uki) = (read(&efi.with_file_name(UBOOT_SHIM))?, read(efi)?);

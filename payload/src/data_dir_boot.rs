@@ -2,7 +2,7 @@
 use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI, CONF};
 use crate::settings::{self, InstallTarget, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
-use ps5_platform::conf::INSTALL;
+use ps5_platform::conf::{INSTALL, settings_cpio, split_settings};
 use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
 use psboot_formats::{cpio, pe};
 use psboot_images::settings::get;
@@ -19,11 +19,6 @@ fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
 fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     let dst = dir.join(name);
     ps5_platform::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
-}
-
-/// The installer's settings as an archive.
-fn settings_cpio(data: &[u8]) -> Result<Vec<u8>, String> {
-    cpio::write([cpio::Entry::new(INSTALL, cpio::FILE | 0o600, data)]).map_err(|e| format!("{INSTALL}: {e}"))
 }
 
 /// The boot files `boot=` names: a tag or a reference; none, those the image list pins, else PSBOOT_BOOT_TAG's or
@@ -69,20 +64,9 @@ pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
     Ok(files)
 }
 
-/// What the loader starts for the installer, where it looks for the UKI: the settings, then the UKI, then the
-/// installer's initramfs, which U-Boot gives the UKI's kernel after its own; zeros to a multiple of 4, where the
-/// kernel looks for the archives after it.
+/// The installer file ([`ps5_platform::conf::installer`]) of these boot files.
 pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Result<Vec<u8>, String> {
-    let img = &files[ART_INSTALL];
-    let pad = [0; 3];
-    let settings = settings_cpio(settings)?;
-    Ok([&settings, &files[ART_UKI][..], img, &pad[..img.len().next_multiple_of(4) - img.len()]].concat())
-}
-
-/// The installer's settings in front of the UKI, and what follows them.
-fn split_settings(b: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (entries, rest) = cpio::first(b).ok()?;
-    entries.first().filter(|e| e.name == INSTALL).map(|e| (e.data, rest))
+    ps5_platform::conf::installer(settings, &files[ART_UKI], &files[ART_INSTALL]).map_err(|e| format!("{INSTALL}: {e}"))
 }
 
 /// The installer's settings from /data/psboot.conf, the file they are in rewritten only when they changed.
@@ -98,7 +82,7 @@ pub fn refresh_settings() -> Result<(), String> {
         return Ok(());
     }
     if old != text.as_bytes() {
-        write(UKI, &[&settings_cpio(text.as_bytes())?, rest])?;
+        write(UKI, &[&settings_cpio(text.as_bytes()).map_err(|e| format!("{INSTALL}: {e}"))?, rest])?;
     }
     if fit != cmdline {
         write(CMDLINE_TXT, &[fit.as_bytes()])?;
@@ -310,30 +294,13 @@ mod tests {
     }
 
     #[test]
-    fn the_installer_after_the_uki() {
-        // An EFI binary whose one section ends it.
-        let mut uki = vec![9; 0x1235];
-        uki[..0x200].fill(0);
-        uki[..2].copy_from_slice(b"MZ");
-        uki[0x3c] = 0x40;
-        uki[0x40..0x44].copy_from_slice(b"PE\0\0");
-        (uki[0x46], uki[0x54]) = (1, 0xf0);
-        uki[0x58..0x5a].copy_from_slice(&[0x0b, 2]);
-        uki[0x158..0x160].copy_from_slice(&[0x35, 0x10, 0, 0, 0, 2, 0, 0]);
-        assert_eq!(pe::end(&uki), Some(uki.len()));
-        let files = [(ART_UKI, uki.clone()), (ART_INSTALL, vec![7; 5])].map(|(k, v)| (k.to_string(), v));
-        let file = installer(&files.into(), b"image=x\n").unwrap();
-        // As uboot-shim takes it apart: the archive, the UKI up to its last section's end, the rest for its kernel.
-        let (settings, rest) = split_settings(&file).unwrap();
-        assert_eq!(settings, b"image=x\n");
-        assert_eq!((file.len() - rest.len()) % 4, 0);
-        assert_eq!(pe::end(rest), Some(uki.len()));
-        assert_eq!(rest[uki.len()..], [7, 7, 7, 7, 7, 0, 0, 0]);
-        assert!(split_settings(&uki).is_none());
-        // Its head alone says the same, for the file and for the UKI by itself.
+    fn an_installer_waits() {
+        let uki = b"MZ".repeat(0x100);
+        let file = ps5_platform::conf::installer(b"image=x\n", &uki, &[7; 5]).unwrap();
+        // Its head alone says it, for the file and for the UKI by itself.
         let dir = std::env::temp_dir().join(format!("psboot-installer-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("EFI/BOOT")).unwrap();
-        for (b, waits) in [(&file[..], true), (&uki, false), (&file[..cpio::HEADER], false)] {
+        for (b, waits) in [(&file[..], true), (&uki[..], false), (&file[..cpio::HEADER], false)] {
             std::fs::write(dir.join(UKI), b).unwrap();
             assert_eq!(has_installer(&dir), waits);
         }

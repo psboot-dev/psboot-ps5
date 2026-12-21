@@ -97,7 +97,7 @@ fn newest(fs: &Fs) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use standin::{Work, cmd};
+    use psboot_test::standin::{Work, cmd};
     use std::fs;
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;

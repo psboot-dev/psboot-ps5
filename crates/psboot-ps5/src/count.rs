@@ -11,9 +11,9 @@ pub const COUNTER: Counter = Counter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use psboot::bls::Root;
     use psboot_bootc_layout::count::add_tries_in;
     use psboot_bootc_layout::next::Deployment;
-    use psboot_core::bls::Root;
     use std::fs;
     use std::path::{Path, PathBuf};
 

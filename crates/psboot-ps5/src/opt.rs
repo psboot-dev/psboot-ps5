@@ -1,5 +1,5 @@
 //! psboot-ps5's options, `psboot.<key>=`, by key, and the one rule for the values that turn one on.
-use psboot_core::{boolean, kernel_option, option};
+use psboot::{boolean, kernel_option, option};
 
 pub const BOOT_LOGS: &str = "ps5.boot_logs";
 pub const BOOT_TRIES: &str = "ps5.boot_tries";

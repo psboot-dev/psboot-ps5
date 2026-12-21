@@ -37,7 +37,7 @@ fn settings() -> Option<String> {
 fn run(root: &str) -> bool {
     match Command::new(installer()).args(["auto", root]).status().map(|s| s.code()) {
         Ok(Some(0)) => true,
-        Ok(Some(psboot_install::auto::EXIT_NO_NETWORK)) => {
+        Ok(Some(psboot_install::EXIT_NO_NETWORK)) => {
             // No network: stage-1 reboots, PS5 OS starts again.
             log!("rebooting in {} s", PAUSE.as_secs());
             sleep(PAUSE);
@@ -170,13 +170,8 @@ fn write_private(path: &str, text: &str) -> std::io::Result<()> {
 }
 
 impl psboot::install::Installer for Menu {
-    fn list(&self) -> &'static str {
-        "ps5"
-    }
-
-    fn store_how(&self) -> &'static str {
-        "store one on a USB drive (the payload's \"Download to the USB drive for an offline install\", or \
-         ps5-install store IMAGE --to DRIVE in Linux)"
+    fn words(&self) -> psboot::install::Words {
+        ps5_platform::conf::WORDS
     }
 
     fn targets(&self, drives: &[Drive]) -> Vec<Target> {
@@ -195,7 +190,7 @@ impl psboot::install::Installer for Menu {
 
     /// Both `auto` and `store` stop at their next safe point.
     fn cancel(&self) {
-        let _ = fs::write(psboot_install::auto::CANCEL, "");
+        let _ = fs::write(psboot_install::CANCEL, "");
     }
 
     fn stores(&self) -> bool {
