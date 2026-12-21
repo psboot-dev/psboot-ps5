@@ -33,6 +33,7 @@ jobs:
   changes:
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
       # What the payload is built from: a pull request without them skips the build, and a push that has none new is

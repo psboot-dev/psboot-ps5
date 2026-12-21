@@ -19,29 +19,20 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       run: ${{ steps.c.outputs.run }}
       paths: ${{ inputs.paths }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: .github/changes.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - id: c
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.number }}
           PATHS: ${{ inputs.paths }}
-        run: |
-          run=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # On its own line: a failed listing fails the job, and no test is skipped for it.
-            files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')"
-            run=false
-            IFS='|' read -ra globs <<<"$PATHS"
-            while read -r f; do
-              [[ $f == *.md ]] && continue
-              for g in "${globs[@]}"; do
-                # shellcheck disable=SC2053 # a glob
-                [[ $f == $g ]] && run=true
-              done
-            done <<<"$files"
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+        run: bash .github/changes.sh "$PATHS"
