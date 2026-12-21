@@ -3,11 +3,11 @@
 use ps5_platform::VIOLA_FIRMWARE;
 use ps5_platform::pci;
 use ps5_platform::root::PSBOOT_EFI;
+use psboot::bls::Layout;
+use psboot::cpio::{self, DIR, Entry, FILE};
 use psboot::disk::{mount_at, node, remount_rw_at, umount};
 use psboot::{Boot, Plugin, log};
 use psboot_bootc_layout::Bootc;
-use psboot_core::bls::Layout;
-use psboot_core::cpio::{self, DIR, Entry, FILE};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -59,7 +59,7 @@ fn var_on(top: &Path, options: &[String], root: impl FnOnce() -> Option<PathBuf>
 
 /// `v` writable: /mnt is mounted read-only, the root on its own read-write.
 fn writable(v: &Path) -> bool {
-    !v.starts_with(psboot::MNT) || remount_rw_at(psboot_core::MNT_C)
+    !v.starts_with(psboot::MNT) || remount_rw_at(psboot::MNT_C)
 }
 
 /// dir, symlinks resolved, is in var: the OS's users can put symlinks in /var.

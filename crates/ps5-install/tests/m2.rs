@@ -6,7 +6,7 @@
 
 use ps5_platform::DEFAULT_CMDLINE;
 use ps5_platform::gpt::{self, PS5_HEADER_LBA, PS5_MBR_LBA, PS5_TAIL, crc32, le};
-use standin::*;
+use psboot_test::standin::*;
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
@@ -177,7 +177,7 @@ fn runtime(w: &Work) -> Vec<u8> {
                   while [ $# -gt 0 ]; do [ \"$1\" = --part ] && part=\"$2\"; shift; done\n\
                   mke2fs -q -F -t ext4 -d /tree \"$part\" && mkdir -p /target /run/psboot-install &&\n\
                   mount \"$part\" /target && echo /target > /run/psboot-install/tree\n";
-    standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"))
+    psboot_test::standin::runtime(w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"))
 }
 
 /// The blank USB drive the payload names by its size: partitioned, installed through the runtime's method, its
@@ -290,7 +290,7 @@ fn m2_erased_by_auto() {
                   mount /root.img /target && echo /target > /run/psboot-install/tree\n";
     fs::create_dir_all(p("tree")).unwrap();
     fs::write(p("tree/data"), "installed\n").unwrap();
-    let rt = standin::runtime(&w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"));
+    let rt = psboot_test::standin::runtime(&w, "rt", method, &["mke2fs", "mkdir", "mount"], &[], Some("tree"));
     let reg = Registry::start(rt, None);
     sized(&p("ssd.img"), 8 << 30);
     let (head, tail) = (random(32 * MIB), random(PS5_TAIL as usize * 512));

@@ -1,13 +1,21 @@
 //! The installer's settings (psboot_images::settings), which the payload puts at the front of the installer's
 //! initramfs, with the time.
 
+use psboot_formats::cpio;
+use std::io;
+
 /// The installer's settings in its initramfs.
 pub const INSTALL: &str = "ps5-install.conf";
 /// The time in unix seconds, beside them.
 pub const TIME: &str = "ps5-install.time";
 
-use psboot_formats::cpio;
-use std::io;
+/// What ps5-install is called by, in psboot-ps5's menu and in ps5-install itself: the catalog's list, its command,
+/// and the payload's way to store an image on a USB drive.
+pub const WORDS: psboot_images::installer::Words = psboot_images::installer::Words {
+    list: "ps5",
+    command: "ps5-install",
+    download: Some("the payload's \"Download to the USB drive for an offline install\""),
+};
 
 /// The installer's settings as an archive.
 pub fn settings_cpio(data: &[u8]) -> io::Result<Vec<u8>> {

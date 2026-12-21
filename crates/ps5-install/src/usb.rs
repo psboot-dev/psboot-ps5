@@ -5,11 +5,11 @@ use crate::{DEVICE_WAIT, set_root_arg};
 use ps5_platform::gpt::{self, Entry, Layout};
 use ps5_platform::probe::probe;
 use ps5_platform::root::{PENDING, USB_FAT, USB_ROOT, is_m2};
-use psboot_install::auto::cancel_point;
-use psboot_install::config::config;
-use psboot_install::root::{Root, image_psboot};
-use psboot_install::target::{Target, fs_on, unfinished};
+use psboot_install::cancel_point;
+use psboot_install::config;
 use psboot_install::{BLKRRPART, Dev, Res, log, open, part_path, run, sysfs, wait_for, with_mounted};
+use psboot_install::{Root, image_psboot};
+use psboot_install::{Target, fs_on, unfinished};
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::fd::AsRawFd;
@@ -238,7 +238,7 @@ fn kernel_parts(disk: &str, sector: u64, table: &[Entry], data: bool) -> Res {
     };
     let data = in_table(table, DATA).filter(|_| data);
     if ps5_platform::root::is_block(Path::new(disk)) {
-        psboot_install::blkpg::kernel_parts(disk, sector, &[&[root, fat][..], data.as_slice()].concat())?;
+        psboot_install::kernel_parts(disk, sector, &[&[root, fat][..], data.as_slice()].concat())?;
     }
     Ok(())
 }
@@ -288,7 +288,7 @@ fn by_name(name: &str, size: u64, data: u64) -> Res<Drive> {
 
 /// `disk`, to be erased and partitioned: not one with an image store, nor one too small.
 fn to_erase(disk: String, size: u64, sector: u64, data: u64) -> Res<Drive> {
-    if let Some(p) = psboot_install::store::on_disk(&disk) {
+    if let Some(p) = psboot_install::store_on_disk(&disk) {
         return Err(format!(
             "{disk} holds an image store on {p} (psboot/images): erasing the drive would lose it; not changing it. \
              Pick a USB drive without one, or move the store to another drive"

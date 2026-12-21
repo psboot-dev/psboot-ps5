@@ -71,7 +71,7 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
 /// from /data), else the first with the boot files off the M.2 SSD, which the loader never reads. None when no FAT
 /// has the boot files.
 pub fn started_from() -> Option<PathBuf> {
-    match psboot_core::kernel_option(opt::STARTED_FROM) {
+    match psboot::kernel_option(opt::STARTED_FROM) {
         Some(spec) if spec == ps5_platform::arg::NO_FAT => return None,
         Some(spec) => return psboot::disk::node(&spec),
         None => {}

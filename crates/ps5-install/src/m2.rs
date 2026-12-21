@@ -3,14 +3,14 @@ use crate::{DEVICE_WAIT, keep_cmdline, set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL};
 use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT};
 use ps5_platform::{boot_files, cmdline, is_ps5};
-use psboot_install::auto::cancel_point;
-use psboot_install::config::{config, hook};
-use psboot_install::root::{Root, image_psboot};
-use psboot_install::target::{Target, fs_on, unfinished};
-use psboot_install::udev::props;
+use psboot_install::cancel_point;
+use psboot_install::udev_props as props;
 use psboot_install::{
     BLKRRPART, Dev, Res, confirm, dev_name, log, mounted, open, part_path, sysfs, wait_for, with_mounted,
 };
+use psboot_install::{Root, image_psboot};
+use psboot_install::{Target, fs_on, unfinished};
+use psboot_install::{config, test_hook as hook};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;

@@ -16,16 +16,14 @@ publish = false
 psboot = { git = "https://github.com/psboot-dev/psboot", default-features = false, features = ["bootc", "bt", "commands", "install", "live", "luks", "lvm", "net", "plugins", "remote", "svg", "uefi", "wifi"] }
 psboot-blk = { git = "https://github.com/psboot-dev/psboot" }
 psboot-bootc-layout = { git = "https://github.com/psboot-dev/psboot" }
-psboot-core = { git = "https://github.com/psboot-dev/psboot" }
 psboot-formats = { git = "https://github.com/psboot-dev/psboot" }
 psboot-images = { git = "https://github.com/psboot-dev/psboot" }
 psboot-install = { git = "https://github.com/psboot-dev/psboot" }
 psboot-registry = { git = "https://github.com/psboot-dev/psboot" }
+psboot-test = { git = "https://github.com/psboot-dev/psboot" }
 ps5-platform = { path = "crates/ps5-platform" }
-standin = { path = "crates/standin" }
 libc = "0.2"
 serde_json = "1"
-sha2 = "0.10"
 
 [profile.release]
 opt-level = "s"

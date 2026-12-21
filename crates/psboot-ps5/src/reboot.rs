@@ -4,10 +4,10 @@ use crate::firmware::{KEPT_PAIRINGS, bt_sync, in_front};
 use crate::opt;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use ps5_platform::{CMDLINE_TXT, boot_files};
+use psboot::cpio::{DIR, Entry, FILE};
 use psboot::{cmdline, kexec, log};
 use psboot_bootc_layout::next;
 use psboot_bootc_layout::reboot::{self as warm, PARAM};
-use psboot_core::cpio::{DIR, Entry, FILE};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -286,7 +286,7 @@ mod tests {
         // The shim finds the UKI right after the archive's end, as after the loader's.
         let (archive, rest) = got.split_at(got.len() - 7);
         assert!(rest == b"MZ rest" && archive.len() % 4 == 0);
-        let entries = psboot_core::cpio::read(archive).unwrap();
+        let entries = psboot::cpio::read(archive).unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name).collect();
         assert_eq!(names, ["psboot", "psboot/connection.json"]);
         let j: serde_json::Value = serde_json::from_slice(entries[1].data).unwrap();

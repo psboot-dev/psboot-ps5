@@ -7,8 +7,8 @@ use ps5_platform::conf;
 use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME, is_m2};
 use psboot_images::settings::{self, get};
 use psboot_install::Res;
-use psboot_install::platform::{Bundle, Drive, Names, Platform};
-use psboot_install::target::{self, Target};
+use psboot_install::{Bundle, Drive, Names, Platform};
+use psboot_install::{Target, named_drive};
 use std::fs;
 use std::path::Path;
 
@@ -31,16 +31,13 @@ fn bundle_of(repository: &str) -> String {
 }
 
 static NAMES: Names = Names {
-    list: "ps5",
-    command: "ps5-install",
+    words: conf::WORDS,
     installer: INSTALLER,
     runtime: RUNTIME,
     settings: conf::INSTALL,
     time: conf::TIME,
     title: "PS5 Linux install",
     restart_into: "the PS5 OS",
-    store_how: "store them on a USB drive beforehand (the payload's \"Download to the USB drive for an offline \
-                install\", or ps5-install store IMAGE --to DRIVE in Linux)",
     store_again: "ps5-install store, or the payload's download",
     store_users: "ps5-install and the installer in stage-1",
 };
@@ -54,7 +51,7 @@ impl Platform for Ps5 {
     /// it is not yet; with drive= and drive_size= (a menu's) that drive, the M.2 SSD or a USB drive erased and
     /// partitioned. Never a default: the M.2 SSD is erased when it has no Linux yet.
     fn target(&self, conf: &str) -> Res<Box<dyn Target>> {
-        let named = target::named(conf)?;
+        let named = named_drive(conf)?;
         match get(conf, settings::TARGET) {
             Some("m2") => {
                 if let Some(d) = named.filter(|d| crate::m2::disk_path().as_ref() != Ok(d)) {
@@ -121,7 +118,7 @@ mod tests {
 
     #[test]
     fn the_target_is_named() {
-        psboot_install::platform::set(&PS5);
+        psboot_install::set_platform(&PS5);
         let name = |conf: &str| PS5.target(conf).map(|d| d.name());
         assert_eq!(name("image=x\ntarget=m2\n"), Ok(M2_ROOT));
         assert_eq!(name("image=x\ntarget=usb\n"), Ok(USB_ROOT));

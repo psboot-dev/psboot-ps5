@@ -40,7 +40,8 @@ ruzstd = "0.9.1"
 [dev-dependencies]
 # The tests ask the payload's own page, over plain HTTP.
 ureq = { version = "3", default-features = false }
-standin = { path = "../crates/standin" }
+# The stand-in registry and runtime.
+psboot-test = { git = "https://github.com/psboot-dev/psboot" }
 
 [[test]]
 name = "payload"
