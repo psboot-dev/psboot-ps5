@@ -33,8 +33,8 @@ jobs:
       - name: Lock files at psboot's main
         id: lock
         run: |
-          old="$(stage1/psboot-rev.sh Cargo.lock)"
-          old="${old#* }"
+          pin="$(stage1/psboot-rev.sh Cargo.lock)"
+          url="${pin% *}" old="${pin#* }"
           new="$(bash .github/bump-pr.sh head "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot")"
           echo "psboot $old -> $new"
           # Stage-1's build takes psboot-build, psboot-stub and psbootctl from it, which psboot's CI publishes after its tests.
@@ -43,7 +43,7 @@ jobs:
             exit 0
           fi
           # The digest its manifest has now, which stage1/build.sh checks after its pull.
-          echo "$new sha256:$(sha256sum < "$RUNNER_TEMP/psboot.json" | cut -d" " -f1)" > psboot.digest
+          printf '%s %s\nsha256:%s\n' "$url" "$new" "$(sha256sum < "$RUNNER_TEMP/psboot.json" | cut -d" " -f1)" > psboot.digest
           # The payload's manifest names its PS5 crates by path.
           payload/deps.sh
           cargo update -p psboot-core --precise "$new"

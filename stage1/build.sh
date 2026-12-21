@@ -43,8 +43,8 @@ fi
 # has it, for "Try Linux…") and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>,
 # PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file> and PSBOOT_ROOTFS=<file> take others
 # (a local psboot's).
-# psboot.digest, "<rev> sha256:<hex>", is the digest $PSBOOT's manifest had when bump.yml pinned rev: the tag can be
-# pushed again, and a $PSBOOT with another digest is not used.
+# psboot.digest, "<url> <rev>" then "sha256:<hex>", holds the digest $PSBOOT's manifest had when bump.yml pinned rev:
+# the tag can be pushed again, and a $PSBOOT with another digest is not used.
 # U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
 # UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
 # downloads and builds between runs.
@@ -56,7 +56,7 @@ owner="${url#https://github.com/}"
 PSBOOT="ghcr.io/${owner%%/*}/psboot:${rev::12}"
 PSBOOT="${PSBOOT,,}"
 drev="" digest=""
-[ ! -f "$ROOT/psboot.digest" ] || read -r drev digest _ < "$ROOT/psboot.digest" || true
+[ ! -f "$ROOT/psboot.digest" ] || { read -r _ drev && read -r digest; } < "$ROOT/psboot.digest" || true
 # Its manifest's digest as podman has it; empty without it.
 stored() {
     "$PODMAN" artifact inspect "$PSBOOT" 2>/dev/null | grep -o '"Digest": *"sha256:[0-9a-f]*"' | grep -o 'sha256:.*[0-9a-f]' || true
@@ -69,7 +69,7 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
     fi
     if [ -z "$pulled" ]; then
         if [ "$drev" != "$rev" ] || ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "psboot.digest is not for psboot $rev: bump.yml writes it with the lock files; by hand: $rev sha256:<the sha256 of skopeo inspect --raw docker://$PSBOOT>" >&2
+            echo "psboot.digest is not for psboot $rev: bump.yml writes it with the lock files; by hand: \"$url $rev\", then sha256:<the sha256 of skopeo inspect --raw docker://$PSBOOT>" >&2
             exit 1
         fi
         if [ "$(stored)" != "$digest" ] && ! "$PODMAN" artifact pull "$PSBOOT"; then
