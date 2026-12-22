@@ -16,6 +16,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -171,7 +172,8 @@ fn root_in(f: &File, sectors: u64) -> Res<bool> {
         }
         match gpt::read_at(f, lba, 512) {
             Some(t) if t.iter().any(|e| e.n == 1 && e.name == M2_ROOT) => return Ok(true),
-            Some(t) => others |= ps5.contains(&lba) && !t.is_empty(),
+            // init_empty's, with nothing in it yet.
+            Some(t) => others |= ps5.contains(&lba) && t.iter().any(|e| Some(e.n) != gpt::m2_esp(&t)),
             None => failed = true,
         }
     }
@@ -191,12 +193,34 @@ fn has_root(path: &str) -> Res<bool> {
 }
 
 pub fn init(yes: bool) -> Res {
-    init_as(yes, false)
+    init_as(yes, false, true)
+}
+
+/// [`init`] without the root, on an SSD with no Linux partition, for a person to divide: the ESP is formatted.
+pub fn init_empty() -> Res {
+    init_as(true, true, false)?;
+    let esp = esp()?;
+    wait_for(DEVICE_WAIT, || Path::new(&esp).exists());
+    let o = Command::new("mkfs.vfat").arg(&esp).output().map_err(|e| format!("mkfs.vfat: {e}"))?;
+    match o.status.success() {
+        true => Ok(()),
+        false => Err(format!("mkfs.vfat {esp}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+    }
+}
+
+/// The partitions init makes: the root, unless a person makes it, and the ESP.
+pub fn parts(last_lba: u64, root: bool) -> Res<Vec<Entry>> {
+    let (start, end, esp_end) = layout(last_lba);
+    let mut v = vec![entry(2, gpt::ESP, guid()?, end + 1, esp_end, M2_ESP)];
+    if root {
+        v.insert(0, entry(1, gpt::ROOT_X86_64, guid()?, start, end, M2_ROOT));
+    }
+    Ok(v)
 }
 
 /// [`init`]; with `first`, only while the SSD still has no Linux partition, looked for through the handle that
-/// writes the table.
-fn init_as(yes: bool, first: bool) -> Res {
+/// writes the table; without the `root`, only the ESP is made.
+fn init_as(yes: bool, first: bool, root: bool) -> Res {
     let path = disk_path()?;
     let (d, last_lba) = init_ready(true)?;
     if first && root_in(&d.f, d.size / 512).map_err(|e| format!("{path}: {e}"))? {
@@ -205,15 +229,14 @@ fn init_as(yes: bool, first: bool) -> Res {
     let (start, end, esp_end) = layout(last_lba);
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
-    log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
+    if root {
+        log(&format!("partition 1: LBA {start}..{end} ({} GiB), named {M2_ROOT}", (end - start + 1) >> 21));
+    }
     log(&format!("partition 2: LBA {}..{esp_end} ({} GiB), the ESP, named {M2_ESP}", end + 1, ESP_SECTORS >> 21));
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
-    let mut parts = vec![
-        entry(1, gpt::ROOT_X86_64, guid()?, start, end, M2_ROOT),
-        entry(2, gpt::ESP, guid()?, end + 1, esp_end, M2_ESP),
-    ];
+    let mut parts = parts(last_lba, root)?;
     // Without the ESP, as older versions made it: PSBOOT_INSTALL_ESP=0 (the migration test).
-    if hook("ESP").is_some_and(|e| e == "0") {
+    if root && hook("ESP").is_some_and(|e| e == "0") {
         parts.truncate(1);
         parts[0].last_lba = esp_end;
     }
@@ -225,6 +248,9 @@ fn init_as(yes: bool, first: bool) -> Res {
             log("the kernel did not re-read the partition table; reboot before installing");
         }
     }
+    if !root {
+        return Ok(());
+    }
     log("done: start PS5 OS once; if it asks to format the M.2 SSD, do not, the SSD cannot be used this way");
     log("then start Linux from the USB drive again and run: sudo ps5-install install");
     Ok(())
@@ -233,13 +259,9 @@ fn init_as(yes: bool, first: bool) -> Res {
 /// The ESP init makes: psboot's boot files, and the composefs backend's kernels and entries.
 pub fn esp() -> Res<String> {
     let disk = disk_path()?;
-    gpt::table(Path::new(&disk), 512)
-        .iter()
-        .find(|e| e.kind == gpt::ESP && e.name == M2_ESP)
-        .map(|e| part_path(&disk, e.n))
-        .ok_or_else(|| {
-            format!("{disk} has no ESP after the root; init makes one (and erases the SSD): sudo ps5-install init")
-        })
+    gpt::m2_esp(&gpt::table(Path::new(&disk), 512)).map(|n| part_path(&disk, n)).ok_or_else(|| {
+        format!("{disk} has no ESP after the root; init makes one (and erases the SSD): sudo ps5-install init")
+    })
 }
 
 /// The partition's GPT name: the PS5 kernel's, else ours (a test's disk).
@@ -359,7 +381,7 @@ impl Target for M2 {
                     left = left.saturating_sub(ERASE_NOTICE);
                 }
                 cancel_point()?;
-                init_as(true, true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+                init_as(true, true, true).map_err(|e| format!("could not partition the SSD: {e}"))?;
                 wait_for(DEVICE_WAIT, || Path::new(&part).exists());
             }
             Init::Esp => {

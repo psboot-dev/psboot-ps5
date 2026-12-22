@@ -4,7 +4,7 @@ use ps5_install::platform::PS5;
 use ps5_platform::gpt::ps5_table;
 use ps5_platform::root::M2_ROOT;
 use psboot_install::{
-    Args, Config, Program, Res, Root, Target, as_root, find_runtime, log, main_with, names, udev_props,
+    Args, Config, Program, Res, Root, Target, as_root, find_runtime, get_partitioner, log, main_with, names, udev_props,
 };
 use psboot_registry::size;
 use std::process::Command;
@@ -14,6 +14,10 @@ Installs a Linux image from an image list on the PS5's M.2 SSD. Run it on a PS5 
 
 Usage:
   ps5-install init               partition the SSD, erasing it
+  ps5-install partitioner REF    download the partitioning tool that the catalog names, into RAM
+  ps5-install partition DRIVE [--erase] [-- PROGRAM ARGS...]
+                                 run it, or PROGRAM, on the SSD's free space and Linux partitions (PSBOOT_DISKS:
+                                 their nodes); with --erase, the SSD, which has no Linux yet, erased first
   ps5-install install [IMAGE]    install IMAGE (default: the image this install follows) and boot from the SSD
   ps5-install method ARGS...     the image list's own commands, in its runtime (see the list's README);
                                  --target m2|usb in ARGS names the drive
@@ -54,7 +58,14 @@ impl Program for Ps5Install {
     }
 
     fn options(&self) -> &'static [(&'static str, bool)] {
-        &[("--dry-run", false), ("--filesystem", true), ("--label", true), ("--backend", true), ("--disk", true)]
+        &[
+            ("--dry-run", false),
+            ("--filesystem", true),
+            ("--label", true),
+            ("--backend", true),
+            ("--disk", true),
+            ("--erase", false),
+        ]
     }
 
     /// Its lines in the log, and no progress lines.
@@ -84,6 +95,10 @@ impl Program for Ps5Install {
                 Ok(())
             }
             ["init"] => as_root().and_then(|()| m2::init(a.yes)),
+            ["partitioner", reference] => as_root().and_then(|()| get_partitioner(reference)),
+            ["partition", drive, program @ ..] => {
+                as_root().and_then(|()| ps5_install::partition(drive, a.switch("--erase"), program))
+            }
             ["install", image @ ..] if image.len() < 2 => as_root().and_then(|()| {
                 let (fs, backend) = (a.value("--filesystem").unwrap_or(""), a.value("--backend").unwrap_or(""));
                 let label = a.value("--label").unwrap_or(M2_ROOT);

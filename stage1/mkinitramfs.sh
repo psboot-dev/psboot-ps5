@@ -122,6 +122,7 @@ add_modules() { # <list> <name in /modules>
 add_modules /src/stage1/modules stage1.list "${3:-none}"
 add_modules /src/stage1/modules.bt bt.list "${3:-none}"
 add_modules /src/stage1/modules.net net.list "${3:-none}"
+add_modules /src/stage1/modules.partition partition.list "${3:-none}"
 # psboot's Wi-Fi runs it from /usr/sbin.
 apk add --no-cache wpa_supplicant wireless-regdb >/dev/null
 p="$(command -v wpa_supplicant)" || { echo "no wpa_supplicant" >&2; exit 1; }

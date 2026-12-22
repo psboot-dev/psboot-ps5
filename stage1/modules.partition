@@ -1,0 +1,3 @@
+# Modules ps5-install partition loads (plus dependencies).
+nbd         # the partitioning tool's disks
+dm-crypt    # an encrypted partition it opens
