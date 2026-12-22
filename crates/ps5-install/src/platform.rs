@@ -1,10 +1,11 @@
 //! The PS5 as psboot-install's platform: its names, its targets by the settings' `target=` (m2, usb), the M.2 SSD,
 //! which it installs to, the Wi-Fi the loader hands over, and the method's drives and steps.
 use crate::m2::{Fat, M2};
-use crate::method;
 use crate::usb::Usb;
+use crate::{hand, method};
 use ps5_platform::conf;
 use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME, is_m2};
+use psboot_images::installer::PART;
 use psboot_images::settings::{self, get};
 use psboot_install::Res;
 use psboot_install::{Bundle, Drive, Names, Platform};
@@ -49,7 +50,7 @@ impl Platform for Ps5 {
 
     /// The M.2 SSD, or with target=usb the USB drive, with usb_size=<bytes> the one of that size, partitioned when
     /// it is not yet; with drive= and drive_size= (a menu's) that drive, the M.2 SSD or a USB drive erased and
-    /// partitioned. Never a default: the M.2 SSD is erased when it has no Linux yet.
+    /// partitioned; with target=part, partitions of the M.2 SSD that a person chose. Never a default: the M.2 SSD is erased when it has no Linux yet.
     fn target(&self, conf: &str) -> Res<Box<dyn Target>> {
         let named = named_drive(conf)?;
         match get(conf, settings::TARGET) {
@@ -69,6 +70,7 @@ impl Platform for Ps5 {
                     None => Ok(Box::new(Usb::new(size, data))),
                 }
             }
+            Some(PART) => hand::target(conf),
             t => Err(format!(
                 "the installer settings have target={}, not target=m2 or target=usb; update the payload and get the \
                  installer again",
