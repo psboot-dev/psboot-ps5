@@ -89,7 +89,8 @@ fn reg_bytes(key: i64, n: usize) -> Option<Vec<u8>> {
 }
 
 /// Registry keys of PS5 OS's network settings (ps5-payload-dev/regdump). A profile's key is
-/// `(profile - 1) * PROFILE_STEP + key`, for profiles 1..=PROFILES.
+/// `(profile - 1) * PROFILE_STEP + key`, for profiles 1..=PROFILES. Seen to hold on a PS5 Slim with system software
+/// 13.60.
 const CURRENT_PROFILE: i64 = 0x1419_0B00;
 const PROFILE_STEP: i64 = 0x10000;
 const PROFILES: i64 = 10;
@@ -128,6 +129,7 @@ pub fn networks() -> Vec<(String, Option<String>)> {
 }
 
 /// The Bluetooth pairings: 32 registry slots from this key on, 0x10000 apart (ps5-linux-loader's bluetooth.c).
+/// Seen to hold on a PS5 Slim with system software 13.60.
 const BT_INFO_KEY: i64 = 0x1201_0100;
 const BT_SLOTS: i64 = 32;
 
@@ -170,7 +172,8 @@ unsafe extern "C" {
     fn sysctl(name: *const i32, namelen: u32, old: *mut u8, oldlen: *mut usize, new: *const u8, newlen: usize) -> i32;
 }
 
-/// `struct statfs` of the SDK (FreeBSD 11): its size, and f_mntfromname and f_mntonname.
+/// `struct statfs` of the SDK (FreeBSD 11): its size, and f_mntfromname and f_mntonname. Seen to hold on a PS5 Slim
+/// with system software 13.60.
 const STATFS_SIZE: usize = 472;
 const STATFS_FROM: usize = 296;
 const STATFS_ON: usize = 384;
@@ -218,7 +221,8 @@ const CTL_KERN: i32 = 1;
 const KERN_PROC: i32 = 14;
 const KERN_PROC_PROC: i32 = 8;
 const KERN_PROC_FILEDESC: i32 = 33;
-/// `struct kinfo_proc` as this kernel has it (ps5-payload-dev/shsrv): ki_pid and ki_comm.
+/// `struct kinfo_proc` as this kernel has it (ps5-payload-dev/shsrv): ki_pid and ki_comm. Seen to hold on a PS5 Slim
+/// with system software 13.60.
 const KI_PID: usize = 72;
 const KI_COMM: std::ops::Range<usize> = 447..464;
 
