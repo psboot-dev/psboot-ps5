@@ -655,8 +655,14 @@ fn cmdline_files() {
     eprintln!("=== a word on a second line joins the first: the loader reads one ===");
     p.post("file?name=data_dir/cmdline.txt", &text("quiet\npsboot.unbind\n"));
     assert_eq!(ps5.data_cmdline(), "quiet psboot.unbind psboot.root=LABEL=ps5root-m2\n");
-    p.post("file?name=data_dir/cmdline.txt", &text(""));
-    assert_eq!(ps5.data_cmdline().trim_end(), "psboot.root=LABEL=ps5root-m2");
+
+    eprintln!("=== nothing saved: the default arguments ===");
+    p.post("file?name=data_dir/cmdline.txt", &text(" \n"));
+    let default = format!("{} psboot.root=LABEL=ps5root-m2\n", ps5_platform::DEFAULT_CMDLINE);
+    assert_eq!(ps5.data_cmdline(), default);
+    p.post("file?name=usb/cmdline.txt", &text(""));
+    let usb = fs::read_to_string(ps5.p("fs/mnt/usb0/cmdline.txt")).unwrap();
+    assert_eq!(usb, format!("{}\n", ps5_platform::DEFAULT_CMDLINE));
 }
 
 /// Without an image list to read, no installer is made without a runtime, and one that waits keeps its own.
