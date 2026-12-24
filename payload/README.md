@@ -7,7 +7,8 @@ Installs Linux on a USB drive or on the PS5's M.2 SSD, and starts it with psboot
   and as a QR code; Advanced → Phones and PCs on the PS5 turns the code off.
 - Install Linux: an image from the image list, on a USB drive or on the M.2 SSD. A USB drive without Linux is erased
   whole, and Linux starts at once to install on it. On a USB drive with Linux, or on the M.2 SSD, the next start of
-  Linux installs; an M.2 SSD without Linux is ERASED, games too, after a countdown.
+  Linux installs; an M.2 SSD without Linux is ERASED, games too, after a countdown. To divide the SSD yourself: "Keep the
+  Linux on the M.2 SSD", then Start Linux with the boot menu on the TV, and "Install Linux…" there.
 - Start Linux: from the boot files on a USB drive, else from those in `/data/ps5-linux/`.
 - Offline installs: "Download to the USB drive for an offline install" stores an image on another USB drive, which
   the installer takes instead of the network
