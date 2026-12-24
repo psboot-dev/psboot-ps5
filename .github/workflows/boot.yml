@@ -151,6 +151,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # The bundle's signature: cosign's, by this workflow, with no key.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -187,7 +189,22 @@ jobs:
           sudo podman artifact extract --title psboot-build-x86_64 "${psboot,,}" work/psboot-build
           sudo chmod 0755 work/psboot-build
           sudo env PS5_INSTALL=out/ps5-install PSBOOT_BUILD=work/psboot-build \
+            IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest" \
             bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      # psboot's docs/contracts.md, "Kernel bundle"; checked as an install checks it.
+      - name: The bundles' signatures
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          s=SHA256SUMS.sigstore.json
+          # out/platform is latest, out/platform-<kind> latest-<kind>.
+          for d in out/platform*; do
+            cosign sign-blob --yes --signing-config .github/signing-config.json --bundle "$RUNNER_TEMP/$s" "$d/SHA256SUMS"
+            sudo install -m 0644 "$RUNNER_TEMP/$s" "$d/$s"
+            out/ps5-install signed "$d" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest${d#out/platform}" \
+              "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+          done
       - name: psboot-ps5's unit tests, for the test tag
         run: |
           rustup toolchain install
@@ -223,7 +240,7 @@ jobs:
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
             # The platform kernel's bundle, which ps5-install kernel takes (latest by default).
-            (cd platform && sudo podman artifact add "$image-platform:$t" vmlinuz bundle.img cmdline release native)
+            (cd platform && sudo podman artifact add "$image-platform:$t" *)
             [ "$t" = latest ] && continue
             sudo podman artifact push "$image:$t"
             sudo podman artifact push "$image:test-$t"
