@@ -1,10 +1,10 @@
 //! The PS5's part of `ps5-install method ARGS` (psboot_install::method): `--target m2|usb` names a drive, which the
 //! method gets as devices; the PS5's steps it asks for while it runs are [`step`]'s.
 use crate::m2::{self, disk_path, layout, open_disk, part};
-use crate::{keep_cmdline, shipped_boot_files};
+use crate::{keep_cmdline, shipped_boot_files, usb};
 use ps5_platform::gpt::{self, Entry};
 use ps5_platform::probe::probe;
-use ps5_platform::root::{M2_ESP, M2_ROOT, USB_FAT, USB_ROOT, is_m2};
+use ps5_platform::root::{M2_ESP, M2_ROOT, USB_ROOT};
 use ps5_platform::{boot_files, write_boot_files};
 use psboot_install::Drive;
 use psboot_install::image_psboot;
@@ -19,7 +19,7 @@ pub fn drive(target: &str) -> Res<Drive> {
     match target {
         "m2" => m2_drive(),
         "usb" => {
-            let (root, fat) = (usb_part(USB_ROOT)?, usb_part(USB_FAT)?);
+            let (root, fat) = usb::partitioned(0)?;
             let args = ["--root", &root, "--esp", &fat, "--label", USB_ROOT].map(String::from).to_vec();
             let parts = vec![root, fat.clone()];
             // The method formats the FAT, which is the loader's, and bootctl puts systemd-boot on it: psboot goes back,
@@ -94,23 +94,6 @@ fn init_parts(table: &[Entry], root: &Entry, last_lba: u64) -> Option<Vec<(u32, 
     as_made.then_some(parts)
 }
 
-/// The partition named name on a disk other than the M.2 SSD, as the kernel lists it.
-fn usb_part(name: &str) -> Res<String> {
-    let mut found = vec![];
-    for e in fs::read_dir("/sys/class/block").into_iter().flatten().flatten() {
-        let uevent = fs::read_to_string(e.path().join("uevent")).unwrap_or_default();
-        let dev = e.file_name().to_string_lossy().into_owned();
-        if !is_m2(&dev) && uevent.lines().any(|l| l == format!("PARTNAME={name}")) {
-            found.push(format!("/dev/{dev}"));
-        }
-    }
-    match &found[..] {
-        [one] => Ok(one.clone()),
-        [] => Err(format!("no USB drive with a partition named {name}")),
-        _ => Err(format!("more than one partition named {name}; unplug all USB drives but one")),
-    }
-}
-
 /// The steps the method asks for, run as the runtime's METHOD_PLATFORM (psboot_install::METHOD_PLATFORM) inside
 /// it: `devices DEV`, udev's database for DEV's disk, which lsblk and bootc read and udev cannot write for the M.2
 /// SSD's GPT; `esp`, the M.2 SSD's ESP after its root, which the method has shrunk to make room.
@@ -139,7 +122,7 @@ pub fn step(step: &[String]) -> Res {
 /// the writer closes the SSD, others (a test's loop disk) cannot read it.
 fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
     psboot_install::kernel_parts(&disk_path()?, 512, parts)
-        .map_err(|e| format!("{e}; boot again and run convert again"))
+        .map_err(|e| format!("{e}; restart and run the command again"))
 }
 
 #[cfg(test)]

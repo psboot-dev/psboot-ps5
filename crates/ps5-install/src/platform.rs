@@ -50,7 +50,8 @@ impl Platform for Ps5 {
 
     /// The M.2 SSD, or with target=usb the USB drive, with usb_size=<bytes> the one of that size, partitioned when
     /// it is not yet; with drive= and drive_size= (a menu's) that drive, the M.2 SSD or a USB drive erased and
-    /// partitioned; with target=part, partitions of the M.2 SSD that a person chose. Never a default: the M.2 SSD is erased when it has no Linux yet.
+    /// partitioned; with target=part, partitions of the M.2 SSD that a person chose. Never a default:
+    /// the M.2 SSD is erased when it has no Linux yet.
     fn target(&self, conf: &str) -> Res<Box<dyn Target>> {
         let named = named_drive(conf)?;
         match get(conf, settings::TARGET) {
@@ -72,7 +73,7 @@ impl Platform for Ps5 {
             }
             Some(PART) => hand::target(conf),
             t => Err(format!(
-                "the installer settings have target={}, not target=m2 or target=usb; update the payload and get the \
+                "the installer settings have target={}, not target=m2, usb or part; update the payload and get the \
                  installer again",
                 t.unwrap_or("")
             )),
