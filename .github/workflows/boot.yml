@@ -206,6 +206,17 @@ jobs:
             out/ps5-install signed "$d" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest${d#out/platform}" \
               "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stock
+          path: |
+            out/psboot.efi
+            out/uboot-shim
+            out/psboot-ps5
+            out/psbootctl
+            out/ps5-install
+            work/psboot-build
+          retention-days: 1
       - name: psboot-ps5's unit tests, for the test tag
         run: |
           rustup toolchain install
@@ -266,9 +277,27 @@ jobs:
             sudo podman artifact push "$a"
           done
 
+  # An image as it comes on the platform kernel's bundle, with the Fedora before's kernel in it: QEMU is no PS5.
+  stock:
+    needs: boot
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stock
+      - name: Stock fedora-bootc in QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 cpio kmod zstd xz-utils >/dev/null
+          chmod 0755 work/psboot-build out/psboot-ps5 out/psbootctl out/ps5-install
+          sudo env PSBOOT_BUILD=work/psboot-build bash tests/stock-test.sh \
+            quay.io/fedora/fedora-bootc:45 quay.io/fedora/fedora-bootc:44 out
+
   boot-ok:
     if: always()
-    needs: [kernel, platform, boot]
+    needs: [kernel, platform, boot, stock]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
