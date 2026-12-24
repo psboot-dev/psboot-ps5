@@ -122,6 +122,11 @@ impl Platform for Ps5 {
         method::step(step)
     }
 
+    /// bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's partition table.
+    fn env(&self) -> &'static [(&'static str, &'static str)] {
+        &[("SYSTEMD_RELAX_ESP_CHECKS", "1")]
+    }
+
     fn kernel_bundle(&self) -> Option<Bundle> {
         Some(Bundle { image: kernel_bundle(), native: Some(NATIVE.into()) })
     }

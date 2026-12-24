@@ -181,7 +181,7 @@ fn install_from_a_store() {
     assert!(ok, "{out}");
     sized(&w.p("root.img"), 64 << 20);
     let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
-    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 3"), "{out}");
+    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 4 and 3"), "{out}");
     assert!(out.contains(&format!("; it is from the image store on {} (psboot/images/runtime-", usb.0)), "{out}");
     assert!(out.contains("store the image again with this ps5-install's catalog"), "{out}");
 }

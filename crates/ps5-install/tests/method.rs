@@ -22,8 +22,9 @@ static INSTALLING: Mutex<()> = Mutex::new(());
 fn method() {
     let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let w = Work::new("ps5-install-method");
-    let script = "#!/bin/sh\n[ \"$1\" = contract ] && { echo 3; exit 0; }\n\
+    let script = "#!/bin/sh\n[ \"$1\" = contract ] && { echo $METHOD_CONTRACT; exit 0; }\n\
                   echo \"args: $*\"\necho \"command: $METHOD_COMMAND\"\n\
+                  env=$(\"$METHOD_PLATFORM\" env) && echo \"env: [$env]\"\n\
                   \"$METHOD_PLATFORM\" devices /dev/null && echo 'devices: done'\n\
                   \"$METHOD_PLATFORM\" frobnicate || echo 'frobnicate: refused'\nexit 3\n";
     // ps5-install's libraries for the platform's copy.
@@ -46,6 +47,7 @@ fn method() {
     let want = format!("args: convert --root {ssd}1 --esp {ssd}2 --label ps5root-m2 --format-esp --shrink-for-esp");
     assert!(out.lines().any(|l| l.starts_with(&want) && l.ends_with(" -y")), "{want}");
     assert!(out.contains("\ncommand: sudo ps5-install method convert --target m2\n"));
+    assert!(out.contains("\nenv: [SYSTEMD_RELAX_ESP_CHECKS=1]\n"), "{out}");
     assert!(out.contains("\ndevices: done\n") && out.contains("\nfrobnicate: refused\n"));
     assert!(out.contains("platform: unknown step: frobnicate"));
     assert!(!Path::new("/run/psboot-install-runtime").exists());
