@@ -240,6 +240,7 @@ fn save_file(name: &str, text: &str) -> Resp {
     let Some(path) = file_path(name) else {
         return json_reply(404, json!({ "error": "no such file" }));
     };
+    // All that was typed is arguments, of which the loader reads one line.
     let line = cmdline::one_line(text);
     let line = if line.is_empty() { ps5_platform::DEFAULT_CMDLINE } else { &line };
     let text = match name {

@@ -22,7 +22,7 @@ pub mod arg {
     }
 }
 
-/// Next to the boot files, optional: the kernel arguments' first line, and VRAM in hex.
+/// Next to the boot files, optional: the kernel arguments, its first line ([`cmdline::line`]), and VRAM in hex.
 pub const CMDLINE_TXT: &str = "cmdline.txt";
 pub const VRAM_TXT: &str = "vram.txt";
 /// The kernel and initrd as upstream's loader has them, read when [`SHIM`] is missing.
