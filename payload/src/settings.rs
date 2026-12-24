@@ -90,7 +90,7 @@ pub enum InstallTarget {
 
 /// The installer's settings from the payload's, without the Wi-Fi, for `target`. They name the runtime, as the
 /// installer knows no image list: when that cannot be read, the one in `waiting`, the settings they replace, else it
-/// is an error.
+/// is an error. A payload made without an image list names none, and the installer takes an image store's.
 pub fn installer(conf: &str, target: InstallTarget, waiting: Option<&str>) -> Result<String, String> {
     let mut text = conf::without(conf, &[&NOT_FOR_INSTALLER[..], &[conf::TARGET, conf::USB_SIZE]].concat());
     text += &match target {
@@ -98,7 +98,7 @@ pub fn installer(conf: &str, target: InstallTarget, waiting: Option<&str>) -> Re
         InstallTarget::Usb(None) => "target=usb\n".into(),
         InstallTarget::Usb(Some(size)) => format!("target=usb\nusb_size={size}\n"),
     };
-    if conf::get(&text, "runtime").is_none() {
+    if conf::get(&text, "runtime").is_none() && crate::images::has_catalog() {
         let runtime = match (crate::images::runtime(), waiting) {
             (Ok(r), _) => Some(r),
             (Err(e), Some(was)) => {
@@ -233,5 +233,14 @@ mod tests {
         assert_eq!(conf, "image=a\nwifi_ssid= my net \nlabel=my root\n");
         assert_eq!(conf::get(&conf, "wifi_ssid"), Some(" my net "));
         assert_eq!(conf::get(&conf, "label"), Some("my root"), "only a Wi-Fi name keeps its spaces");
+    }
+
+    #[test]
+    fn a_payload_without_an_image_list_names_no_runtime() {
+        if crate::images::has_catalog() {
+            return;
+        }
+        let text = installer("image=a\nwifi_psk=p\n", InstallTarget::M2, None).unwrap();
+        assert_eq!(text, "image=a\ntarget=m2\n");
     }
 }
