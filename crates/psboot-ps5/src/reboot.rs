@@ -150,7 +150,7 @@ fn plan(f: Found, started_from: impl FnOnce(&str) -> String, held: impl FnOnce()
     // Held as the reboot goes, as a key held as psboot starts: the next psboot sees only keyboards up by then.
     if held() {
         log!("a key is held: psboot's menu next");
-        args = with_param(&args, &format!("menu={}", u64::MAX)).unwrap_or(args);
+        args = with_param(&args, &format!("menu={}", opt::MENU_WAITS)).unwrap_or(args);
     }
     Some(Load { kernel, initrd, args })
 }
@@ -179,7 +179,7 @@ fn cold_display(on_fat: bool, b: &Path) {
         log!("reboot psboot-shim: no psboot boot files in {}; stage-1 as usual", b.display());
         return;
     }
-    let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
+    let p = Path::new(opt::KEEP_DISPLAY_PARAM);
     if p.exists()
         && let Err(e) = fs::write(p, "0")
     {

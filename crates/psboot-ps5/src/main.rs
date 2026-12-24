@@ -212,7 +212,7 @@ impl Plugin for Ps5 {
                 }
                 None => {
                     log!("psboot.ps5.rollback: no previous deployment to boot (none, or it failed): the menu");
-                    format!("psboot.menu={}", u64::MAX)
+                    format!("{}={}", ps5_platform::arg::MENU, opt::MENU_WAITS)
                 }
             };
             psboot::config::once(&word);
@@ -222,7 +222,7 @@ impl Plugin for Ps5 {
     /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
-        let p = Path::new("/sys/module/amdgpu/parameters/keep_display");
+        let p = Path::new(opt::KEEP_DISPLAY_PARAM);
         let entry = || cmdline::get(&b.options.join(" "), &opt::arg(opt::KEEP_DISPLAY)).map(str::to_string);
         let n = psboot::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
         // No amdgpu: no picture to keep.
