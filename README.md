@@ -166,26 +166,29 @@ of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2
 installing" boots an image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init
 stage-1 has.
 
-The method contract, version 3, is stated in psboot's
+The method contract, version 4, is stated in psboot's
 [`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md), which is the reference. With
 `ps5-install` a list's method may rely on this:
 
-- The method is `/usr/libexec/psboot-install/method`. `method contract` prints `3`; `ps5-install` refuses a runtime
-  whose method prints another version, or fails. The method refuses to run when `METHOD_CONTRACT` is not its
-  version.
+- The method is `/usr/libexec/psboot-install/method`. `method contract`, run with `METHOD_CONTRACT=4`, prints the
+  version that the method then runs by; `ps5-install` takes 4, and 3 from 0.1's runtimes, and refuses a runtime
+  whose method prints another version, or fails.
 - It runs chrooted into the runtime, as root, with `/dev` (the host's), `/dev/shm`, `/proc`, `/sys`,
   `/sys/fs/cgroup` (cgroup2) and `/tmp` mounted, the host's `/etc/resolv.conf`, and `PATH=/usr/sbin:/usr/bin`,
-  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT=3` and `METHOD_PLATFORM` in its environment. The host
+  `HOME=/root`, `TERM`, `LANG=C.UTF-8`, `METHOD_CONTRACT` and `METHOD_PLATFORM` in its environment. The host
   has `/var/lib/containers`, `/var/tmp` and `/run/udev`. Its mounts go when it is done.
-- `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] --filesystem ext4|btrfs|xfs --backend
+- `method backends` prints the backends that the method installs on and the files an image must have for each. `ps5-install`
+  refuses an image that lacks one: from an image store before it writes to the drive, else once it is installed.
+- `install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] [--home HOME] --filesystem ext4|btrfs|xfs --backend
   ostree|composefs --label LABEL [-- ARGS]` makes the file systems (FAT on ESP), installs IMAGE with ARGS, leaves
   the root mounted on `/target`, writable, and writes the installed tree's path to `/run/psboot-install/tree`. Its
   output is logged; `ps5-install` labels the root last and writes the boot files.
 - `--source oci:DIR` (install, and `convert` through `ps5-install method`): IMAGE's OCI image layout, by the digest
   the catalog gives it, is at DIR, `/run/psboot-install/source`, which `ps5-install` bind-mounts read-only from an
   image store. The method installs from it and fetches nothing for the image; the installed root follows IMAGE on
-  its registry all the same. For `convert`, IMAGE is its last word when that reads as an image reference (no
-  leading `-` or `/`, a `/` in it) and no word is `--source`; `ps5-install` knows nothing else of its options.
+  its registry all the same. For any command, IMAGE is its `--image` when no word is `--source`; `ps5-install` knows
+  nothing else of its options. `convert`'s last word, when it reads as an image reference, is taken for one release
+  more.
 - `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands, with
   `METHOD_COMMAND` (`sudo ps5-install method WORD [--target T]`, for its hints). `--target m2|usb` in ARGS
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
@@ -194,6 +197,8 @@ The method contract, version 3, is stated in psboot's
   ESP after it. A method that leaves `/run/psboot-install/tree` tells `ps5-install` to put the image's psboot from
   that tree on the drive's FAT or ESP: back on the USB drive's FAT, which bootctl wrote, or on the M.2 SSD's ESP,
   with the root's label in its `cmdline.txt`.
+- `$METHOD_PLATFORM env` prints the environment that the method sets for its tools: `SYSTEMD_RELAX_ESP_CHECKS=1`, as
+  bootctl's check of the ESP's partition type cannot read the M.2 SSD's partition table.
 - `$METHOD_PLATFORM devices DEV` writes udev's database for DEV's disk, which udev cannot read on the M.2 SSD:
   the method runs it before anything reads the database (`bootc install`, lsblk).
 - Exit status 0 is done, 64 a usage error, anything else failed, with the reason in the output.
