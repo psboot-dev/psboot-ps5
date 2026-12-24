@@ -88,21 +88,28 @@ pub enum InstallTarget {
     Usb(Option<u64>),
 }
 
-/// The installer's settings from the payload's, without the Wi-Fi, for `target`.
-pub fn installer(conf: &str, target: InstallTarget) -> String {
+/// The installer's settings from the payload's, without the Wi-Fi, for `target`. They name the runtime, as the
+/// installer knows no image list: when that cannot be read, the one in `waiting`, the settings they replace, else it
+/// is an error.
+pub fn installer(conf: &str, target: InstallTarget, waiting: Option<&str>) -> Result<String, String> {
     let mut text = conf::without(conf, &[&NOT_FOR_INSTALLER[..], &[conf::TARGET, conf::USB_SIZE]].concat());
     text += &match target {
         InstallTarget::M2 => "target=m2\n".into(),
         InstallTarget::Usb(None) => "target=usb\n".into(),
         InstallTarget::Usb(Some(size)) => format!("target=usb\nusb_size={size}\n"),
     };
-    // The installer knows no image list: the runtime the list's method is in, when the list names one.
-    if conf::get(&text, "runtime").is_none()
-        && let Ok(r) = crate::images::runtime()
-    {
-        text += &format!("runtime={r}\n");
+    if conf::get(&text, "runtime").is_none() {
+        let runtime = match (crate::images::runtime(), waiting) {
+            (Ok(r), _) => Some(r),
+            (Err(e), Some(was)) => {
+                log(&format!("the installer's runtime stays as it was: {e}"));
+                conf::get(was, "runtime").map(str::to_string)
+            }
+            (Err(e), None) => return Err(format!("the installer's runtime: {e}")),
+        };
+        text += &runtime.map_or(String::new(), |r| format!("runtime={r}\n"));
     }
-    text
+    Ok(text)
 }
 
 /// Whether a request from another device needs the code on the PS5 screen: lan_token=0 turns it off.

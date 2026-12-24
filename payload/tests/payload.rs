@@ -659,6 +659,48 @@ fn cmdline_files() {
     assert_eq!(ps5.data_cmdline().trim_end(), "psboot.root=LABEL=ps5root-m2");
 }
 
+/// Without an image list to read, no installer is made without a runtime, and one that waits keeps its own.
+#[test]
+fn an_image_list_that_cannot_be_read() {
+    let ps5 = Ps5::new("psboot-no-list");
+    fs::create_dir_all(ps5.p("fs/data")).unwrap();
+    fs::write(ps5.p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\nboot=pr-7\n").unwrap();
+    let list = ps5.reg.with(|s| std::mem::replace(&mut s.images, "not a list".into()));
+
+    eprintln!("=== none is made ===");
+    let payload = ps5.serve(&[]);
+    assert!(!payload.job("data-dir-boot", INSTALL));
+    assert!(payload.log().contains("FAILED: the installer's runtime: "));
+    assert!(!ps5.p(DATA).join(UKI).exists());
+    drop(payload);
+
+    eprintln!("=== a waiting one: the settings as they are now, the runtime as it was ===");
+    ps5.reg.with(|s| s.images = list);
+    let payload = ps5.serve(&[]);
+    assert!(payload.job("data-dir-boot", INSTALL));
+    drop(payload);
+    ps5.reg.with(|s| s.images = "not a list".into());
+    let payload = ps5.serve(&[]);
+    let runtime = format!("runtime={}", ps5.runtime);
+    payload.post("settings", r#"{"dryrun":true}"#);
+    assert!(!payload.job("linux", "{}"), "no loader");
+    let conf = ps5.installer_conf(DATA);
+    assert!(has(&conf, "dryrun=1") && has(&conf, &runtime), "{conf}");
+    payload.post("settings", r#"{"dryrun":false}"#);
+    assert!(payload.job("boot-files", r#"{"ref":"pr-8"}"#));
+    let conf = ps5.installer_conf(DATA);
+    assert!(!has(&conf, "dryrun=1") && has(&conf, &runtime), "{conf}");
+
+    eprintln!("=== a start from a USB drive leaves it alone ===");
+    payload.post("settings", r#"{"dryrun":true}"#);
+    fs::create_dir_all(ps5.p(USB)).unwrap();
+    fs::write(ps5.p(USB).join("bzImage"), "k").unwrap();
+    assert!(!payload.job("linux", "{}"), "no loader");
+    assert!(!has(&ps5.installer_conf(DATA), "dryrun=1"));
+    assert!(!payload.job("linux", r#"{"from":"data_dir"}"#), "no loader");
+    assert!(has(&ps5.installer_conf(DATA), "dryrun=1"));
+}
+
 #[test]
 fn data_dir_boot() {
     let ps5 = Ps5::new("psboot-data-dir-boot");

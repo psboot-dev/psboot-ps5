@@ -186,14 +186,14 @@ fn elf_loader() -> Result<TcpStream, String> {
 
 /// Starts Linux with `once` after the kernel arguments, from the boot files `source` picks.
 pub fn start(once: &str, source: Source) -> Result<(), String> {
-    if let Err(e) = data_dir_boot::refresh_settings() {
-        log(&format!("installer settings left as they were: {e}"));
-    }
     let (boot, from_data_dir) = match (source, disk::fat_dir()) {
         (Source::Usb, None) => return Err("no USB drive with boot files".into()),
         (Source::DataDir, _) | (_, None) => (data_dir(), true),
         (_, Some(d)) => (d, false),
     };
+    if from_data_dir && let Err(e) = data_dir_boot::refresh_settings() {
+        log(&format!("installer settings left as they were: {e}"));
+    }
     // Stage-1 cannot tell a start from /data by itself.
     let once = &if from_data_dir { ps5_platform::arg::from_data_dir(once) } else { once.to_string() };
     if !once.is_empty() {
