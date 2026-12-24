@@ -4,14 +4,22 @@
 //! size, partitioned and installed. Mounts, so: sudo,
 //! `cargo test -- --include-ignored`.
 
+mod ssd;
+
+use ps5_install::m2;
 use ps5_platform::DEFAULT_CMDLINE;
-use ps5_platform::gpt::{self, PS5_HEADER_LBA, PS5_MBR_LBA, PS5_TAIL, crc32, le};
+use ps5_platform::gpt::{self, Entry, PS5_HEADER_LBA, PS5_MBR_LBA, PS5_TAIL, crc32, le};
 use psboot_test::standin::*;
+use ssd::Ssd;
 use std::fs::{self, File};
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::Mutex;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
+
+/// One install at a time: they share /run/psboot-install-runtime.
+static INSTALLING: Mutex<()> = Mutex::new(());
 
 fn run(w: &Work, env: &[(&str, &str)], args: &[&str]) -> bool {
     output(BIN, w, env, args).0
@@ -73,6 +81,7 @@ fn check_gpt(img: &Path) -> (u64, u64) {
 #[test]
 #[ignore = "needs root"]
 fn m2() {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let w = Work::new("ps5-install-test");
     let p = |rel: &str| w.p(rel);
 
@@ -186,6 +195,7 @@ fn runtime(w: &Work) -> Vec<u8> {
 #[test]
 #[ignore = "needs root"]
 fn usb() {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let w = Work::new("ps5-usb-test");
     let p = |rel: &str| w.p(rel);
     let dep = "tree/ostree/deploy/default/deploy/x.0/usr/lib";
@@ -282,6 +292,7 @@ fn usb() {
 #[test]
 #[ignore = "needs root"]
 fn m2_erased_by_auto() {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let w = Work::new("ps5-install-m2-auto");
     let p = |rel: &str| w.p(rel);
     // A method that installs into a file of its own: the root.img the installer names is not in its chroot.
@@ -324,6 +335,118 @@ fn m2_erased_by_auto() {
     eprintln!("=== Linux on it now: not erased again ===");
     let (ok, out) = output(BIN, &w, &env, &["auto", "LABEL=ps5root-m2"]);
     assert!(!ok && out.contains("has a Linux partition") && !out.contains("ERASED"), "{out}");
+}
+
+fn write_ssd_table(img: &Path, table: &[Entry]) {
+    let f = File::options().read(true).write(true).open(img).unwrap();
+    m2::write_table(&f, SSD / 512 - 1 - PS5_TAIL, table, &m2::guid().unwrap()).unwrap();
+}
+
+/// The size of the SSD's image.
+const SSD: u64 = 8 << 30;
+
+/// `partition --erase`: a table with only the ESP, and a FAT on that; refused on another drive and with Linux on the
+/// SSD. The kernel has no partitions of an image file, so the command fails once that is done.
+#[test]
+#[ignore = "needs root"]
+fn partition_erases() {
+    let w = Work::new("ps5-install-partition");
+    let ssd = w.p("ssd.img");
+    let (path, esp) = (ssd.to_string_lossy().into_owned(), format!("{}2", ssd.display()));
+    sized(&ssd, SSD);
+    sized(Path::new(&esp), 64 << 20);
+    let (head, tail) = (random(32 * MIB), random(PS5_TAIL as usize * 512));
+    write_at(&ssd, 0, &head);
+    write_at(&ssd, SSD - tail.len() as u64, &tail);
+    let env = [("PSBOOT_INSTALL_DISK", path.as_str())];
+    let erase = |drive: &str| output(BIN, &w, &env, &["partition", drive, "--erase", "--", "true"]);
+
+    let (ok, out) = erase("sda");
+    assert!(!ok && out.contains("sda is not the M.2 SSD; not changing it"), "{out}");
+    assert!(gpt::table(&ssd, 512).is_empty());
+
+    erase(&path);
+    let table = gpt::table(&ssd, 512);
+    let got: Vec<_> = table.iter().map(|e| (e.n, e.name.as_str(), e.first_lba, e.last_lba)).collect();
+    assert_eq!(got, [(2, "ps5esp-m2", 14_645_248, 16_742_399)]);
+    assert_eq!(blkid(&w, "TYPE", &esp), "vfat");
+    let f = File::open(&ssd).unwrap();
+    let (mut h, mut t) = (vec![0; head.len()], vec![0; tail.len()]);
+    f.read_exact_at(&mut h, 0).unwrap();
+    f.read_exact_at(&mut t, SSD - tail.len() as u64).unwrap();
+    assert!(h == head && t == tail, "PS5 OS's sectors kept");
+
+    let table = m2::parts(SSD / 512 - 1 - PS5_TAIL, true).unwrap();
+    write_ssd_table(&ssd, &table);
+    let (ok, out) = erase(&path);
+    assert!(!ok && out.contains("has a Linux partition now; not erasing it"), "{out}");
+    assert_eq!(gpt::table(&ssd, 512), table);
+}
+
+/// `auto` with target=part: the partition of the SSD that the settings name gets the system and its name, the others
+/// stay, and the ESP gets the image's psboot with the root's label. Not on another drive.
+#[test]
+#[ignore = "needs root"]
+fn a_chosen_partition() {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+    let w = Work::new("ps5-install-part");
+    let p = |rel: &str| w.p(rel);
+    fs::create_dir_all(p("tree/usr/lib/psboot")).unwrap();
+    fs::write(p("tree/usr/lib/psboot/psboot.efi"), "image-psboot\n").unwrap();
+    fs::write(p("tree/usr/lib/psboot/uboot-shim"), "image-shim\n").unwrap();
+    let reg = Registry::start(runtime(&w), None);
+    sized(&p("ssd.img"), SSD);
+    sized(&p("other.img"), SSD);
+    let root = |n, first_lba, name: &str| Entry {
+        n,
+        kind: gpt::ROOT_X86_64.into(),
+        uuid: m2::guid().unwrap(),
+        name: name.into(),
+        first_lba,
+        last_lba: first_lba + (1 << 20) - 1,
+        attrs: 0,
+    };
+    let mut table = m2::parts(SSD / 512 - 1 - PS5_TAIL, false).unwrap();
+    table.extend([root(3, 1 << 20, "first"), root(4, 4 << 20, "second")]);
+    write_ssd_table(&p("ssd.img"), &table);
+    let (ssd, other) = (Ssd::new(&w, "ssd.img"), Loop::new(&w, "other.img"));
+    let ssd = &ssd.0;
+    let lbas: Vec<_> = table.iter().map(|e| (e.n, e.first_lba, e.last_lba)).collect();
+    psboot_install::kernel_parts(&ssd.0, 512, &lbas).unwrap();
+    // ext4 in place of the FAT, which not every kernel that runs this mounts.
+    let (esp, kept, part) = (ssd.part(2), ssd.part(3), ssd.part(4));
+    cmd(&w.0, "mke2fs", &["-q", "-t", "ext4", &esp]);
+    cmd(&w.0, "mke2fs", &["-q", "-t", "ext4", "-L", "kept", &kept]);
+    let auto = |drive: &Loop| {
+        let conf = format!(
+            "image=ghcr.io/test/ps5-test:latest\ntarget=part\ndrive={}\ndrive_size={SSD}\nroot_part={}\nlabel=games\n\
+             runtime={RUNTIME}\n",
+            &drive.0[5..],
+            table[2].uuid
+        );
+        fs::write(p("install.conf"), conf).unwrap();
+        let env = [
+            ("PSBOOT_REGISTRY", reg.url.as_str()),
+            ("PSBOOT_INSTALL_CONF", "install.conf"),
+            ("PSBOOT_INSTALL_NET", "lo"),
+            ("PSBOOT_INSTALL_DISK", ssd.0.as_str()),
+        ];
+        output(BIN, &w, &env, &["auto", "LABEL=games"])
+    };
+
+    let (ok, out) = auto(&other);
+    assert!(!ok && out.contains("is not the M.2 SSD; not changing it"), "{out}");
+    assert_eq!(gpt::table(Path::new(&ssd.0), 512), table);
+
+    let (ok, out) = auto(ssd);
+    assert!(ok, "{out}");
+    assert_eq!((blkid(&w, "LABEL", &part), blkid(&w, "LABEL", &kept)), ("games".into(), "kept".into()));
+    let mut want = table.clone();
+    (want[2].name, want[2].attrs) = ("psboot:games".into(), gpt::NO_AUTO);
+    assert_eq!(gpt::table(Path::new(&ssd.0), 512), want);
+    let on_esp = |f: &str| cmd(&w.0, "debugfs", &["-R", &format!("cat /{f}"), &esp]);
+    assert_eq!((on_esp(UKI), on_esp("psboot/uboot-shim")), ("image-psboot\n".into(), "image-shim\n".into()));
+    assert_eq!(on_esp("cmdline.txt"), format!("{DEFAULT_CMDLINE} psboot.root=LABEL=games\n"));
 }
 
 #[test]
