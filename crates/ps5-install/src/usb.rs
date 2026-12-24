@@ -66,9 +66,14 @@ fn named(name: &str) -> Vec<(String, String)> {
     v
 }
 
-fn find() -> Res<Drive> {
+/// The root and the FAT of the one USB drive that has the layout, its root waited for `wait` seconds.
+pub(crate) fn partitioned(wait: u32) -> Res<(String, String)> {
+    find(wait).map(|d| (d.part, d.fat))
+}
+
+fn find(wait: u32) -> Res<Drive> {
     let mut roots = vec![];
-    wait_for(ROOT_WAIT, || {
+    wait_for(wait, || {
         roots = named(USB_ROOT);
         !roots.is_empty()
     });
@@ -396,7 +401,7 @@ impl Target for Usb {
         let s = match (&self.name, self.size) {
             (Some(name), Some(size)) => by_name(name, size, self.data)?,
             (_, Some(size)) => by_size(size, self.data)?,
-            _ => find()?,
+            _ => find(ROOT_WAIT)?,
         };
         if s.blank.is_none() {
             ready(&s)?;
