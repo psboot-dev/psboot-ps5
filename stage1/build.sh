@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
-# Beside <out.img>: psboot-ps5, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
-# them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. Stage-1 has the installer (ps5-install) for
+# Beside <out.img>: psboot-ps5, psboot-build, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz
+# is beside them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. Stage-1 has the installer (ps5-install) for
 # psboot's "Install from bootc"; <install.img>: stage-1 with the installer's modules (ps5-install beside it too), which
 # the payload starts; PSBOOT_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 # With <install.img> and psboot.efi: rootfs.tar and psboot.tar, what an OS image takes from here (stage1/rootfs.sh).
@@ -10,9 +10,12 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PODMAN="${PODMAN:-podman}"
-# The images the builds run in, by digest: bumped by hand, as Rust below is.
+# Bumped by hand: the images the builds run in, by digest, and rustup-init, with the sha256 next to it in
+# static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/. Rust is rust-toolchain.toml's.
 ALPINE=docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 UBUNTU=docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+RUSTUP=1.29.3
+RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 abs() { mkdir -p "$(dirname "$1")" && echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 OUT="$(abs "$1")"
 ROOT="$(dirname "$HERE")"
@@ -46,8 +49,8 @@ fi
 # psboot.digest, "<url> <rev>" then "sha256:<hex>", holds the digest $PSBOOT's manifest had when bump.yml pinned rev:
 # the tag can be pushed again, and a $PSBOOT with another digest is not used.
 # U-Boot behind a bzImage header, with shim/ (the PS5's part), is built by psboot's uefi/build.sh at that rev;
-# UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev and shim/) and cargo's
-# downloads and builds between runs.
+# UBOOT_SHIM=<file> takes one already built. STAGE1_CACHE=<dir> keeps it (by psboot rev, shim/ and what compiles it)
+# and cargo's downloads and builds between runs.
 SHIM="$(mktemp -d)"
 trap 'rm -rf "$SHIM"' EXIT
 pin="$("$HERE/psboot-rev.sh" "$ROOT/Cargo.lock" "$ROOT/shim/Cargo.lock")"
@@ -99,7 +102,7 @@ chmod 0755 "$SHIM/psboot-build" "$SHIM/psbootctl" "$SHIM/psboot-live"
 C="${STAGE1_CACHE:-}"
 if [ -n "$C" ]; then
     # shellcheck disable=SC2046 # one path per word
-    shim="$C/shim-$rev-$(cat $(find "$ROOT/shim" -name target -prune -o -type f -print | sort) | sha256sum | cut -c1-12)"
+    shim="$C/shim-$rev-$({ echo "$UBUNTU $RUSTUP"; cat "$ROOT/rust-toolchain.toml" $(find "$ROOT/shim" -name target -prune -o -type f -print | sort); } | sha256sum | cut -c1-12)"
     mkdir -p "$C/cargo"
     [ -e "$shim/uboot-shim" ] && : "${UBOOT_SHIM:=$shim/uboot-shim}"
     args+=(-v "$C/cargo:/cache" -e CARGO_HOME=/cache/home -e CARGO_TARGET_DIR=/cache/target)
@@ -108,12 +111,9 @@ if [ -n "${UBOOT_SHIM:-}" ]; then
     cp "$UBOOT_SHIM" "$SHIM/uboot-shim"
 else
     git init -q "$SHIM/p" && git -C "$SHIM/p" fetch -q --depth 1 "$url" "$rev" && git -C "$SHIM/p" checkout -q FETCH_HEAD
-    # Rust is rust-toolchain.toml's. Bumped by hand: rustup-init, with the sha256 next to it in
-    # static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/.
     rustv="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml")"
     [ -n "$rustv" ] || { echo "no channel in $ROOT/rust-toolchain.toml" >&2; exit 1; }
-    rust=(-e "RUST=$rustv" -e RUSTUP=1.29.3
-        -e RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55)
+    rust=(-e "RUST=$rustv" -e "RUSTUP=$RUSTUP" -e "RUSTUP_SHA256=$RUSTUP_SHA256")
     "$PODMAN" run --rm --platform linux/amd64 -v "$SHIM:/out" -v "$ROOT/shim:/shim:ro" "${rust[@]}" \
         -e DEBIAN_FRONTEND=noninteractive "$UBUNTU" sh -c '
         apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git gcc libc6-dev make \
@@ -139,6 +139,7 @@ fi
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \
     "$ALPINE" \
     sh /src/stage1/mkinitramfs.sh "${cmd[@]}"
-# Beside stage-1: U-Boot for the loader, which starts psboot.efi.
+# Beside stage-1: U-Boot for the loader, which starts psboot.efi, and psboot-build, for kernel/bundle.sh.
 install -m 0644 "$SHIM/uboot-shim" "$(dirname "$OUT")/"
+install -m 0755 "$SHIM/psboot-build" "$(dirname "$OUT")/"
 [ -z "$rootfs" ] || sh "$HERE/rootfs.sh" "$(dirname "$OUT")" "$SHIM/psboot-rootfs.tar"
