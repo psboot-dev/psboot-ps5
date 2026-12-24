@@ -15,6 +15,8 @@ installer and the payload that starts it all. Images come from an image list, su
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 | `rootfs/` | the units and udev rules an OS image needs for stage-1, `psboot-ps5` and `ps5-install`, in `rootfs.tar` |
+| `platform/` | what the platform kernel's bundle gives an OS: kernel arguments (`cmdline`) and files for `/run` |
+| `tests/` | CI's tests of the built images: stage-1 with a stub kexec, what the installer carries, and a stock image on the platform kernel's bundle |
 
 ## Build
 
@@ -65,7 +67,7 @@ edited in the menu or given one-shot arguments boots without it, as does any whe
 `psboot.ps5.chained=1`. psboot's directory (`psboot/config`, the boot logs, the remote keys) is the first FAT with
 the boot files, a USB drive's before the M.2 SSD's, for both.
 
-Beside `initrd.img`: `psboot-ps5`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
+Beside `initrd.img`: `psboot-ps5`, `psboot-build`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` and `psboot.tar` beside them.
 psboot-build, psboot-stub, `psbootctl`, the https plugin's program, the live /init and `psboot-rootfs.tar` come from
 psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin (`podman artifact pull`);
@@ -121,18 +123,19 @@ reboot hands them to psboot's menu again. An image without a setup of its own (B
 user on the console, which takes a USB keyboard.
 
 `sudo ps5-install switch` moves an installed ps5-* system onto the image it is made from, by that image's label
-`dev.psboot.images.base` (`switch IMAGE`: onto that one): it asks, fetches the bundle, and has `bootc switch` prepare it for the next start. /etc, /var and the users stay,
-and the system from before is the rollback.
+`dev.psboot.images.base` (`switch IMAGE`: onto that one): it asks, fetches the bundle, and has `bootc switch` prepare
+it for the next start. /etc, /var and the users stay, and the system from before is the rollback.
 
 CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
 Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/bundle.sh`: `platform/cmdline`, the firmware
 uncompressed, `platform/run`, moal's options and `rootfs/`'s units, and `ps5-install` as the updater) beside
-psboot-ps5 as the artifact `ghcr.io/psboot-dev/psboot-ps5-platform` (`latest` from main, `pr-N`). `latest` is signed (cosign,
+psboot-ps5 as the artifact `ghcr.io/<owner>/psboot-ps5-platform` (`latest` from main, `pr-N`). `latest` is signed (cosign,
 without a key), and an install or an update takes it only as `boot.yml` on main signed it. `ps5-install kernel
 [ROOT]` puts it in the /var of ROOT (a root, mounted) or of the running system; the installer does that for an image
 without a PS5 kernel. It is one kernel for every image: it has the AMD color properties Bazzite's Game Mode does HDR
-with, but not the HDMI VRR changes of Bazzite's own kernel (OGC). Its security module is SELinux: an image made for AppArmor
-(Debian, Ubuntu, openSUSE) runs without either unless its kernel arguments have `lsm=landlock,yama,integrity,apparmor`.
+with, but not the HDMI VRR changes of Bazzite's own kernel (OGC). Its security module is SELinux: an image made for
+AppArmor (Debian, Ubuntu, openSUSE) runs without either unless its kernel arguments have
+`lsm=landlock,yama,integrity,apparmor`.
 
 ## The installer and an image list
 
@@ -254,7 +257,8 @@ Four ways to fill one, each storing the image and the runtime by the digests the
 `Cargo.lock`, `shim/Cargo.lock` and `payload/Cargo.lock` pin one psboot commit, and the tests refuse two. The
 `bump` workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand,
 once psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1's build takes. It writes the
-digest that artifact's manifest has into `psboot.digest` (`<commit> sha256:<hex>`), and stage-1's build takes no other.
+digest that artifact's manifest has into `psboot.digest` (`<url> <commit>`, then `sha256:<hex>`), and stage-1's build takes
+no other.
 
 ## Credits
 
