@@ -6,13 +6,13 @@
 use crate::display;
 use core::arch::asm;
 use core::ptr;
-use uboot_shim::{Platform, bda, bgrt, bp, hook, rd, wr};
+use uboot_shim::{Platform, bgrt, bp, hook, rd, slots, wr};
 
 uboot_shim::shim!(platform);
 
 /// The Salina's doorbell (BAR2 + 0x108000) and mailbox (BAR4), for icc_led.
-const DB: u64 = bda::PLATFORM;
-const MB: u64 = bda::PLATFORM + 8;
+const DB: u64 = slots::PLATFORM;
+const MB: u64 = slots::PLATFORM + 8;
 /// TSC ticks per millisecond: the PS5 Slim's, where the shim is tested; the Pro's is not known.
 pub const TSC_KHZ: u32 = 1_596_300;
 /// For U-Boot: no boot delay, no stdin, no "usb start", where it loads a
