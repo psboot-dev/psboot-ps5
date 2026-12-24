@@ -19,7 +19,7 @@ use core::arch::x86_64::{__cpuid, _mm_sfence, _mm_stream_si32, _rdtsc};
 use core::arch::{asm, global_asm};
 use core::ptr;
 use uboot_shim::logo::{self, Place};
-use uboot_shim::{bda, bgrt, bp, rd, si, wr};
+use uboot_shim::{bgrt, bp, rd, si, slots, wr};
 
 /// In uboot-shim's RESV, which it keeps out of the OS's RAM, below U-Boot's first stack.
 const LOG: u64 = uboot_shim::SCRATCH;
@@ -51,11 +51,11 @@ pub unsafe fn wanted(bp: u64) -> bool {
 
 /// Adds the words to the kernel's command line, as uboot-shim hands it to U-Boot, unless their keys are there.
 unsafe fn kernel_args(words: &[&[u8]]) {
-    let (cl, n) = (rd::<u64>(bda::CMDLINE), rd::<u64>(bda::CMDLINE + 8));
+    let (cl, n) = (rd::<u64>(slots::CMDLINE), rd::<u64>(slots::CMDLINE + 8));
     let line = core::slice::from_raw_parts_mut(cl as *mut u8, CMDLINE_MAX);
     let n = crate::args::with_words(line, n as usize, words);
     line[n] = 0;
-    wr(bda::CMDLINE + 8, n as u64);
+    wr(slots::CMDLINE + 8, n as u64);
 }
 
 /// "PS5SHIM1", the text's length (u32), then the text from LOG + 16.
