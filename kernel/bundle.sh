@@ -34,8 +34,8 @@ for f in "$(dirname "$MODULES")"/modprobe.d/*; do
     [ ! -f "$f" ] || install -m 0644 "$f" "$W/run/modprobe.d/$(basename "$f" .conf).conf"
 done
 
-# An image's units, on the bundle's programs in /run. Not the pairings', which runs the image's ps5-bt-sync, nor the
-# state's move, which is for installs from before the rename.
+# An image's units, on the bundle's programs in /run. Not the pairings', which runs the image's ps5-bt-sync
+# (platform/run has its own), nor the state's move, which is for installs from before the rename.
 bin=/run/psboot-kernel/bin
 s=systemd/system
 for f in $s/ps5-warm-reboot.service $s/psboot-ps5-blessed.service $s/systemd-reboot.service.d/10-ps5-kexec.conf \

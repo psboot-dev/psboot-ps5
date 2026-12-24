@@ -115,9 +115,10 @@ entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every en
 
 The bundle has the rest of what an image list's PS5 images have: warm reboots and boot counting (`psboot-ps5`,
 `ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
-PS5's Wi-Fi firmware and the PS5's udev rules and arguments. Not the PS5 OS's Bluetooth pairings: a DualSense is paired
-once in the OS. An image without a setup of its own (Bazzite, fedora-bootc) asks for its first user on the console,
-which takes a USB keyboard.
+PS5's Wi-Fi firmware and the PS5's udev rules and arguments. The PS5 OS's Bluetooth pairings reach it in memory, not in
+/var: `psboot-ps5 import-pairings` adds them to BlueZ's before bluetoothd starts, once each time they change, and a warm
+reboot hands them to psboot's menu again. An image without a setup of its own (Bazzite, fedora-bootc) asks for its first
+user on the console, which takes a USB keyboard.
 
 `sudo ps5-install switch` moves an installed ps5-* system onto the image it is made from, by that image's label
 `dev.psboot.images.base` (`switch IMAGE`: onto that one): it asks, fetches the bundle, and has `bootc switch` prepare it for the next start. /etc, /var and the users stay,
