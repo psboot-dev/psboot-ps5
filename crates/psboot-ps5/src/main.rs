@@ -193,7 +193,7 @@ impl Plugin for Ps5 {
 
     fn scanning(&self, dev: &Path, root: &Path) {
         if rollback() && self.root.get().is_some_and(|d| d == dev) {
-            let on = bls::Root(root);
+            let on = bls::Mounted(root);
             let failed = |e: &bls::Entry| matches!(e.tries, Some((0, _)));
             let listed = |(conf, e): &(PathBuf, bls::Entry)| (on.entry_id(conf, e), bls::loader_id(conf, e), failed(e));
             let _ = self.listed.set(on.entries().iter().map(listed).collect());
