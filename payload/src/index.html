@@ -155,7 +155,8 @@
         <option value="usb/cmdline.txt">cmdline.txt on the USB drive</option>
       </select>
       <textarea id="cmdline"></textarea>
-      <button onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
+      <div class="dim note" id="cmdline-info"></div>
+      <button id="cmdline-save" onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
     </section>
   </div>
 </details>
@@ -407,10 +408,22 @@
     post('/api/settings', { boot: v('boot-ref') }).then(function (j) { if (!j.error) run('boot-files', { ref: v('boot-ref') }); });
   }
   function save(name, text) { return post('/api/file?name=' + name, { text: text }); }
-  function load(name) {
-    return request('/api/file?name=' + name).then(function (j) { return j.text; });
+  // The picked file's text, editable once it is there; only the last load counts, as another file may be picked meanwhile.
+  var loading = 0;
+  function loadCmdline() {
+    var n = ++loading, box = $('cmdline'), save = $('cmdline-save'), info = $('cmdline-info');
+    box.value = info.textContent = '';
+    box.disabled = save.disabled = true;
+    get('/api/file?name=' + v('which')).then(function (j) {
+      if (n != loading) return;
+      box.value = j.text || '';
+      box.disabled = save.disabled = false;
+    }).catch(function (e) {
+      if (n != loading) return;
+      info.textContent = 'Not loaded (' + e.message + '), trying again.';
+      setTimeout(function () { if (n == loading) loadCmdline(); }, 3000);
+    });
   }
-  function loadCmdline() { load(v('which')).then(function (t) { $('cmdline').value = t || ''; }); }
   function log(line) { var el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight; }
 
   function show(first) {
