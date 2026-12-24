@@ -1,0 +1,2 @@
+# The IW620's driver (original PS5), loaded by name as ps5-linux-image does. Not beside MediaTek Wi-Fi (Slim, Pro).
+ACTION=="add", SUBSYSTEM=="pci", KERNEL=="0000:40:00.7", ATTR{vendor}!="0x14c3", RUN{builtin}+="kmod load moal"

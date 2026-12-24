@@ -8,6 +8,7 @@ use psboot::cpio::{DIR, Entry, FILE};
 use psboot::{cmdline, kexec, log};
 use psboot_bootc_layout::next;
 use psboot_bootc_layout::reboot::{self as warm, PARAM};
+use psboot_formats::kernel_bundle;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,18 +24,26 @@ const FIRMWARE: &str = "ps5";
 /// the shim without the PS5 OS.
 const SHIM: &str = "psboot-shim";
 
-/// A deployment's psboot: the uboot-shim and psboot.efi it ships, None when it has none.
-fn shipped(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let efi = root.join(PSBOOT_EFI);
+/// This command where an image has it: its psboot is the PS5's.
+const COMMAND: &str = "usr/libexec/ps5/psboot-ps5";
+
+/// The uboot-shim and psboot.efi beside each other.
+fn pair(efi: PathBuf) -> Option<(PathBuf, PathBuf)> {
     let shim = efi.with_file_name(ps5_platform::UBOOT_SHIM);
     (efi.is_file() && shim.is_file()).then_some((shim, efi))
 }
 
+/// A deployment's psboot: the uboot-shim and psboot.efi it ships, None when it has none for the PS5.
+fn shipped(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    pair(root.join(PSBOOT_EFI)).filter(|_| root.join(COMMAND).is_file())
+}
+
 /// The deployment the next boot starts, the staged or queued rollback one, and the uboot-shim and psboot.efi it
-/// ships, else the running one's. The returned Next keeps a composefs one mounted.
+/// ships, else the running one's or the platform kernel's bundle's. The returned Next keeps a composefs one mounted.
 fn next_boot() -> (Option<(PathBuf, PathBuf)>, Option<next::Next>) {
     let n = next::find(Path::new("/run/psboot-ps5-next/next"));
-    (next_files(n.as_ref().map(|n| n.root.as_path()), Path::new("/")), n)
+    let files = next_files(n.as_ref().map(|n| n.root.as_path()), Path::new("/"));
+    (files.or_else(|| pair(Path::new("/var").join(kernel_bundle::DIR).join(kernel_bundle::EFI[0]))), n)
 }
 
 /// The psboot that deployment `next` ships, else the one of the running root `running`.
@@ -255,13 +264,16 @@ mod tests {
     fn next_deployments_psboot() {
         let d = std::env::temp_dir().join(format!("psboot-ps5-next-{}", std::process::id()));
         let (next, running, bare) = (d.join("next"), d.join("running"), d.join("bare"));
+        let shim = Path::new(PSBOOT_EFI).with_file_name(ps5_platform::UBOOT_SHIM);
+        let write = |f: PathBuf| {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, "").unwrap();
+        };
         for r in [&next, &running] {
-            let efi = r.join(PSBOOT_EFI);
-            fs::create_dir_all(efi.parent().unwrap()).unwrap();
-            fs::write(&efi, "").unwrap();
-            fs::write(efi.with_file_name(ps5_platform::UBOOT_SHIM), "").unwrap();
+            [Path::new(PSBOOT_EFI), &shim, Path::new(COMMAND)].into_iter().for_each(|f| write(r.join(f)));
         }
-        fs::create_dir_all(&bare).unwrap();
+        // psboot's own package, for a PC.
+        [Path::new(PSBOOT_EFI), &shim].into_iter().for_each(|f| write(bare.join(f)));
         let of = |r: &Path| shipped(r).unwrap();
         assert_eq!(next_files(Some(&next), &running), Some(of(&next)));
         assert_eq!(next_files(Some(&bare), &running), Some(of(&running)), "a next deployment without psboot");

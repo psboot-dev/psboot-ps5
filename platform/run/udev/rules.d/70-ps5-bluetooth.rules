@@ -5,3 +5,5 @@
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1286", ATTR{idProduct}=="2059", ATTR{power/control}="on"
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="3603", ATTR{power/control}="on"
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0e8d", ATTR{idProduct}=="3605", ATTR{power/control}="on"
+# ERTM off breaks DualSense HID; Bazzite's hardware setup puts it off on the kernel's command line.
+ACTION=="add", SUBSYSTEM=="module", KERNEL=="bluetooth", ATTR{parameters/disable_ertm}="0"

@@ -2,7 +2,8 @@
 # Usage: kernel/build.sh <out>
 # psboot's PS5 kernel: the PS5 kernel source (kernel/source.sh) with kernel/psboot.config, compiled in
 # ps5-linux-image's kernel-builder (with the onboard Wi-Fi's moal). <out>/lib/modules/<kver>/: vmlinuz, config,
-# modules; <out>/lib/modprobe.d. KERNEL_CONFIG=kernel/os.config: the platform kernel, an OS's (README).
+# modules; <out>/lib/modprobe.d. KERNEL_CONFIG=kernel/os.config: the platform kernel, an OS's (README). A config's
+# line `# KCFLAGS=<flags>` is the compiler's too.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +23,7 @@ echo "=== compile ==="
 "$PODMAN" build -q -t localhost/ps5-kernel-builder \
     -f "$W/ps5-linux-image/docker/kernel-builder/Dockerfile" "$W/ps5-linux-image"
 mkdir -p "$W/out" "$W/ccache"
-"$PODMAN" run --rm -v "$W/linux:/src" -v "$W/out:/out" -v "$W/ccache:/ccache" -v "$W/patches:/ps5-linux-patches" \
+"$PODMAN" run --rm -e KCFLAGS="$(sed -n 's/^# KCFLAGS=//p' "$CONFIG")" -v "$W/linux:/src" -v "$W/out:/out" -v "$W/ccache:/ccache" -v "$W/patches:/ps5-linux-patches" \
     localhost/ps5-kernel-builder
 S="$W/out/staging"
 # olddefconfig drops options whose dependencies are missing.

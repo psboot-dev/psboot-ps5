@@ -188,10 +188,10 @@ jobs:
           psboot="ghcr.io/${owner%%/*}/psboot:${rev::12}"
           sudo podman artifact extract --title psboot-build-x86_64 "${psboot,,}" work/psboot-build
           sudo chmod 0755 work/psboot-build
-          sudo env PS5_INSTALL=out/ps5-install PSBOOT_BUILD=work/psboot-build \
+          sudo env PSBOOT_BUILD=work/psboot-build \
             IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest" \
             SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
-            bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware
+            bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware out
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       # psboot's docs/contracts.md, "Kernel bundle"; checked as an install checks it.
