@@ -158,14 +158,12 @@ pack "$R" "$1"
 
 # psboot.efi, which U-Boot starts, so the OS gets UEFI: the kernel and stage-1 on psboot-stub, with the version
 # psbootctl update orders builds by. As psboot_core::uki::version makes it, the version is <ps5-platform's
-# version>+<PSBOOT_PS5_BUILD>, which sorts after that release and before the next.
+# version>+<PSBOOT_PS5_BUILD>, which sorts after that release and before the next; without a build id the release alone,
+# older than any build of it.
 if [ -n "${M:-}" ] && [ -e "$M/vmlinuz" ]; then
-    v=""
-    if [ -n "${PSBOOT_PS5_BUILD:-}" ]; then
-        id="$(cargo pkgid --quiet --locked --manifest-path /src/Cargo.toml -p ps5-platform)"
-        v=".psbver:${id##*[#@]}+$PSBOOT_PS5_BUILD"
-    fi
-    "$PSBOOT_BUILD" uki /shim/psboot-stub.efi "$(dirname "$1")/psboot.efi" ${v:+"$v"} ".initrd:@$1" ".linux:@$M/vmlinuz"
+    id="$(cargo pkgid --quiet --locked --manifest-path /src/Cargo.toml -p ps5-platform)"
+    v=".psbver:${id##*[#@]}${PSBOOT_PS5_BUILD:++$PSBOOT_PS5_BUILD}"
+    "$PSBOOT_BUILD" uki /shim/psboot-stub.efi "$(dirname "$1")/psboot.efi" "$v" ".initrd:@$1" ".linux:@$M/vmlinuz"
 fi
 
 # psboot's psbootctl, which an OS's update unit runs with this psboot.efi.
