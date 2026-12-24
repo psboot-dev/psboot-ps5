@@ -110,7 +110,8 @@ The reboot parameter does the same: `sudo systemctl reboot entry=ID` (`menu=N`, 
 An image without a PS5 kernel (fedora-bootc, Bazzite… as they come) boots on the platform kernel: psboot's kernel
 bundle ([Another kernel](https://github.com/psboot-dev/psboot#another-kernel)) in the root's
 `/var/lib/psboot/kernel`, for an image whose kernel does not set `CONFIG_X86_PS5`. Nothing is written into the image;
-the bundle does not roll back with it. `psboot.kernel=bundle` boots it for every entry, `entry` never.
+the bundle does not roll back with it, but an update keeps the one that ran before ("Previous kernel" among the
+entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every entry, `entry` never.
 
 CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
 Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/bundle.sh`: `platform/cmdline`, the firmware
@@ -134,12 +135,13 @@ erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the en
 named `psbootdata` (Microsoft basic data), for an image store or files; a drive that has `ps5boot` and `ps5root`
 already is not partitioned again and gets none. A blank drive that holds an image store is not erased.
 
-Stage-1 has `ps5-install` too: psboot's "Install Linux…" (in Advanced) chooses the image (from image stores on the
+Stage-1 has `ps5-install` too: psboot's "Install from bootc" (in Advanced) chooses the image (from image stores on the
 drives, then the catalog when psboot has a network), the M.2 SSD or a USB drive, the file system and the backend,
 and runs `ps5-install auto` with those settings on psboot's own network. It names the drive by Linux's name and size
 (`drive=sda` and `drive_size=BYTES`, refused when they do not name one disk): a USB drive named so is erased, all
-of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`. psboot's "Try Linux…" boots an
-image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init stage-1 has.
+of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`. psboot's "Try without
+installing" boots an image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init
+stage-1 has.
 
 The method contract, version 3, is stated in psboot's
 [`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md), which is the reference. With
@@ -208,9 +210,9 @@ Four ways to fill one, each storing the image and the runtime by the digests the
 - The payload's page: under Install Linux, pick the image, then a FAT or exFAT USB drive other than the one with
   Linux, and press "Download to the USB drive for an offline install". PS5 OS does not say whether a drive is FAT
   or exFAT, so the page keeps to FAT's 4 GiB a file.
-- psboot's menu in stage-1: "Install Linux…", an image from the network, "Download to a USB drive"; or "Try
-  Linux…", "Download and try NAME" (with its live files, then booted) or "Make NAME ready to try" for one stored
-  without them (its live files only, from the catalog stored beside it when there is no network). It runs
+- psboot's menu in stage-1: "Install from bootc", an image from the network, "Download to a USB drive"; or "Try
+  without installing" (with its live files, then booted), "Make NAME ready to try" for one stored without them
+  (its live files only, from the catalog stored beside it when there is no network). It runs
   `ps5-install store --to <partition> [--live] -- IMAGE` on the FAT or exFAT partition of a USB drive picked there,
   which writes nothing on it but under `psboot/images/`; Cancel stops it before it reads on.
 - In Linux, with the network: `sudo ps5-install store IMAGE --to /dev/sdb1` (a partition, or the directory one is

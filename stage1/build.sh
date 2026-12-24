@@ -2,7 +2,7 @@
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
 # Beside <out.img>: psboot-ps5, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz is beside
 # them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. Stage-1 has the installer (ps5-install) for
-# psboot's "Install Linux…"; <install.img>: stage-1 with the installer's modules (ps5-install beside it too), which
+# psboot's "Install from bootc"; <install.img>: stage-1 with the installer's modules (ps5-install beside it too), which
 # the payload starts; PSBOOT_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 # With <install.img> and psboot.efi: rootfs.tar and psboot.tar, what an OS image takes from here (stage1/rootfs.sh).
 # In test/ beside them: the tests' psboot-ps5 and ps5-install, built with the test-hooks feature.
@@ -39,8 +39,8 @@ fi
 
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
 # publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
-# psbootctl, the https plugin's program (stage-1 has it, for "Install Linux…"'s catalog), the live /init (stage-1
-# has it, for "Try Linux…") and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>,
+# psbootctl, the https plugin's program (stage-1 has it, for "Install from bootc"'s catalog), the live /init (stage-1
+# has it, for "Try without installing") and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>,
 # PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file> and PSBOOT_ROOTFS=<file> take others
 # (a local psboot's).
 # psboot.digest, "<url> <rev>" then "sha256:<hex>", holds the digest $PSBOOT's manifest had when bump.yml pinned rev:
