@@ -29,7 +29,7 @@ fn kernel_signer() -> String {
 }
 
 /// The kernel config symbol of a PS5 kernel, by which an install needs no bundle (kernel/bundle.sh's NATIVE).
-const NATIVE: &str = "CONFIG_X86_PS5";
+pub const NATIVE: &str = "CONFIG_X86_PS5";
 
 fn bundle_of(repository: &str) -> String {
     let owner = repository.trim_end_matches('/').rsplit('/').nth(1).unwrap_or_default();

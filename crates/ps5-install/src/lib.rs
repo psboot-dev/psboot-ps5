@@ -4,6 +4,7 @@ mod hand;
 pub mod m2;
 pub mod method;
 pub mod platform;
+pub mod switch;
 pub mod usb;
 
 pub use hand::command as partition;

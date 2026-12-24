@@ -44,7 +44,7 @@ default arguments (`console=tty0 idle=halt preempt=full`) when there was none.
 When the FAT has no psboot or no `cmdline.txt`, a warm reboot starts the next deployment's psboot (the running one's
 when the next ships none) with `psboot.root=` from the kernel's `root=`; `reboot psboot-shim` still takes the FAT's.
 A warm reboot names that FAT in `psboot.ps5.started_from=UUID=`.
-A new deployment's boots are counted when its image has psboot-bless.service: `psboot-ps5 load` gives its entry
+A new deployment's boots are counted when its image, or its kernel bundle, has psboot-bless.service: `psboot-ps5 load` gives its entry
 tries, `psbootctl health` runs `/usr/lib/psboot/health.d` and `/etc/psboot/health.d` before boot-complete.target,
 `psbootctl bless good` takes the counter off after it, and `psboot-ps5 blessed` (psboot-ps5-blessed.service) notes the
 deployment, which gets no tries again.
@@ -113,13 +113,25 @@ bundle ([Another kernel](https://github.com/psboot-dev/psboot#another-kernel)) i
 the bundle does not roll back with it, but an update keeps the one that ran before ("Previous kernel" among the
 entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every entry, `entry` never.
 
+The bundle has the rest of what an image list's PS5 images have: warm reboots and boot counting (`psboot-ps5`,
+`ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
+PS5's Wi-Fi firmware and the PS5's udev rules and arguments. Not the PS5 OS's Bluetooth pairings: a DualSense is paired
+once in the OS. An image without a setup of its own (Bazzite, fedora-bootc) asks for its first user on the console,
+which takes a USB keyboard.
+
+`sudo ps5-install switch` moves an installed ps5-* system onto the image it is made from, by that image's label
+`dev.psboot.images.base` (`switch IMAGE`: onto that one): it asks, fetches the bundle, and has `bootc switch` prepare it for the next start. /etc, /var and the users stay,
+and the system from before is the rollback.
+
 CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
 Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/bundle.sh`: `platform/cmdline`, the firmware
-uncompressed, `platform/run` with the module options, and `ps5-install` as the updater) beside psboot-ps5 as the
-artifact `ghcr.io/psboot-dev/psboot-ps5-platform` (`latest` from main, `pr-N`). `latest` is signed (cosign, without a
-key), and an install or an update takes it only as `boot.yml` on main signed it. `ps5-install kernel [ROOT]` puts it
-in the /var of ROOT (a root, mounted) or of the running system; the installer does that for an image without a PS5
-kernel, and keeps the FAT's psboot for an image without psboot.
+uncompressed, `platform/run`, moal's options and `rootfs/`'s units, and `ps5-install` as the updater) beside
+psboot-ps5 as the artifact `ghcr.io/psboot-dev/psboot-ps5-platform` (`latest` from main, `pr-N`). `latest` is signed (cosign,
+without a key), and an install or an update takes it only as `boot.yml` on main signed it. `ps5-install kernel
+[ROOT]` puts it in the /var of ROOT (a root, mounted) or of the running system; the installer does that for an image
+without a PS5 kernel. It is one kernel for every image: it has the AMD color properties Bazzite's Game Mode does HDR
+with, but not the HDMI VRR changes of Bazzite's own kernel (OGC). Its security module is SELinux: an image made for AppArmor
+(Debian, Ubuntu, openSUSE) runs without either unless its kernel arguments have `lsm=landlock,yama,integrity,apparmor`.
 
 ## The installer and an image list
 

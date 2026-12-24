@@ -1,4 +1,4 @@
-# Kernel arguments of an image booted on the platform kernel, as the image list's kargs.d gives its own images.
+# Kernel arguments of an image booted on the platform kernel, the PS5's module options (stage1/ps5-modprobe.conf) too.
 console=tty0
 idle=halt
 preempt=full

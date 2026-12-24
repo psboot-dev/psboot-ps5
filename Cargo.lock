@@ -1562,6 +1562,7 @@ dependencies = [
  "psboot",
  "psboot-blk",
  "psboot-bootc-layout",
+ "psboot-formats",
  "psboot-images",
  "psboot-install",
  "serde_json",

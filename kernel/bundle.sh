@@ -2,15 +2,17 @@
 # The platform kernel's bundle (README), made by `psboot-build bundle` (PSBOOT_BUILD=<file>: psboot-build-x86_64 of
 # ghcr.io/psboot-dev/psboot at the revision Cargo.lock pins, which stage1/build.sh pulls): the PS5's kernel arguments
 # (platform/cmdline), its Cyan Skillfish firmware uncompressed (amdgpu writes into it) from <firmware>, a
-# linux-firmware tree, platform/run with ps5-modprobe.conf and the modprobe.d beside <modules> (kernel/build.sh's,
-# moal's options), and PS5_INSTALL=<ps5-install> as the updater.
-# Usage: kernel/bundle.sh <modules, with <version>/vmlinuz> <out> <firmware>
+# linux-firmware tree, platform/run with the modprobe.d beside <modules> (kernel/build.sh's,
+# moal's options), and from <boot>, stage1/build.sh's output, psboot.efi with uboot-shim, psbootctl, ps5-install, which
+# is the updater, and psboot-ps5 with the units an image takes from rootfs/.
+# Usage: kernel/bundle.sh <modules, with <version>/vmlinuz> <out> <firmware> <boot>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODULES="$(realpath "$1")"
 OUT="$2"
 FW="$3"
+BOOT="$4"
 W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
@@ -27,10 +29,26 @@ done
 compgen -G "$W/firmware/amdgpu/cyan_skillfish*" >/dev/null || { echo "no Cyan Skillfish firmware in $FW/amdgpu" >&2; exit 1; }
 
 cp -a "$ROOT/platform/run" "$W/run"
-install -D -m 0644 "$ROOT/stage1/ps5-modprobe.conf" "$W/run/modprobe.d/ps5.conf"
+mkdir -p "$W/run/modprobe.d"
 for f in "$(dirname "$MODULES")"/modprobe.d/*; do
     [ ! -f "$f" ] || install -m 0644 "$f" "$W/run/modprobe.d/$(basename "$f" .conf).conf"
 done
 
-NATIVE=CONFIG_X86_PS5 CMDLINE="$ROOT/platform/cmdline" FIRMWARE="$W/firmware" RUN="$W/run" UPDATER="${PS5_INSTALL:-}" \
+# An image's units, on the bundle's programs in /run. Not the pairings', which runs the image's ps5-bt-sync, nor the
+# state's move, which is for installs from before the rename.
+bin=/run/psboot-kernel/bin
+s=systemd/system
+for f in $s/ps5-warm-reboot.service $s/psboot-ps5-blessed.service $s/systemd-reboot.service.d/10-ps5-kexec.conf \
+    udev/rules.d/59-ps5-m2-gpt.rules; do
+    mkdir -p "$W/run/$(dirname "$f")"
+    sed "s,/usr/libexec/ps5/psboot-ps5,$bin/psboot-ps5,; s,/usr/bin/ps5-install,$bin/ps5-install," \
+        "$ROOT/rootfs/usr/lib/$f" > "$W/run/$f"
+done
+mkdir -p "$W/run/$s/multi-user.target.wants"
+ln -s ../ps5-warm-reboot.service ../psboot-ps5-blessed.service "$W/run/$s/multi-user.target.wants/"
+install -D -m 0755 "$BOOT/psboot-ps5" "$W/run/psboot-kernel/bin/psboot-ps5"
+ln -s ../update "$W/run/psboot-kernel/bin/ps5-install"
+
+NATIVE=CONFIG_X86_PS5 CMDLINE="$ROOT/platform/cmdline" FIRMWARE="$W/firmware" RUN="$W/run" \
+    UPDATER="$BOOT/ps5-install" PSBOOTCTL="$BOOT/psbootctl" EFI="$BOOT/psboot.efi" \
     "${PSBOOT_BUILD:?psboot-build-x86_64 of the pinned psboot artifact}" bundle "$MODULES" "$OUT"
