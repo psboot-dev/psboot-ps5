@@ -2,11 +2,12 @@
 //! psboot_images::catalog): the images to pick from, each by its full reference, as the list names them with the
 //! tags its registry has; and the runtime its installer method runs in.
 use crate::config::{IMAGE_CACHE, IMAGE_RETRY, STACK};
+use crate::log;
 use crate::registry::{self, Reference};
 use psboot_images::catalog::List;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The catalog's list of the PS5's images.
 pub const PLATFORM: &str = "ps5";
@@ -30,23 +31,39 @@ pub struct Read {
     pub list: List,
 }
 
+/// The catalog as last read, and until when it is not read again.
 static CATALOG: Mutex<Option<(Instant, Arc<Read>)>> = Mutex::new(None);
 
 /// How the payload installs a list's images: bootc's, through the list's runtime.
 const METHOD: &str = "bootc";
 
-/// The image list, read again after IMAGE_CACHE.
+/// The image list, read again after IMAGE_CACHE; as last read when that fails, and tried again after IMAGE_RETRY.
 pub fn catalog() -> Result<Arc<Read>, String> {
-    if let Some((t, v)) = &*CATALOG.lock().unwrap()
-        && t.elapsed() < IMAGE_CACHE
+    let last = CATALOG.lock().unwrap().clone();
+    if let Some((until, v)) = &last
+        && Instant::now() < *until
     {
         return Ok(v.clone());
     }
-    let (url, bytes) = read_catalog()?;
-    let list = ours(&bytes).map_err(|e| format!("{url}: {e}"))?;
-    let v = Arc::new(Read { bytes, list });
-    *CATALOG.lock().unwrap() = Some((Instant::now(), v.clone()));
+    let read = read_catalog().and_then(|(url, bytes)| {
+        let list = ours(&bytes).map_err(|e| format!("{url}: {e}"))?;
+        Ok(Read { bytes, list })
+    });
+    let (v, keep) = read_or_last(read, last.map(|(_, v)| v))?;
+    *CATALOG.lock().unwrap() = Some((Instant::now() + keep, v.clone()));
     Ok(v)
+}
+
+/// What was read now, else the `last` one, and how long it is kept.
+fn read_or_last(read: Result<Read, String>, last: Option<Arc<Read>>) -> Result<(Arc<Read>, Duration), String> {
+    match (read, last) {
+        (Ok(v), _) => Ok((Arc::new(v), IMAGE_CACHE)),
+        (Err(e), Some(v)) => {
+            log(&format!("the image list as last read: {e}"));
+            Ok((v, IMAGE_RETRY))
+        }
+        (Err(e), None) => Err(e),
+    }
 }
 
 /// The catalog's ps5 list, if the payload reads the catalog's version and installs the list's method.
@@ -211,6 +228,19 @@ mod tests {
         );
         let bad = json!({ "method": "bootc", "images": [{ "name": "a", "image": "r:t", "tag": "t", "digest": "x" }] });
         assert_eq!(refused(json!({ "version": 3, "platforms": { "ps5": bad } })), "ps5: r:t: x: not a sha256 digest");
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_again_stays() {
+        let read = |b: &[u8]| Read { bytes: b.to_vec(), list: List::default() };
+        let failed = || Err("no answer".to_string());
+        assert_eq!(read_or_last(failed(), None).err().as_deref(), Some("no answer"));
+        let (first, keep) = read_or_last(Ok(read(b"1")), None).unwrap();
+        assert_eq!((&first.bytes[..], keep), (&b"1"[..], IMAGE_CACHE));
+        let (still, keep) = read_or_last(failed(), Some(first)).unwrap();
+        assert_eq!((&still.bytes[..], keep), (&b"1"[..], IMAGE_RETRY));
+        let (new, _) = read_or_last(Ok(read(b"2")), Some(still)).unwrap();
+        assert_eq!(new.bytes, b"2");
     }
 
     #[test]

@@ -221,7 +221,8 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb(Some(d.size)),
-    );
+        None,
+    )?;
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
     let shim = files.remove(crate::config::ART_SHIM).unwrap_or_default();
     drop(files);
@@ -250,7 +251,8 @@ fn in_linux(root: &Root, fat: Option<PathBuf>, image: &str, fs: &str, backend: &
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb(None),
-    );
+        None,
+    )?;
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
     arm(&dir, root, &files[crate::config::ART_SHIM], &installer)?;
     let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));

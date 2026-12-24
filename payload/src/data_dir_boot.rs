@@ -73,16 +73,15 @@ pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Result<Ve
 pub fn refresh_settings() -> Result<(), String> {
     let Ok(uki) = std::fs::read(data_dir().join(UKI)) else { return Ok(()) };
     let Some((old, rest)) = split_settings(&uki) else { return Ok(()) };
-    let (conf, _) = install_conf()?;
-    let text = settings::installer(&conf, InstallTarget::M2);
+    let text = from_conf(old)?;
     let cmdline = std::fs::read_to_string(data_dir().join(CMDLINE_TXT)).ok();
     let fit = with_label(cmdline.as_deref().unwrap_or(DEFAULT_CMDLINE));
     let cmdline = cmdline.unwrap_or_default();
-    if old == text.as_bytes() && fit == cmdline {
+    if old == text && fit == cmdline {
         return Ok(());
     }
-    if old != text.as_bytes() {
-        write(UKI, &[&settings_cpio(text.as_bytes()).map_err(|e| format!("{INSTALL}: {e}"))?, rest])?;
+    if old != text {
+        write(UKI, &[&settings_cpio(&text).map_err(|e| format!("{INSTALL}: {e}"))?, rest])?;
     }
     if fit != cmdline {
         write(CMDLINE_TXT, &[fit.as_bytes()])?;
@@ -91,34 +90,43 @@ pub fn refresh_settings() -> Result<(), String> {
     Ok(())
 }
 
-/// New boot files in `dir`. An installer waiting there stays one: its settings (`settings`, or as they are) in
-/// front of the new UKI and installer.
-fn update_in(dir: &Path, files: &HashMap<String, Vec<u8>>, settings: Option<String>) -> Result<(), String> {
+/// The settings for the installer waiting in /data with those in `was`, from /data/psboot.conf.
+fn from_conf(was: &[u8]) -> Result<Vec<u8>, String> {
+    let was = String::from_utf8_lossy(was);
+    settings::installer(&install_conf()?.0, InstallTarget::M2, Some(&was)).map(String::into_bytes)
+}
+
+/// U-Boot of `files` and `uki` in `dir`.
+fn put(dir: &Path, files: &HashMap<String, Vec<u8>>, uki: &[u8]) -> Result<(), String> {
+    write_boot_files(dir, &files[ART_SHIM], uki).map(drop).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// New boot files in `dir`. An installer waiting there stays one: what `settings` makes of its settings in front of
+/// the new UKI and installer.
+fn update_in(
+    dir: &Path,
+    files: &HashMap<String, Vec<u8>>,
+    settings: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
     let old = std::fs::read(dir.join(UKI)).unwrap_or_default();
-    let waiting = split_settings(&old)
-        .map(|(as_they_are, _)| installer(files, &settings.map_or(as_they_are.to_vec(), String::into_bytes)))
-        .transpose()?;
-    let uki = waiting.as_ref().unwrap_or(&files[ART_UKI]);
-    let written = write_boot_files(dir, &files[ART_SHIM], uki);
-    written.map(drop).map_err(|e| format!("{}: {e}", dir.display()))
+    let waiting = split_settings(&old).map(|(was, _)| installer(files, &settings(was)?)).transpose()?;
+    put(dir, files, waiting.as_ref().unwrap_or(&files[ART_UKI]))
 }
 
 /// Beside /data's boot files: the psboot-ps5 artifact they are from and its [`registry::digests`].
 const GOT: &str = "psboot-ps5.txt";
 
+/// The [`GOT`] line of what `boot=` names now. Asked for before the files: a push between the two leaves an older line,
+/// so that [`behind`] gets the files again.
 fn got(r: &str) -> Result<String, String> {
     let r = boot_ref(r)?;
     Ok(format!("{r} {}\n", registry::digests(&r)?))
 }
 
-/// Notes in /data what its boot files are from now; the line noted.
-fn note(r: &str) -> Option<String> {
-    match got(r).and_then(|g| write(GOT, &[g.as_bytes()]).map(|()| g)) {
-        Ok(g) => Some(g),
-        Err(e) => {
-            log(&format!("{GOT}: {e}"));
-            None
-        }
+/// Notes in /data what its boot files are from now.
+fn note(got: &str) {
+    if let Err(e) = write(GOT, &[got.as_bytes()]) {
+        log(&e);
     }
 }
 
@@ -177,11 +185,10 @@ pub fn behind() -> bool {
 pub fn follow() -> Result<(), String> {
     let r = get(&conf(), "boot").unwrap_or("").to_string();
     let before = std::fs::read_to_string(data_dir().join(GOT)).ok();
-    let files = boot_files(&r)?;
-    let installer = waiting_installer()?;
-    update_in(&data_dir(), &files, installer)?;
-    let now = note(&r);
-    let what = format!("replaced the boot files in {}: {}", data_dir_str(), change(before.as_deref(), now.as_deref()));
+    let now = got(&r)?;
+    update_in(&data_dir(), &boot_files(&r)?, from_conf)?;
+    note(&now);
+    let what = format!("replaced the boot files in {}: {}", data_dir_str(), change(before.as_deref(), Some(&now)));
     log(&format!("{what} (boot_follow=0 in {CONF} keeps them)"));
     *REPLACED.lock().unwrap() = Some(what);
     crate::toast(&format!("The boot files in {} were replaced: see the page", data_dir_str()));
@@ -190,18 +197,18 @@ pub fn follow() -> Result<(), String> {
 
 pub fn update(r: &str) -> Result<(), String> {
     let fat = disk::fat_dir_to_write()?;
+    let now = got(r)?;
     let files = boot_files(r)?;
     let mut places = 0;
     if let Some(dir) = fat {
-        update_in(&dir, &files, None)?;
+        update_in(&dir, &files, |as_they_are| Ok(as_they_are.to_vec()))?;
         write_in(&dir, INSTALL_IMG, &[&files[ART_INSTALL]])?;
         log(&format!("updated the boot files in {}", dir.display()));
         places += 1;
     }
     if has_boot_files(&data_dir()) {
-        let installer = waiting_installer()?;
-        update_in(&data_dir(), &files, installer)?;
-        note(r);
+        update_in(&data_dir(), &files, from_conf)?;
+        note(&now);
         log(&format!("updated the boot files in {}", data_dir().display()));
         places += 1;
     }
@@ -227,11 +234,6 @@ pub fn has_installer(dir: &Path) -> bool {
         && head[cpio::HEADER..].starts_with(INSTALL.as_bytes())
 }
 
-/// The settings for the installer waiting in /data, from /data/psboot.conf; None: none waits there.
-fn waiting_installer() -> Result<Option<String>, String> {
-    has_installer(&data_dir()).then(|| install_conf().map(|c| settings::installer(&c.0, InstallTarget::M2))).transpose()
-}
-
 /// What the boot files in /data start on the M.2 SSD.
 #[derive(Clone, Copy)]
 pub enum M2 {
@@ -243,21 +245,22 @@ pub enum M2 {
 
 /// The boot files from psboot-ps5 for `m2`.
 pub fn run(m2: M2) -> Result<(), String> {
-    let files = boot_files(get(&conf(), "boot").unwrap_or(""))?;
+    let r = get(&conf(), "boot").unwrap_or("").to_string();
+    let now = got(&r)?;
+    let files = boot_files(&r)?;
     let (image, fit): (_, fn(&str) -> String) = match m2 {
         M2::Install => {
             let (conf, image) = install_conf()?;
-            let settings = settings::installer(&conf, InstallTarget::M2);
-            write(UKI, &[&installer(&files, settings.as_bytes())?])?;
-            (Some(get(&settings, "image").map_or(image, str::to_string)), with_label)
+            let settings = settings::installer(&conf, InstallTarget::M2, None)?;
+            put(&data_dir(), &files, &installer(&files, settings.as_bytes())?)?;
+            (Some(image), with_label)
         }
         M2::Keep => {
-            write(UKI, &[&files[ART_UKI]])?;
+            put(&data_dir(), &files, &files[ART_UKI])?;
             (None, with_root)
         }
     };
-    write(SHIM, &[&files[ART_SHIM]])?;
-    note(get(&conf(), "boot").unwrap_or(""));
+    note(&now);
     // The root for stage-1, which looks for the USB drive's first.
     let old = std::fs::read_to_string(data_dir().join(CMDLINE_TXT)).ok().filter(|s| !s.trim().is_empty());
     write(CMDLINE_TXT, &[fit(old.as_deref().unwrap_or(DEFAULT_CMDLINE)).as_bytes()])?;
