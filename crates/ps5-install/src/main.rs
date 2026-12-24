@@ -37,8 +37,8 @@ Options:
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
   --to DRIVE                    store: where the image store is
   --catalog URL                 store: the catalog to read (default: the image list's)
-  --live                        store: and IMAGE's live files beside it, for psboot's Try Linux… to boot it
-                                from the drive without installing it
+  --live                        store: and IMAGE's live files beside it, for psboot's \"Try without installing\" to
+                                boot it from the drive
   --settings FILE               auto: the settings to follow (default: the loader's, at the initramfs' root)
   --net IFACE                   auto: the network is up on IFACE already (a loader's menu): no Wi-Fi or DHCP
   Images and runtimes in image stores on other drives are installed from there.

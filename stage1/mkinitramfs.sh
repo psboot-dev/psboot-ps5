@@ -61,8 +61,8 @@ PSBOOT_BUILD=/shim/psboot-build
 
 # What goes in besides busybox, psboot-ps5 (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
 # with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps, its https plugin, by which
-# "Install Linux…" has the catalog, and its live /init (the live set), which "Try Linux…" boots an image stored on a
-# USB drive with.
+# "Install from bootc" has the catalog, and its live /init (the live set), which "Try without installing" boots an
+# image stored on a USB drive with.
 R="$(mktemp -d)"
 mkdir -p "$R/modules"
 pack() { # <root> <out>
@@ -143,7 +143,7 @@ for p in /usr/sbin/dropbear /usr/bin/dropbearkey; do
     copy_bin "$R" "$p"
 done
 echo 'killall dropbear 2>/dev/null' > "$R/usr/lib/psboot/exit/remote"
-# The installer, which psboot's "Install Linux…" runs too: ps5-install, mkfs.vfat for the FAT of a USB drive it
+# The installer, which psboot's "Install from bootc" runs too: ps5-install, mkfs.vfat for the FAT of a USB drive it
 # partitions, mkfs.exfat for the data partition it adds when asked.
 build ps5-install
 apk add --no-cache dosfstools exfatprogs >/dev/null

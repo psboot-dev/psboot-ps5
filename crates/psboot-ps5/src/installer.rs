@@ -1,5 +1,5 @@
 //! The root to boot, and the payload's installer when this initramfs has it and its settings; the same installer
-//! for psboot's "Install Linux…".
+//! for psboot's "Install from bootc".
 use ps5_platform::conf;
 use ps5_platform::gpt;
 use ps5_platform::root::{INSTALLER, M2_ROOT, USB_ROOT};
@@ -21,7 +21,7 @@ const WAIT_INSTALLING: u64 = 10;
 /// Seconds before the SSD's root is tried too, when no root was named.
 const M2_AFTER: u64 = 10;
 const PAUSE: Duration = Duration::from_secs(5);
-/// The settings "Install Linux…" chose, which the installer follows.
+/// The settings "Install from bootc" chose, which the installer follows.
 const MENU_SETTINGS: &str = "/run/psboot-ps5-install.conf";
 
 pub struct Installer;
@@ -143,9 +143,9 @@ impl Plugin for Installer {
     }
 }
 
-/// ps5-install for psboot's "Install Linux…": the M.2 SSD and USB drives, `auto` with the menu's settings on
-/// psboot's network; and `store`, which saves an image (with its live files, for "Try Linux…") in the image store on
-/// a USB drive's partition.
+/// ps5-install for psboot's "Install from bootc": the M.2 SSD and USB drives, `auto` with the menu's settings on
+/// psboot's network; and `store`, which saves an image (with its live files, for "Try without installing") in the image
+/// store on a USB drive's partition.
 struct Menu;
 
 static MENU: Menu = Menu;

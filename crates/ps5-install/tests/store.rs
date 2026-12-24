@@ -1,8 +1,8 @@
 //! Installs through the PS5's targets, against the stand-in registry and, as root (`cargo test -- --include-ignored`),
 //! loop disks: from an image store on an ext4 loop disk standing in for a USB drive with no registry to reach, a bad
 //! copy refused, a blank drive with a store not erased, the runtime named by its index's digest; `auto` writing
-//! nothing before the image is found; and a loop disk named as psboot's "Install Linux…" names a USB drive. The store
-//! itself is psboot-install's tests'.
+//! nothing before the image is found; and a loop disk named as psboot's "Install from bootc" names a USB drive. The
+//! store itself is psboot-install's tests'.
 
 use psboot_test::standin::*;
 use std::fs;
@@ -302,7 +302,7 @@ fn nothing_written_before_the_image_is_found() {
     unchanged();
 }
 
-/// The settings psboot's "Install Linux…" writes for a USB drive, by its kernel name and size, followed with the
+/// The settings psboot's "Install from bootc" writes for a USB drive, by its kernel name and size, followed with the
 /// network psboot has (`--settings`, `--net`): a loop disk standing in for the drive is found by its name, to be
 /// erased once the image is found, and nothing is written before; another size, or a disk that is no USB drive, is
 /// refused.
