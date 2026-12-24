@@ -5,8 +5,10 @@
 #   The paths as they are in the work tree, committed as github-actions[bot] on HEAD and force-pushed to <branch>;
 #   <branch>'s pull request to main opened, or the open one given the new title and body; each <workflow> (a file in
 #   .github/workflows) dispatched on <branch>, since pushes and pull requests made with the workflow's token start
-#   none. Nothing is done when the paths are as in HEAD or as on <branch> already. A last commit on <branch> that is
-#   not github-actions[bot]'s is pushed over, unless --hand-commits says to leave the branch (and succeed) or to fail.
+#   none. Nothing is done when the paths are as in HEAD. When they are as on <branch> already, its commit is made again
+#   only if it is the bot's and its open pull request is behind HEAD, or it never had a pull request. A last commit on
+#   <branch> that is not github-actions[bot]'s is pushed over by other paths, unless --hand-commits says to leave the
+#   branch (and succeed) or to fail.
 #   BUMP_DRY_RUN=1 stops after the commit, before the push and the API calls.
 # psboot, psboot-ps5, psboot-asahi and images carry this file byte for byte (.github/shared.sha256): what differs
 # between them goes in the arguments.
@@ -28,7 +30,7 @@ head_of() {
 }
 
 pr() {
-    local hand=replace branch title body n w
+    local hand=replace branch title body refs old="" by keep prs n w
     local paths=() workflows=()
     if [ "${1:-}" = --hand-commits ]; then
         hand="${2:-}"
@@ -51,12 +53,29 @@ pr() {
         echo "${paths[*]}: no change"
         return 0
     fi
-    if git fetch -q origin "$branch" 2>/dev/null; then
-        if git diff --cached --quiet FETCH_HEAD -- "${paths[@]}"; then
-            echo "$branch already has this"
-            return 0
-        fi
-        if [ "$hand" != replace ] && [ "$(git log -1 --format=%ae FETCH_HEAD)" != "$bot" ]; then
+    # Empty when the branch is absent; a failed ls-remote or fetch fails here.
+    refs="$(git ls-remote origin "refs/heads/$branch")"
+    if [ -n "$refs" ]; then
+        git fetch -q origin "refs/heads/$branch"
+        old="$(git rev-parse FETCH_HEAD)"
+        by="$(git log -1 --format=%ae "$old")"
+        if git diff --cached --quiet "$old" -- "${paths[@]}"; then
+            keep=yes
+            if [ "$by" = "$bot" ] && [ -z "${BUMP_DRY_RUN:-}" ]; then
+                prs="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:$branch&state=all" \
+                    --jq '.[] | "\(.state) \(.head.sha)"')"
+                case $'\n'"$prs" in
+                    *$'\n'"open "*) git merge-base --is-ancestor HEAD "$old" || keep="" ;;
+                    # Closed by somebody: it stays closed.
+                    *" $old"*) ;;
+                    *) keep="" ;;
+                esac
+            fi
+            if [ -n "$keep" ]; then
+                echo "$branch already has this"
+                return 0
+            fi
+        elif [ "$hand" != replace ] && [ "$by" != "$bot" ]; then
             if [ "$hand" = leave ]; then
                 echo "::notice::$branch ends in a commit not made by this job: $title is not pushed over it"
                 return 0
@@ -72,7 +91,7 @@ pr() {
         echo "dry run: $(git log -1 --format='%h %an <%ae>: %s') not pushed to $branch; workflows: ${workflows[*]}"
         return 0
     fi
-    git push -f origin "HEAD:refs/heads/$branch"
+    git push --force-with-lease="refs/heads/$branch:$old" origin "HEAD:refs/heads/$branch"
     n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:$branch&state=open" --jq '.[0].number // empty')"
     if [ -z "$n" ]; then
         gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$branch" -f base=main -f body="$body" --jq .html_url
