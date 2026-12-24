@@ -25,7 +25,7 @@ pub fn fix(edid: &mut [u8]) {
 /// How much of what the bridge sent is EDID: the base block if its header holds (byte 0 is the bridge's flags,
 /// and the bridge leaves the checksum wrong: fix() sets it again), then the extensions it counts
 /// while their checksums hold; 0 for none. An HDMI Forum EEODB, the first data block of a first CTA extension of
-/// revision 3 or later, counts the extensions in place of the base block.
+/// revision 3 or later, counts the extensions in place of the base block, unless it says 0.
 pub fn len(e: &[u8]) -> usize {
     let sum = |b: &[u8]| b.iter().fold(0u8, |s, &x| s.wrapping_add(x));
     let Some(base) = e.get(..128) else { return 0 };
@@ -33,7 +33,11 @@ pub fn len(e: &[u8]) -> usize {
         return 0;
     }
     let count = match e.get(128..135) {
-        Some(&[2, rev, d, _, h, 0x78, c]) if base[126] != 0 && rev >= 3 && d >= 7 && h >> 5 == 7 && h & 31 >= 2 => c,
+        Some(&[2, rev, d, _, h, 0x78, c @ 1..=255])
+            if base[126] != 0 && rev >= 3 && d >= 7 && h >> 5 == 7 && h & 31 >= 2 =>
+        {
+            c
+        }
         _ => base[126],
     };
     let mut n = 128;
@@ -228,6 +232,10 @@ pub mod tests {
         e.extend_from_slice(&edid(P1080, &[(2, &[97])], &[])[128..]);
         assert_eq!(len(&e), 384);
         assert!(takes(&e, &M2160) && !takes(&e[..256], &M2160));
+        // A count of 0 leaves the base block's 1.
+        let mut zero = e.clone();
+        (zero[134], zero[255]) = (0, zero[255].wrapping_add(2));
+        assert_eq!(len(&zero), 256);
         // Not in an extension of revision 2.
         let mut rev2 = e.clone();
         (rev2[129], rev2[255]) = (2, rev2[255].wrapping_add(1));
