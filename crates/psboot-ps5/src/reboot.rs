@@ -148,7 +148,7 @@ struct Load {
 fn plan(f: Found, started_from: impl FnOnce(&str) -> String, held: impl FnOnce() -> bool) -> Option<Load> {
     let shim = f.param.split_whitespace().any(|w| w == SHIM);
     let ((kernel, initrd), args) = match (f.fat, f.txt) {
-        (Some(files), Some(txt)) => (files, started_from(&ps5_platform::cmdline::one_line(&txt))),
+        (Some(files), Some(txt)) => (files, started_from(ps5_platform::cmdline::line(&txt))),
         (fat, _) => {
             let files = if shim && fat.is_some() { fat } else { f.next }?;
             let root = f.cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back()?;
@@ -242,7 +242,7 @@ mod tests {
             plan(found, from, || held)
         };
         let root = "BOOT_IMAGE=x root=UUID=a rw root=UUID=r";
-        let with_txt = "quiet\r\n  psboot.root=LABEL=x\n";
+        let with_txt = "quiet psboot.root=LABEL=x\r\nquiet psboot.menu=0\n";
         let fat_args = "quiet psboot.root=LABEL=x psboot.ps5.started_from=UUID=F";
         assert_eq!(plan("fat", Some(with_txt), "next", root, "", false), load("fat", fat_args));
         assert_eq!(

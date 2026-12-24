@@ -86,9 +86,8 @@ fn stage(b: &Boot, dir: &Path) -> Option<io::Result<(PathBuf, PathBuf, String)>>
         fs::copy(&shim, work.join("shim"))?;
         with_handed(Path::new("/"), &uki, &work.join("initrd.img"))
     });
-    let text = fs::read_to_string(dir.join(CMDLINE_TXT)).ok();
-    let first = text.as_deref().and_then(|t| t.lines().next()).filter(|l| !l.trim().is_empty());
-    let args = args(first.unwrap_or(DEFAULT_CMDLINE), &b.spec, &b.id);
+    let text = fs::read(dir.join(CMDLINE_TXT)).map(|t| String::from_utf8_lossy(&t).into_owned());
+    let args = args(text.as_deref().map_or(DEFAULT_CMDLINE, cmdline::line), &b.spec, &b.id);
     Some(staged.map(|()| (work.join("shim"), work.join("initrd.img"), args)))
 }
 

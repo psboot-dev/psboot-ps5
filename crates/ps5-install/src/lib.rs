@@ -48,11 +48,11 @@ pub fn set_root_arg(dir: &Path, label: &str) -> Res<String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => DEFAULT_CMDLINE.into(),
         r => r.map_err(|e| format!("{}: {e}", file.display()))?,
     };
-    let line = cmdline::set(&old, cmdline::ROOT, &format!("LABEL={label}"));
+    let new = cmdline::set(&old, cmdline::ROOT, &format!("LABEL={label}"));
     fs::create_dir_all(dir)
-        .and_then(|()| replace(&file, format!("{line}\n").as_bytes()))
+        .and_then(|()| replace(&file, format!("{new}\n").as_bytes()))
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(line)
+    Ok(cmdline::line(&new).into())
 }
 
 #[cfg(test)]

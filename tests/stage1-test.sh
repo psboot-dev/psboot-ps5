@@ -474,7 +474,7 @@ else
     echo "ok   no installer without /ps5-install.conf"
 fi
 
-# psboot-ps5 load, before a reboot: the FAT's files, cmdline.txt on one line;
+# psboot-ps5 load, before a reboot: the FAT's files, cmdline.txt's first line;
 # without a FAT, nothing here to load.
 mkdir -p "$W/efi/EFI/BOOT"
 echo k > "$W/efi/bzImage"
@@ -489,13 +489,13 @@ load() { # [podman args]
         docker.io/library/alpine:3.25 /bin/psboot-ps5 load
 }
 load -v "$W/efi:/boot/efi:ro"
-expect "load: the FAT's U-Boot, UKI and arguments" \
-    "^-l /boot/efi/bzImage --initrd=/boot/efi/EFI/BOOT/BOOTX64.EFI --command-line=a=1 b c\$"
+expect "load: the FAT's U-Boot, UKI and first line of arguments" \
+    "^-l /boot/efi/bzImage --initrd=/boot/efi/EFI/BOOT/BOOTX64.EFI --command-line=a=1  b\$"
 if grep -q '^-e' "$W/kexec.log"; then echo "FAIL load: kexec -e ran"; fail=1; fi
 mkdir -p "$W/efi/psboot" && echo s > "$W/efi/psboot/uboot-shim"
 load -v "$W/efi:/boot/efi:ro"
 expect "load: psboot/uboot-shim before bzImage" \
-    "^-l /boot/efi/psboot/uboot-shim --initrd=/boot/efi/EFI/BOOT/BOOTX64.EFI --command-line=a=1 b c\$"
+    "^-l /boot/efi/psboot/uboot-shim --initrd=/boot/efi/EFI/BOOT/BOOTX64.EFI --command-line=a=1  b\$"
 echo '#### LoaderInfo: systemd-boot 262.2 ####' > "$W/efi/EFI/BOOT/BOOTX64.EFI"
 load -v "$W/efi:/boot/efi:ro"
 if grep -q '^-l /boot/efi/' "$W/kexec.log" 2>/dev/null; then

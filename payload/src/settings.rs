@@ -37,15 +37,15 @@ pub fn data_dir() -> PathBuf {
     sys(&data_dir_str())
 }
 
-/// One line, with the M.2 SSD's root unless it names one.
+/// A cmdline.txt with the M.2 SSD's root unless it names one.
 pub fn with_root(text: &str) -> String {
     match cmdline::get(text, cmdline::ROOT) {
-        Some(_) => format!("{}\n", cmdline::one_line(text)),
+        Some(_) => format!("{}\n", text.trim_end()),
         None => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),
     }
 }
 
-/// One line that boots the root the installer makes: label= when set, else as [`with_root`].
+/// A cmdline.txt that boots the root the installer makes: label= when set, else as [`with_root`].
 pub fn with_label(text: &str) -> String {
     match conf::get(&conf(), "label") {
         Some(_) => format!("{}\n", cmdline::set(text, cmdline::ROOT, &root())),

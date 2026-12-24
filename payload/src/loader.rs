@@ -63,7 +63,7 @@ fn vram(dir: &Path) -> u64 {
 /// cmdline.txt's first line, else the default, with `once` after it.
 fn cmdline(dir: &Path, once: &str) -> String {
     let text = std::fs::read(dir.join(CMDLINE_TXT)).map(|b| String::from_utf8_lossy(&b).into_owned());
-    let line = text.map_or_else(|_| DEFAULT_CMDLINE.to_string(), |t| t.lines().next().unwrap_or("").to_string());
+    let line = text.map_or_else(|_| DEFAULT_CMDLINE.to_string(), |t| ps5_platform::cmdline::line(&t).to_string());
     [line.as_str(), once].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
 }
 
