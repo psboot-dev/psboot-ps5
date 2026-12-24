@@ -24,6 +24,9 @@ const PAUSE: Duration = Duration::from_secs(5);
 /// The settings "Install Linux…" chose, which the installer follows.
 const MENU_SETTINGS: &str = "/run/psboot-ps5-install.conf";
 
+/// The root's label with target=part and no label=: psboot-install's (`Chosen`'s name).
+const PART_ROOT: &str = "linux";
+
 pub struct Installer;
 
 fn installer() -> PathBuf {
@@ -51,16 +54,17 @@ fn run(root: &str) -> bool {
 
 /// The root the settings install, as psboot.root= names it: what the installer checks it was started for.
 fn installs(conf: &str) -> String {
-    let label = get(conf, settings::LABEL);
-    match get(conf, settings::TARGET) {
-        Some("usb") => format!("LABEL={}", label.unwrap_or(USB_ROOT)),
-        _ => format!("LABEL={}", label.unwrap_or(M2_ROOT)),
-    }
+    let default = match get(conf, settings::TARGET) {
+        Some("usb") => USB_ROOT,
+        Some(PART) => PART_ROOT,
+        _ => M2_ROOT,
+    };
+    format!("LABEL={}", get(conf, settings::LABEL).unwrap_or(default))
 }
 
 /// The root to wait for, and the one tried too after [`M2_AFTER`]: psboot.root= (`named`), else the USB drive's
 /// root, then the SSD's. The installer's settings `conf` name the root it installs when they name a USB drive or a
-/// label, over psboot.root= too; other settings, the SSD's root unless psboot.root= names one.
+/// label, over psboot.root= too; other settings, theirs unless psboot.root= names one.
 fn wanted(named: Option<&str>, conf: Option<&str>) -> (String, Option<String>) {
     let m2 = format!("LABEL={M2_ROOT}");
     match (named, conf) {
@@ -68,7 +72,7 @@ fn wanted(named: Option<&str>, conf: Option<&str>) -> (String, Option<String>) {
             (installs(c), None)
         }
         (Some(r), _) => (r.into(), None),
-        (None, Some(_)) => (m2, None),
+        (None, Some(c)) => (installs(c), None),
         (None, None) => (format!("LABEL={USB_ROOT}"), Some(m2)),
     }
 }
@@ -289,6 +293,10 @@ mod tests {
         assert_eq!(installs(&format!("image=x\n{}", t[1].settings)), "LABEL=ps5root");
         assert_eq!(installs("target=usb\nlabel=mine\n"), "LABEL=mine");
         assert_eq!(installs("target=m2\nlabel=mine\n"), "LABEL=mine");
+        let part = "target=part\ndrive=sda\ndrive_size=1\nroot_part=01234567-89ab-cdef-0123-456789abcdef\n";
+        let name = psboot_install::Platform::target(&psboot_install::GENERIC, part).map(|t| t.name());
+        assert_eq!(name.map(|n| format!("LABEL={n}")), Ok(installs(part)), "as `auto` names it");
+        assert_eq!(wanted(None, Some(part)), (installs(part), None));
     }
 
     /// Erased first without a table; then its Linux partitions, and the ESP init makes.
