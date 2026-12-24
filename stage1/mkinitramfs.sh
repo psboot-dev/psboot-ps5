@@ -152,6 +152,8 @@ for m in mkfs.vfat mkfs.exfat; do
     copy_bin "$R" "$p"
 done
 install -D -m 0755 "$T/ps5-install" "$R/usr/bin/ps5-install"
+# Where psbootctl setup finds a platform's installer in its psboot.efi (psboot's docs/contracts.md).
+ln -s ../../bin/ps5-install "$R/usr/lib/psboot/psboot-install"
 pack "$R" "$1"
 
 # psboot.efi, which U-Boot starts, so the OS gets UEFI: the kernel and stage-1 on psboot-stub, with the version
