@@ -42,7 +42,7 @@ fi
 
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
 # publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
-# psbootctl, the https plugin's program (stage-1 has it, for "Install from bootc"'s catalog), the live /init (stage-1
+# psbootctl, the https plugin's program (stage-1 has it, for "Install from bootc"), the live /init (stage-1
 # has it, for "Try without installing"), LICENSES and, for rootfs.tar, psboot-rootfs.tar with psboot's units.
 # PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file>,
 # PSBOOT_LICENSES=<file> and PSBOOT_ROOTFS=<file> take others

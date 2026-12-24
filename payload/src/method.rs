@@ -120,7 +120,7 @@ impl InstallMethod for Linux {
     }
 }
 
-/// The picked image and the catalog's runtime into the image store on a USB drive PS5 OS has mounted at `to`
+/// The picked image, with the runtime and the kernel bundle it takes, into the image store on a USB drive PS5 OS has mounted at `to`
 /// (/mnt/usbN): the installer finds them there and installs without the network.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]

@@ -25,8 +25,6 @@ pub const PENDING: &[u8] = b"ps5-install: Linux installs the root here at its ne
 /// U-Boot (uboot-shim) beside it, where psboot's psboot-update.service takes it from.
 pub const PSBOOT_EFI: &str = "usr/lib/psboot/psboot.efi";
 pub const INSTALLER: &str = "usr/bin/ps5-install";
-/// The image list's runtime an image names for `ps5-install` in it (`ps5-install method`), one line.
-pub const RUNTIME: &str = "usr/lib/ps5-install/runtime";
 /// Where Linux mounts the FAT partition, or the ESP.
 pub const EFI_MOUNT: &str = "boot/efi";
 /// What the loader hands over in the initramfs: the PS5 OS's Wi-Fi networks and pairings.

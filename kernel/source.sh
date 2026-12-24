@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: kernel/source.sh <dir>
-# The PS5 kernel source, which psboot's kernel (kernel/build.sh) and an image list's PS5 kernels start from:
+# The PS5 kernel source, which psboot's kernel (kernel/build.sh) and an image's own PS5 kernel can start from:
 # <dir>/linux is Linux at linux.rev with ps5-linux-patches (ps5-linux-patches.rev) and kernel/patches (in the order
 # of patches/series) applied, the patches' .config its .config; beside it <dir>/patches and <dir>/ps5-linux-image
 # (the kernel-builder, at ps5-linux-image.rev, whose build_image.sh must name the same patches). A tag that no longer

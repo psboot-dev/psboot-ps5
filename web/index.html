@@ -98,7 +98,6 @@
 <main>
   <nav class="top">
     <a class="home" href="https://psboot.dev/">psboot</a>
-    <a href="@IMAGES@/?platform=ps5">Images</a>
     <a href="payloads.json">payloads.json</a>
     <a href="https://github.com/@REPOSITORY@">Source</a>
   </nav>
@@ -148,9 +147,10 @@
     </li>
     <li>
       <h3>Install Linux</h3>
-      <p>Under <strong>Install Linux</strong>, pick where it goes and an <strong>Image</strong> from
-        <a href="@IMAGES@/?platform=ps5">the list</a> (Bazzite, Bluefin, Aurora, Fedora Atomic,
-        AlmaLinux, Arch, Debian and more).</p>
+      <p>Under <strong>Install Linux</strong>, pick where it goes and an <strong>Image</strong> (Bazzite, Aurora,
+        Bluefin, Fedora and more), or <strong>Other…</strong> to type any other
+        <a href="https://bootc-dev.github.io/bootc/">bootc</a> image, such as
+        <code>ghcr.io/ublue-os/bazzite:stable</code>.</p>
       <ul>
         <li><strong>USB drive</strong>: plug it in (a port on the back is a good choice), pick it under
           <strong>USB drive</strong> and press <strong>Erase the whole USB drive and install</strong>. Linux starts at
@@ -162,8 +162,8 @@
           countdown, installs the image over the network and boots it. No USB drive is needed.<br>
           To divide the SSD yourself, for more than one Linux or a <code>/home</code> of its own, pick <strong>Keep the
           Linux on the M.2 SSD</strong> and <strong>Get the boot files</strong> instead, start Linux with
-          <strong>Boot: The boot menu on the TV</strong>, and pick <strong>Install Linux…</strong> there. The first
-          time, that erases the SSD too.</li>
+          <strong>Boot: The boot menu on the TV</strong>, and pick <strong>Install from bootc</strong> (in Advanced)
+          there. The first time, that erases the SSD too.</li>
       </ul>
     </li>
     <li>
@@ -176,21 +176,15 @@
 
   <h2 id="offline">Without a network</h2>
   <p>The installer takes the image from a second USB drive, FAT or exFAT, when it is plugged in as Linux starts: an
-    image store, <code>psboot/images/</code> on that drive, with the image and the installer runtime checked against
-    the digests of the image list. Nothing on the drive is erased. Fill it one of three ways:</p>
+    image store, <code>psboot/images/</code> on that drive, with the image, the installer runtime and the PS5
+    kernel. Nothing on the drive is erased. Fill it one of two ways:</p>
   <ul>
     <li><strong>On the PS5</strong>: in psboot, pick the image under <strong>Install Linux</strong>, pick the drive
       under <strong>USB drive for an offline install</strong> and press <strong>Download to the USB drive for an
       offline install</strong>. Not the drive Linux goes on; files are kept under 4 GiB, as FAT needs. Downloading an
       image again replaces its earlier copy and fetches only what changed.</li>
     <li><strong>In Linux</strong>, with the network, for a drive whose partition is <code>/dev/sdb1</code>:
-      <pre><code>sudo ps5-install store bazzite --to /dev/sdb1</code></pre></li>
-    <li><strong>On a PC with skopeo</strong>, the drive mounted on <code>/mnt/usb</code>: the image by the
-      <code>image</code> and <code>digest</code> the image list's <code>ps5</code> list gives it, into a folder of its
-      own, then the image list beside it:
-      <pre><code>skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
-curl -fo /mnt/usb/psboot/images/NAME/catalog.json @CATALOG@</code></pre>
-      and the list's <code>runtime</code> copied the same way into a folder of its own, without the list.</li>
+      <pre><code>sudo ps5-install store ghcr.io/ublue-os/bazzite:stable --to /dev/sdb1</code></pre></li>
   </ul>
   <p class="dim">The image store is trusted as much as the USB drive: the digests are checked, there are no
     signatures. An install to a USB drive can leave room for one: <strong>Data partition</strong> under Advanced adds

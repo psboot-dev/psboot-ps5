@@ -4,6 +4,7 @@
 
 use psboot_test::standin::*;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -127,8 +128,6 @@ impl Payload {
 struct Ps5 {
     w: Work,
     reg: Registry,
-    /// The catalog's runtime, by its digest.
-    runtime: String,
 }
 
 impl Ps5 {
@@ -147,9 +146,7 @@ impl Ps5 {
         fs::write(w.p("boot/rootfs.tar"), b"not a boot file").unwrap();
         fs::create_dir_all(w.p("fs/dev")).unwrap();
         let reg = Registry::start(b"no disk image".to_vec(), Some(w.p("boot")));
-        let runtime = runtime_ref(&reg.with(|s| sha256(&s.manifest())));
-        reg.with(|s| s.images = catalog(&runtime).to_string());
-        Ps5 { w, reg, runtime }
+        Ps5 { w, reg }
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -173,9 +170,7 @@ impl Ps5 {
         c.env("PSBOOT_FS", self.p("fs")).env("PSBOOT_PORT", "0");
         c.envs(env.iter().copied()).stdout(out.try_clone().unwrap()).stderr(out);
         match registry {
-            Some(r) => {
-                c.env("PSBOOT_REGISTRY", r).env("PSBOOT_SITE", r).env("PSBOOT_CATALOG", format!("{r}/images.json"))
-            }
+            Some(r) => c.env("PSBOOT_REGISTRY", r).env("PSBOOT_SITE", r),
             None => c.env_remove("PSBOOT_REGISTRY"),
         };
         Payload { child: c.spawn().unwrap(), port: 0, log }
@@ -223,10 +218,9 @@ impl Ps5 {
         fs::write(self.root_dev(), img).unwrap();
     }
 
-    /// Whether the installer runtime's manifest `reference` was asked for.
-    fn asked_runtime(&self, reference: &str) -> bool {
-        let path = format!("/psboot-install-runtime/manifests/{reference}");
-        self.reg.with(|s| s.manifests.iter().any(|m| m.ends_with(&path)))
+    /// The blobs asked for since the last call.
+    fn asked(&self) -> BTreeSet<String> {
+        self.reg.with(|s| s.blobs_asked.drain(..).collect())
     }
 
     /// Whether psboot-ps5's manifest for `tag` was asked for.
@@ -315,28 +309,6 @@ fn origin(dir: &Path, name: &str, reference: &str, time: Option<u64>) {
             .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(t))
             .unwrap();
     }
-}
-
-/// ghcr.io/test/ps5-<name>: the stand-in image list's.
-fn ghcr(name: &str) -> String {
-    format!("ghcr.io/test/ps5-{name}")
-}
-
-/// The installer runtime by its digest, as the catalog names it.
-fn runtime_ref(digest: &str) -> String {
-    format!("ghcr.io/{RUNTIME_REPO}@{digest}")
-}
-
-/// The stand-in image list, version 3: four images, and a release list with the releases its registry has.
-fn catalog(runtime: &str) -> Value {
-    let image = |n: &str, t: &str| json!({"name": n, "base": "fedora", "image": ghcr(&format!("{n}:{t}")), "tag": t});
-    let release = |t: &str| json!({"tag": t, "image": ghcr(&format!("fedora-kinoite:{t}"))});
-    json!({"version": 3, "platforms": {
-        "ps5": {"method": "bootc", "runtime": runtime, "images": [
-            image("bazzite", "latest"), image("aurora", "latest"), image("bluefin", "stable"), image("bluefin", "lts")],
-            "per_release": [{"name": "fedora-kinoite", "base": "fedora", "image": ghcr("fedora-kinoite:latest"),
-                "releases": (["latest", "44", "43"].map(release))}]},
-        "asahi": {"method": "bootc", "images": [{"name": "fedora-asahi", "image": "ghcr.io/test/asahi-fedora-asahi:latest"}]}}})
 }
 
 const INSTALL: &str = r#"{"install":true,"erase_ok":true}"#;
@@ -573,7 +545,7 @@ fn a_usb_drive_without_linux() {
     let want =
         "image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\ntarget=usb\nusb_size=100663296\n";
     assert!(conf.starts_with(want), "{conf}");
-    assert!(has(&conf, &format!("runtime={}", ps5.runtime)), "{conf}");
+    assert!(!conf.contains("runtime="), "its own: {conf}");
     assert!(got.kernel == read(&p("boot/uboot-shim")), "U-Boot");
     assert!(
         cpio_file(&ps5.w, archive(&got.initrd), "psboot/connection.json").contains("networks"),
@@ -613,10 +585,6 @@ fn install_at_the_next_start() {
     assert!(!payload.job("reinstall", &erase(r#"{"filesystem":"zfs"}"#)));
     assert!(!payload.job("reinstall", &erase(r#"{"backend":"zfs"}"#)));
     fs::remove_file(p(USB).join(UKI)).unwrap();
-
-    eprintln!("=== the installer gets this list's runtime, by its digest ===");
-    assert!(ps5.asked_runtime(ps5.runtime.rsplit_once('@').unwrap().1));
-    assert!(conf.contains(&format!("runtime={}\n", ps5.runtime)), "{conf}");
 
     eprintln!("=== composefs: ext4 too goes through the installer ===");
     ps5.put_root(&btrfs);
@@ -665,37 +633,20 @@ fn cmdline_files() {
     assert_eq!(usb, format!("{}\n", ps5_platform::DEFAULT_CMDLINE));
 }
 
-/// Without an image list to read, no installer is made without a runtime, and one that waits keeps its own.
+/// A waiting installer's settings follow /data/psboot.conf when it is started or gets new boot files.
 #[test]
-fn an_image_list_that_cannot_be_read() {
-    let ps5 = Ps5::new("psboot-no-list");
+fn a_waiting_installers_settings() {
+    let ps5 = Ps5::new("psboot-waiting");
     fs::create_dir_all(ps5.p("fs/data")).unwrap();
     fs::write(ps5.p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\nboot=pr-7\n").unwrap();
-    let list = ps5.reg.with(|s| std::mem::replace(&mut s.images, "not a list".into()));
-
-    eprintln!("=== none is made ===");
-    let payload = ps5.serve(&[]);
-    assert!(!payload.job("data-dir-boot", INSTALL));
-    assert!(payload.log().contains("FAILED: the installer's runtime: "));
-    assert!(!ps5.p(DATA).join(UKI).exists());
-    drop(payload);
-
-    eprintln!("=== a waiting one: the settings as they are now, the runtime as it was ===");
-    ps5.reg.with(|s| s.images = list);
     let payload = ps5.serve(&[]);
     assert!(payload.job("data-dir-boot", INSTALL));
-    drop(payload);
-    ps5.reg.with(|s| s.images = "not a list".into());
-    let payload = ps5.serve(&[]);
-    let runtime = format!("runtime={}", ps5.runtime);
     payload.post("settings", r#"{"dryrun":true}"#);
     assert!(!payload.job("linux", "{}"), "no loader");
-    let conf = ps5.installer_conf(DATA);
-    assert!(has(&conf, "dryrun=1") && has(&conf, &runtime), "{conf}");
+    assert!(has(&ps5.installer_conf(DATA), "dryrun=1"));
     payload.post("settings", r#"{"dryrun":false}"#);
     assert!(payload.job("boot-files", r#"{"ref":"pr-8"}"#));
-    let conf = ps5.installer_conf(DATA);
-    assert!(!has(&conf, "dryrun=1") && has(&conf, &runtime), "{conf}");
+    assert!(!has(&ps5.installer_conf(DATA), "dryrun=1"));
 
     eprintln!("=== a start from a USB drive leaves it alone ===");
     payload.post("settings", r#"{"dryrun":true}"#);
@@ -727,8 +678,8 @@ fn data_dir_boot() {
         .unwrap();
     assert_eq!(payload.json("status")["install"]["image"], "ghcr.io/x/old");
     assert_eq!(payload.json("status")["install"]["wifi_psk"], false, "a passphrase in the file is not read");
-    payload.post("settings", r#"{"image":"ps5-aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
-    assert_eq!(payload.json("status")["install"]["image"], ghcr("aurora:latest"), "a name alone gets the list's tag");
+    payload.post("settings", r#"{"image":"aurora","wifi_ssid":"net","wifi_psk":"secret"}"#);
+    assert_eq!(payload.json("status")["install"]["image"], "ghcr.io/ublue-os/aurora:stable", "a name alone");
     payload.post("settings", r#"{"image":" ghcr.io/x/y:t "}"#);
     let st = payload.json("status");
     assert_eq!(st["install"]["image"], "ghcr.io/x/y:t");
@@ -1182,32 +1133,25 @@ fn updating_the_boot_files() {
 }
 
 #[test]
-fn the_boot_files_the_image_list_pins() {
+fn the_boot_files_a_payload_is_built_with() {
     let ps5 = Ps5::new("psboot-boot-pin");
     let p = |rel: &str| ps5.p(rel);
     fs::create_dir_all(p("fs/data")).unwrap();
     fs::write(p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\n").unwrap();
     let payload = ps5.serve(&[]);
     assert!(payload.job("data-dir-boot", INSTALL));
-    assert!(payload.log().contains("the image list pins no boot files: ghcr.io/psboot-dev/psboot-ps5:latest"));
     drop(payload);
-    let pin = |ps5: &Ps5| {
-        let d = ps5.reg.with(|s| sha256(&s.boot_manifest()));
-        let mut c: Value = serde_json::from_str(&ps5.reg.with(|s| s.images.clone())).unwrap();
-        c["platforms"]["ps5"]["boot_files"] = json!(format!("ghcr.io/test/psboot-ps5@{d}"));
-        ps5.reg.with(|s| s.images = c.to_string());
-        d
-    };
-    let start = || {
-        let payload = ps5.serve(&[]);
+    let digest = || ps5.reg.with(|s| sha256(&s.boot_manifest()));
+    let start = |digest: &str| {
+        let payload = ps5.serve(&[("PSBOOT_BOOT_FILES", &format!("ghcr.io/test/psboot-ps5@{digest}"))]);
         assert!(until(30, || payload.log().contains("boot files in") || payload.log().contains("boot-files: done")));
         assert!(until(30, || payload.json("status")["job"].is_null()));
         payload
     };
 
-    eprintln!("=== a pin: /data's boot files follow it, and the page says from what to what ===");
-    let d = pin(&ps5);
-    let payload = start();
+    eprintln!("=== another payload: /data's boot files are its own then, and the page says from what to what ===");
+    let d = digest();
+    let payload = start(&d);
     assert!(ps5.manifest(&d));
     let said = payload.json("status")["boot_replaced"].as_str().unwrap().to_string();
     assert!(
@@ -1217,20 +1161,20 @@ fn the_boot_files_the_image_list_pins() {
     assert!(payload.log().contains(&said));
     drop(payload);
 
-    eprintln!("=== files that are not the pinned digest's: nothing replaced ===");
+    eprintln!("=== files that are not the digest's: nothing replaced ===");
     let old = read(&p(DATA).join(SHIM));
     fs::write(p("boot/uboot-shim"), shim(2 * MIB)).unwrap();
-    let payload = start();
+    let payload = start(&d);
     assert!(payload.log().contains("not checked:") && payload.log().contains("the manifest's digest is"));
     assert!(read(&p(DATA).join(SHIM)) == old);
     assert!(payload.json("status")["boot_replaced"].is_null());
 
-    eprintln!("=== a new pin with boot_follow off: kept, and the log says so ===");
+    eprintln!("=== a newer payload with boot_follow off: kept, and the log says so ===");
     payload.post("settings", r#"{"boot_follow":false}"#);
     assert_eq!(payload.json("status")["install"]["boot_follow"], false);
     drop(payload);
-    let d2 = pin(&ps5);
-    let payload = start();
+    let d2 = digest();
+    let payload = start(&d2);
     assert!(payload.log().contains(&format!(
         "kept, as boot_follow=0 says, not replaced: ghcr.io/test/psboot-ps5@{d} -> ghcr.io/test/psboot-ps5@{d2}"
     )));
@@ -1239,7 +1183,7 @@ fn the_boot_files_the_image_list_pins() {
     eprintln!("=== and on again ===");
     payload.post("settings", r#"{"boot_follow":true}"#);
     drop(payload);
-    let payload = start();
+    let payload = start(&d2);
     assert!(until(30, || read(&p(DATA).join(SHIM)) == read(&p("boot/uboot-shim"))));
     assert!(
         payload.json("status")["boot_replaced"]
@@ -1253,33 +1197,16 @@ fn the_boot_files_the_image_list_pins() {
 fn the_images_to_pick_from() {
     let ps5 = Ps5::new("psboot-images");
     let payload = ps5.serve(&[]);
-    assert!(until(30, || payload.json("images")["pending"].is_null()), "the lookup has a thread of its own");
-    let images: Vec<String> = payload.json("images")["images"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["ref"].as_str().unwrap().to_string())
-        .collect();
-    let tags = ["bazzite:latest", "aurora:latest", "bluefin:stable", "bluefin:lts", "fedora-kinoite:latest"];
-    assert_eq!(
-        images,
-        tags.into_iter().chain(["fedora-kinoite:44", "fedora-kinoite:43"]).map(ghcr).collect::<Vec<_>>()
-    );
-    assert_eq!(payload.json("status")["default_image"], ghcr("bazzite:latest"));
+    let images = payload.json("images")["images"].clone();
+    assert_eq!(images[0], json!({"ref": "ghcr.io/ublue-os/bazzite:stable", "name": "Bazzite (KDE)"}));
+    assert_eq!(payload.json("status")["default_image"], images[0]["ref"]);
 
-    eprintln!("=== a name alone is the list's, and the installer gets the image as the list names it ===");
-    payload.post("settings", r#"{"image":"ps5-bluefin:lts"}"#);
-    assert_eq!(payload.json("status")["install"]["image"], ghcr("bluefin:lts"));
+    eprintln!("=== a name alone is a known image's, and the installer gets its whole reference ===");
+    payload.post("settings", r#"{"image":"bluefin:lts"}"#);
+    assert_eq!(payload.json("status")["install"]["image"], "ghcr.io/ublue-os/bluefin:lts");
     assert!(payload.job("data-dir-boot", INSTALL));
     let conf = ps5.installer_conf(DATA);
-    assert!(has(&conf, &format!("image={}", ghcr("bluefin:lts"))), "{conf}");
-
-    eprintln!("=== another catalog version: one line, nothing offered ===");
-    ps5.reg.with(|s| s.images = json!({"ps5": {"prefix": ghcr(""), "images": [{"name": "bazzite"}]}}).to_string());
-    let payload = ps5.serve(&[]);
-    assert!(until(30, || payload.json("images")["pending"].is_null()));
-    let e = payload.json("images")["error"].as_str().unwrap().to_string();
-    assert!(e.ends_with("/images.json: catalog version none, this reads version 3"), "{e}");
+    assert!(has(&conf, "image=ghcr.io/ublue-os/bluefin:lts"), "{conf}");
 }
 
 #[test]
@@ -1294,22 +1221,33 @@ fn boot_files_from_ghcr() {
     assert_eq!(&read(&ps5.p(DATA).join(SHIM))[0x202..0x206], b"HdrS");
 }
 
+/// The platform kernel's bundle, as the registry has it.
+fn bundle() -> Oci {
+    Oci::files("psboot-dev/psboot-ps5-platform", "latest", &[("vmlinuz", random(5000))])
+}
+
+/// Their blobs' digests.
+fn digests<const N: usize>(of: [&Oci; N]) -> BTreeSet<String> {
+    of.into_iter().flat_map(|o| &o.blobs).map(|b| b.0.clone()).collect()
+}
+
+/// ghcr.io/`o`'s repository, by its digest.
+fn by_digest(o: &Oci) -> String {
+    format!("ghcr.io/{}@{}", o.repo, o.digest)
+}
+
 #[test]
 fn an_image_store_on_a_usb_drive() {
     let ps5 = Ps5::new("psboot-store");
-    let image = Oci::new("test/ps5-bazzite", "latest", &[random(2 * MIB), random(5000)]);
-    let runtime = Oci::new(RUNTIME_REPO, "1", &[random(MIB)]);
-    let mut c = catalog(&runtime_ref(&runtime.digest));
-    c["platforms"]["ps5"]["images"][0]["digest"] = json!(image.digest);
-    ps5.reg.with(|s| {
-        s.oci = vec![image.clone(), runtime.clone()];
-        s.images = c.to_string();
-    });
+    const IMAGE: &str = "ghcr.io/ublue-os/bazzite:stable";
+    let image = Oci::new("ublue-os/bazzite", "stable", &[random(2 * MIB), random(5000)]);
+    let (runtime, bundle) = (Oci::new(RUNTIME_REPO, "1", &[random(MIB)]), bundle());
+    ps5.reg.with(|s| s.oci = vec![image.clone(), runtime.clone(), bundle.clone()]);
     for d in ["usb0", "usb1"] {
         fs::create_dir_all(ps5.p(&format!("fs/mnt/{d}"))).unwrap();
     }
     fs::copy(ps5.p("in/uboot-shim"), ps5.p("fs/mnt/usb0/bzImage")).unwrap();
-    let payload = ps5.serve(&[]);
+    let payload = ps5.serve(&[("PSBOOT_RUNTIME", &by_digest(&runtime))]);
     assert_eq!(
         payload.json("status")["usb_folders"],
         json!([{"dir": "/mnt/usb0", "boot": true, "store": false}, {"dir": "/mnt/usb1", "boot": false, "store": false}])
@@ -1320,68 +1258,56 @@ fn an_image_store_on_a_usb_drive() {
         assert_eq!(payload.send("store", json!({"image": "bazzite", "to": to}).to_string().as_bytes()), 400, "{to}");
     }
 
-    eprintln!("=== the image and the runtime by their digests, the catalog beside the image ===");
+    eprintln!("=== the image by its reference, the runtime and the platform kernel's bundle ===");
     assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
     let top = ps5.p("fs/mnt/usb1");
-    let s = psboot_registry::store::Store::open(&top, "ps5").unwrap();
-    for (o, name) in [(&image, "bazzite-latest"), (&runtime, "runtime")] {
+    let s = psboot_registry::store::Store::open(&top).unwrap();
+    for (o, name) in [(&image, "bazzite-stable"), (&runtime, "runtime"), (&bundle, "kernel")] {
         let dir = s.holding(&o.digest).unwrap();
         assert_eq!(dir.file_name().unwrap().to_str().unwrap(), format!("{name}-{}", &o.digest[7..19]));
         psboot_registry::store::check(&dir, &o.digest).unwrap();
     }
-    let (found, bad) = s.image(&ghcr("bazzite:latest"));
-    let (dir, stored) = found.unwrap();
-    assert_eq!(
-        (stored.digest, stored.runtime, bad.len()),
-        (image.digest.clone(), Some(runtime_ref(&runtime.digest)), 0)
-    );
-    assert_eq!(fs::read_to_string(dir.join("catalog.json")).unwrap(), c.to_string());
-    assert!(!top.join("psboot/images/catalog.json").exists());
+    assert_eq!(s.image(IMAGE).unwrap().1, image.digest);
+    assert_eq!(s.bundle("ghcr.io/psboot-dev/psboot-ps5-platform:latest").unwrap().1, bundle.digest);
     assert!(payload.log().contains("/mnt/usb1: taken for FAT"));
     assert_eq!(payload.json("status")["usb_folders"][1]["store"], true);
-    let asked = ps5.reg.with(|s| std::mem::take(&mut s.blobs_asked).len());
-    assert_eq!(asked, image.blobs.len() + runtime.blobs.len());
+    assert_eq!(ps5.asked(), digests([&image, &runtime, &bundle]));
 
     eprintln!("=== again: what is there is left as it is ===");
     assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
-    assert_eq!(payload.log().matches("already; left as it is").count(), 2);
-    assert_eq!(ps5.reg.with(|s| s.blobs_asked.len()), 0);
+    assert_eq!(payload.log().matches("already; left as it is").count(), 3);
+    assert_eq!(ps5.asked(), digests([]));
 
-    eprintln!("=== an image the catalog has no digest for yet ===");
-    assert!(!payload.job("store", r#"{"image":"bluefin:lts","to":"/mnt/usb1"}"#));
-    assert!(payload.log().contains("the catalog has no digest for it yet"));
+    eprintln!("=== an image typed ===");
+    let typed = Oci::new("someone/own", "1", &[random(5000)]);
+    ps5.reg.with(|s| s.oci.push(typed.clone()));
+    assert!(payload.job("store", r#"{"image":"someone/own:1","to":"/mnt/usb1"}"#));
+    let s = psboot_registry::store::Store::open(&top).unwrap();
+    assert_eq!(s.image("ghcr.io/someone/own:1").unwrap().1, typed.digest);
+
+    eprintln!("=== one the registry does not have ===");
+    assert!(!payload.job("store", r#"{"image":"someone/none:1","to":"/mnt/usb1"}"#));
 }
 
-/// The runtime as images publishes it, named by its index's digest: "Download to the USB drive" stores the index, its
+/// The runtime as psboot publishes it, named by its index's digest: "Download to the USB drive" stores the index, its
 /// amd64 manifest and that one's blobs, found and checked by the index's digest.
 #[test]
 fn an_image_store_with_the_runtime_by_its_index() {
     let ps5 = Ps5::new("psboot-store-index");
-    let image = Oci::new("test/ps5-bazzite", "latest", &[random(MIB)]);
+    let (image, bundle) = (Oci::new("someone/own", "1", &[random(MIB)]), bundle());
     let runtime = Oci::runtime_index("1", random(MIB));
     let amd64 = &runtime.children[0];
-    let mut c = catalog(&runtime_ref(&runtime.digest));
-    c["platforms"]["ps5"]["images"][0]["digest"] = json!(image.digest);
-    ps5.reg.with(|s| {
-        s.oci = vec![image.clone(), runtime.clone()];
-        s.images = c.to_string();
-    });
+    ps5.reg.with(|s| s.oci = vec![image.clone(), runtime.clone(), bundle.clone()]);
     fs::create_dir_all(ps5.p("fs/mnt/usb1")).unwrap();
-    let payload = ps5.serve(&[]);
-    assert!(payload.job("store", r#"{"image":"bazzite","to":"/mnt/usb1"}"#));
-    let s = psboot_registry::store::Store::open(&ps5.p("fs/mnt/usb1"), "ps5").unwrap();
+    let payload = ps5.serve(&[("PSBOOT_RUNTIME", &by_digest(&runtime))]);
+    assert!(payload.job("store", r#"{"image":"someone/own:1","to":"/mnt/usb1"}"#));
+    let s = psboot_registry::store::Store::open(&ps5.p("fs/mnt/usb1")).unwrap();
     let dir = s.holding(&runtime.digest).unwrap();
     assert_eq!(dir.file_name().unwrap().to_str().unwrap(), format!("runtime-{}", &runtime.digest[7..19]));
     psboot_registry::store::check(&dir, &runtime.digest).unwrap();
     let blob = |d: &str| dir.join(format!("blobs/sha256/{}", &d[7..]));
     assert!(blob(&amd64.digest).exists() && !blob(&runtime.children[1].digest).exists());
-    let (found, _) = s.image(&ghcr("bazzite:latest"));
-    assert_eq!(found.unwrap().1.runtime, Some(runtime_ref(&runtime.digest)));
-    let mut want: Vec<String> = image.blobs.iter().chain(&amd64.blobs).map(|b| b.0.clone()).collect();
-    let mut asked = ps5.reg.with(|s| std::mem::take(&mut s.blobs_asked));
-    want.sort();
-    asked.sort();
-    assert_eq!(asked, want, "the image's and the amd64 runtime's blobs only");
+    assert_eq!(ps5.asked(), digests([&image, amd64, &bundle]), "nothing of the arm64 runtime");
 }
 
 /// Saves from two devices at once each keep their key.

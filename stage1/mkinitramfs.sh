@@ -65,8 +65,8 @@ build_test psboot-ps5
 PSBOOT_BUILD=/shim/psboot-build
 
 # What goes in besides busybox, psboot-ps5 (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
-# with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps, its https plugin, by which
-# "Install from bootc" has the catalog, and its live /init (the live set), which "Try without installing" boots an
+# with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps, its https plugin, with which
+# "Install from bootc" downloads, and its live /init (the live set), which "Try without installing" boots an
 # image stored on a USB drive with.
 R="$(mktemp -d)"
 mkdir -p "$R/modules"

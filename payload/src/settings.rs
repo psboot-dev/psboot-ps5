@@ -88,28 +88,15 @@ pub enum InstallTarget {
     Usb(Option<u64>),
 }
 
-/// The installer's settings from the payload's, without the Wi-Fi, for `target`. They name the runtime, as the
-/// installer knows no image list: when that cannot be read, the one in `waiting`, the settings they replace, else it
-/// is an error. A payload made without an image list names none, and the installer takes an image store's.
-pub fn installer(conf: &str, target: InstallTarget, waiting: Option<&str>) -> Result<String, String> {
+/// The installer's settings from the payload's, without the Wi-Fi, for `target`.
+pub fn installer(conf: &str, target: InstallTarget) -> String {
     let mut text = conf::without(conf, &[&NOT_FOR_INSTALLER[..], &[conf::TARGET, conf::USB_SIZE]].concat());
     text += &match target {
         InstallTarget::M2 => "target=m2\n".into(),
         InstallTarget::Usb(None) => "target=usb\n".into(),
         InstallTarget::Usb(Some(size)) => format!("target=usb\nusb_size={size}\n"),
     };
-    if conf::get(&text, "runtime").is_none() && crate::images::has_catalog() {
-        let runtime = match (crate::images::runtime(), waiting) {
-            (Ok(r), _) => Some(r),
-            (Err(e), Some(was)) => {
-                log(&format!("the installer's runtime stays as it was: {e}"));
-                conf::get(was, "runtime").map(str::to_string)
-            }
-            (Err(e), None) => return Err(format!("the installer's runtime: {e}")),
-        };
-        text += &runtime.map_or(String::new(), |r| format!("runtime={r}\n"));
-    }
-    Ok(text)
+    text
 }
 
 /// Whether a request from another device needs the code on the PS5 screen: lan_token=0 turns it off.
@@ -236,11 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn a_payload_without_an_image_list_names_no_runtime() {
-        if crate::images::has_catalog() {
-            return;
-        }
-        let text = installer("image=a\nwifi_psk=p\n", InstallTarget::M2, None).unwrap();
-        assert_eq!(text, "image=a\ntarget=m2\n");
+    fn the_wifi_is_not_in_the_installers_settings() {
+        assert_eq!(installer("image=a\nwifi_psk=p\n", InstallTarget::M2), "image=a\ntarget=m2\n");
     }
 }

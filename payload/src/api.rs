@@ -311,7 +311,7 @@ fn status(from_ps5: bool) -> Value {
     let data: Vec<String> = std::fs::read_dir(&data_dir)
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
-    let default_image = images::known();
+    let default_image = images::first();
     let on = settings::lan_token(&conf);
     let ip = local_ip();
     let shown = ip.as_deref().unwrap_or("?");
