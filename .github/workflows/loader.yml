@@ -1,10 +1,13 @@
 name: loader
 
 # The psboot payload with ps5-linux-loader built in, as a ps5-payload-manager repository on Pages:
-# <the Pages site, its custom domain if it has one>/payloads.json. Its image list is the CATALOG variable's URL.
+# <the Pages site, its custom domain if it has one>/payloads.json. On main it follows boot.yml, whose boot files the
+# payload names by their digest.
 
 on:
-  push:
+  workflow_run:
+    workflows: [boot]
+    types: [completed]
     branches: [main]
   pull_request:
   workflow_dispatch:
@@ -31,13 +34,14 @@ env:
 
 jobs:
   changes:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
     uses: ./.github/workflows/changes.yml
     permissions:
       contents: read
       pull-requests: read
     with:
-      # What the payload is built from: a pull request without them skips the build, and a push that has none new is
-      # already on Pages.
+      # What the payload is built from: a pull request without them skips the build. On main, one with none of them new
+      # and the same boot files is already on Pages.
       paths: payload/*|crates/*|Cargo.toml|.github/workflows/loader.yml|web/*
 
   build:
@@ -56,6 +60,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: self
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0   # for the last commit that changed the payload
 
       - name: Resolve versions
@@ -94,6 +99,13 @@ jobs:
           [ -n "$site" ] || site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
           site="${site%/}"
           echo "site=$site" >> "$GITHUB_OUTPUT"
+          # The boot files boot.yml pushed; a pull request's payload takes that pull request's, by its tag.
+          boot=
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            skopeo inspect --raw --retry-times 3 "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5:latest" > "$RUNNER_TEMP/boot.json"
+            boot="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5@sha256:$(sha256sum < "$RUNNER_TEMP/boot.json" | cut -d' ' -f1)"
+          fi
+          echo "boot=$boot" >> "$GITHUB_OUTPUT"
           # Pages already has this payload: nothing to do, or only the page to deploy, with the payload as it is (a
           # new build would be a new version to every PS5 that has it). A failed fetch stops here; 404 is a site
           # with nothing deployed yet.
@@ -108,7 +120,7 @@ jobs:
             esac
           fi
           if [ -n "$deployed" ] &&
-             [ "$(jq -r '.loader_commit + " " + .payload_commit + " " + .sdk' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK" ]; then
+             [ "$(jq -r '[.loader_commit, .payload_commit, .sdk, .boot_files] | join(" ")' <<<"$deployed" 2>/dev/null)" = "$sha $rsha $SDK $boot" ]; then
             if [ "$(jq -r '.page_commit // ""' <<<"$deployed")" = "$psha" ]; then
               echo "Pages already has this build, nothing to do." >> "$GITHUB_STEP_SUMMARY"
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -137,8 +149,8 @@ jobs:
       - name: Build
         if: steps.v.outputs.skip != 'true' && steps.v.outputs.page_only != 'true'
         env:
-          CATALOG: ${{ vars.CATALOG }}
           PR: ${{ github.event.number }}
+          BOOT: ${{ steps.v.outputs.boot }}
           SHA: ${{ steps.v.outputs.sha }}
           VERSION: ${{ steps.v.outputs.version }}
           SITE: ${{ steps.v.outputs.site }}
@@ -147,15 +159,14 @@ jobs:
           RVERSION: ${{ steps.v.outputs.rversion }}
           RDATE: ${{ steps.v.outputs.rdate }}
         run: |
-          [ -n "$CATALOG" ] || echo "::warning::no CATALOG variable: the payload has no image list unless PSBOOT_CATALOG names one"
           # A pull request's payload takes that pull request's boot files.
           boot_tag=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then boot_tag="pr-$PR"; fi
           # The loader at payload/loader/upstream's commit with the patches, built in; its source tarball below.
-          PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_CATALOG="$CATALOG" PSBOOT_SITE="$SITE" \
-            PSBOOT_BOOT_TAG="$boot_tag" self/payload/build.sh
+          PSBOOT_REPO="$GITHUB_REPOSITORY" PSBOOT_VERSION="$RVERSION" PSBOOT_SITE="$SITE" \
+            PSBOOT_BOOT_FILES="$BOOT" PSBOOT_BOOT_TAG="$boot_tag" self/payload/build.sh
           mkdir site
-          # Versioned for the catalog (no stale CDN cache), fixed name for socat.
+          # Versioned for the payload manager (no stale CDN cache), fixed name for socat.
           cp loader/bin/ps5-linux-loader.elf site/ps5-linux-loader.elf
           rversioned="psboot_${RVERSION//+/_}.elf"
           cp self/payload/psboot.elf "site/$rversioned"
@@ -195,7 +206,7 @@ jobs:
               filename: $rfile,
               url: $rurl,
               source: "https://github.com/\(env.GITHUB_REPOSITORY)",
-              description: ("Installs Linux from an image list and starts it with psboot, from a web UI in the PS5 browser and on the LAN. Starts ps5-linux-loader " + $version + " (with the psboot patches, ps5-payload-sdk " + $sdk + "), built in."),
+              description: ("Installs Linux and starts it with psboot, from a web UI in the PS5 browser and on the LAN. Starts ps5-linux-loader " + $version + " (with the psboot patches, ps5-payload-sdk " + $sdk + "), built in."),
               last_update: $rdate,
               version: $rversion,
               category: "Loaders",
@@ -206,12 +217,12 @@ jobs:
             icons_url: "icons.json"
           }' > site/payloads.json
           jq -n --arg c "$SHA" --arg v "$VERSION" --arg s "$SDK" \
-                --arg rc "$RSHA" --arg rv "$RVERSION" --arg pc "$PSHA" \
+                --arg rc "$RSHA" --arg rv "$RVERSION" --arg pc "$PSHA" --arg b "$BOOT" \
                 --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
                 '{loader_commit: $c, version: $v, sdk: $s, run: $run, license: "GPL-3.0",
                   source: ("ps5-linux-loader_" + $v + "-source.tar.gz"),
                   sdk_source: ("ps5-payload-sdk_" + $s + "-source.tar.gz"),
-                  payload_commit: $rc, payload_version: $rv, page_commit: $pc,
+                  payload_commit: $rc, payload_version: $rv, page_commit: $pc, boot_files: $b,
                   payload_source: ("psboot_" + ($rv | sub("\\+"; "_")) + "-source.tar.gz")}' > site/build-info.json
           cat site/payloads.json
 
@@ -234,11 +245,9 @@ jobs:
         if: steps.v.outputs.skip != 'true'
         env:
           SITE: ${{ steps.v.outputs.site }}
-          CATALOG: ${{ vars.CATALOG }}
         run: |
-          # The site's page: how to get started, with this repository's site, its source and its image list.
-          sed -e "s|@SITE@|$SITE|g" -e "s|@REPOSITORY@|$GITHUB_REPOSITORY|g" -e "s|@CATALOG@|$CATALOG|g" \
-            -e "s|@IMAGES@|${CATALOG%/*}|g" self/web/index.html > site/index.html
+          # The site's page: how to get started, with this repository's site and its source.
+          sed -e "s|@SITE@|$SITE|g" -e "s|@REPOSITORY@|$GITHUB_REPOSITORY|g" self/web/index.html > site/index.html
           cp self/payload/icon.png site/icon.png
           cp self/web/psboot-log.woff2 site/
 

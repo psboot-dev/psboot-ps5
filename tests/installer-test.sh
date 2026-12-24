@@ -1,12 +1,14 @@
 #!/bin/bash
 # Runs what the installer calls inside the installer initramfs.
-# Usage: sudo tests/installer-test.sh <install.img> <test/ps5-install beside it> <image> <its runtime>   (needs network)
+# Usage: sudo tests/installer-test.sh <install.img> <test/ps5-install beside it> <image> [<kernel bundle>]
+# The image (tests/image) and the runtime this ps5-install pins are looked up in their registries, and the platform
+# kernel's bundle: the one given, else main's.
 set -euo pipefail
 PODMAN="${PODMAN:-podman}"
 IMG="$(realpath "$1")"
 TEST_BIN="$(realpath "$2")"
 LOOKUP="$3"
-RUNTIME="$4"
+BUNDLE="${4:-}"
 W="$(mktemp -d)"
 IMAGE="localhost/ps5-installer-test:$$"
 trap 'rm -rf "$W"; "$PODMAN" rmi -f "$IMAGE" > /dev/null 2>&1' EXIT
@@ -30,15 +32,16 @@ check='
     mkfs.exfat -V | grep "^exfatprogs"
     wpa_supplicant -v | head -1
     ps5-install --help | head -1
-    PSBOOT_INSTALL_RUNTIME="$RUNTIME" ps5-install install "$LOOKUP" --dry-run
+    export PSBOOT_INSTALL_KERNEL="$BUNDLE"
+    ps5-install install "$LOOKUP" --dry-run
     # The installer itself, as far as a container goes: its settings,
     # ghcr.io and its log on port 8085.
-    printf "image=%s\\nruntime=%s\\ntarget=m2\\ndryrun=1\\n" "$LOOKUP" "$RUNTIME" > /ps5-install.conf
+    printf "image=%s\\ntarget=m2\\ndryrun=1\\n" "$LOOKUP" > /ps5-install.conf
     PSBOOT_INSTALL_NET=eth0 ps5-install auto LABEL=ps5root-m2
     for _ in 1 2 3 4 5; do wget -q -O /tmp/page "http://127.0.0.1:8085/?token=$(cat /run/psboot-install.token)" && break; sleep 1; done
     grep "dryrun: ghcr.io work" /tmp/page
 '
 # As a container's root file system, for its /dev, /proc and DNS.
 tar -C "$W/r" -c . | "$PODMAN" import -q - "$IMAGE" > /dev/null
-"$PODMAN" run --rm -e LOOKUP="$LOOKUP" -e RUNTIME="$RUNTIME" "$IMAGE" /bin/busybox sh -euc "$check"
+"$PODMAN" run --rm -e LOOKUP="$LOOKUP" -e BUNDLE="$BUNDLE" "$IMAGE" /bin/busybox sh -euc "$check"
 echo "=== installer initramfs ok ==="

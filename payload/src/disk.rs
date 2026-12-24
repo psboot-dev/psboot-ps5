@@ -217,12 +217,10 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
     log(&format!("looking up {image}"));
     crate::registry::find_layer(image)?;
     let mut files = crate::data_dir_boot::boot_files("")?;
-    crate::registry::find_layer(&crate::images::runtime()?)?;
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb(Some(d.size)),
-        None,
-    )?;
+    );
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
     let shim = files.remove(crate::config::ART_SHIM).unwrap_or_default();
     drop(files);
@@ -240,7 +238,6 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
 fn in_linux(root: &Root, fat: Option<PathBuf>, image: &str, fs: &str, backend: &str) -> Result<(), String> {
     let dir = fat.ok_or("the USB drive's FAT partition is not mounted")?;
     let files = crate::data_dir_boot::boot_files("")?;
-    crate::registry::find_layer(&crate::images::runtime()?)?;
     let cmdline = std::fs::read_to_string(dir.join(ps5_platform::CMDLINE_TXT)).unwrap_or_default();
     if let Some(r) = cmdline::get(&cmdline, cmdline::ROOT).filter(|r| *r != format!("LABEL={USB_ROOT}")) {
         log(&format!(
@@ -251,8 +248,7 @@ fn in_linux(root: &Root, fat: Option<PathBuf>, image: &str, fs: &str, backend: &
     let settings = crate::settings::installer(
         &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
         crate::settings::InstallTarget::Usb(None),
-        None,
-    )?;
+    );
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
     arm(&dir, root, &files[crate::config::ART_SHIM], &installer)?;
     let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));

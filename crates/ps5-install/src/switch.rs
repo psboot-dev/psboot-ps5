@@ -9,7 +9,7 @@ use std::process::Command;
 
 const BUNDLE: &str = "/var/lib/psboot/kernel";
 
-/// The label an image list's images name the image they are made from with.
+/// The label psboot's images name the image they are made from with.
 const BASE: &str = "dev.psboot.images.base";
 
 /// The label a Fedora-made image names its kernel with: 7.3.9-ogc1.1.fc45.x86_64.

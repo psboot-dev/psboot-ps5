@@ -2,17 +2,17 @@
 
 [psboot](https://github.com/psboot-dev/psboot) on the PlayStation 5: its plugins for the PS5, the shim that
 lights the TV before U-Boot, its kernel, stage-1, the initramfs the PS5 loader starts with that kernel, the
-installer and the payload that starts it all. Images come from an image list, such as
-[psboot-dev/images](https://github.com/psboot-dev/images)'s.
+installer and the payload that starts it all. It installs any bootc image; one without a PS5 kernel boots on the
+platform kernel below.
 
 | Path | |
 |---|---|
 | `crates/psboot-ps5` | psboot with the PS5's plugins (`/bin/psboot` in stage-1), and `psboot-ps5 load` and `blessed` in the OS |
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt` |
-| `crates/ps5-install` | the installer: psboot's psboot-install (the runtime that makes every root, stage-1's `auto`, image stores and `store`) with the PS5's targets, the M.2 SSD's partitions and a USB drive's (a blank one's by its size), and its boot files; a library an image list's installer builds on |
+| `crates/ps5-install` | the installer: psboot's psboot-install (the runtime that makes every root, stage-1's `auto`, image stores and `store`) with the PS5's targets, the M.2 SSD's partitions and a USB drive's (a blank one's by its size), and its boot files |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes; it draws psboot's boot logo and adds uboot-shim's BGRT, the word psboot |
-| `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches` in the order of `patches/series`), which an image list's PS5 kernel starts from too; psboot's kernel is it with `kernel/psboot.config` |
-| `payload/` | the psboot payload: a web UI in the PS5 browser that installs from an image list and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
+| `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches` in the order of `patches/series`), which an image's own PS5 kernel can start from too; psboot's kernel is it with `kernel/psboot.config` |
+| `payload/` | the psboot payload: a web UI in the PS5 browser that installs and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 | `rootfs/` | the units and udev rules an OS image needs for stage-1, `psboot-ps5` and `ps5-install`, in `rootfs.tar` |
 | `platform/` | what the platform kernel's bundle gives an OS: kernel arguments (`cmdline`) and files for `/run` |
@@ -30,8 +30,7 @@ a pull request writes neither `latest` nor the tag of a commit on `main`, nor th
 `bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
 installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `psboot-ps5`, `ps5-install`, `psbootctl`,
 `ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them), `rootfs.tar` and `psboot.tar`.
-Under `test-<tag>` there: `ps5-install` built with `test-hooks` and `psboot-ps5-tests`, for an image list's install tests.
-An image list's OS kernel is its own build of the same source; psboot's needs nothing from it.
+Under `test-<tag>` there: `ps5-install` built with `test-hooks` and `psboot-ps5-tests`, for install tests elsewhere.
 
 An image unpacks `rootfs.tar`, the PS5's, at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/psboot/`,
 `psboot-ps5` in `/usr/libexec/ps5/`, `ps5-install` in `/usr/bin/` and `rootfs/`. psboot's own part, `psbootctl` and
@@ -115,7 +114,7 @@ bundle ([Another kernel](https://github.com/psboot-dev/psboot#another-kernel)) i
 the bundle does not roll back with it, but an update keeps the one that ran before ("Previous kernel" among the
 entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every entry, `entry` never.
 
-The bundle has the rest of what an image list's PS5 images have: warm reboots and boot counting (`psboot-ps5`,
+The bundle has the rest of what psboot-dev/images' PS5 images have: warm reboots and boot counting (`psboot-ps5`,
 `ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
 PS5's Wi-Fi firmware and the PS5's udev rules and arguments. The PS5 OS's Bluetooth pairings reach it in memory, not in
 /var: `psboot-ps5 import-pairings` adds them to BlueZ's before bluetoothd starts, once each time they change, and a warm
@@ -143,12 +142,11 @@ PS5 patches into the release `kernel/ogc/ogc.rev` names, which a daily run moves
 what Bazzite's kernel adds, such as the HDMI VRR changes; both have the AMD color properties Bazzite's Game Mode does
 HDR with. A bundle is updated from the reference it came from, so a system stays on the kernel it chose.
 
-## The installer and an image list
+## The installer
 
-Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) comes from the image list's runtime, an OCI
-image that `ps5-install` unpacks into RAM and chroots into to run its method. The runtime comes from the settings
-(`runtime=`), the running image's `/usr/lib/ps5-install/runtime`, or `PSBOOT_INSTALL_RUNTIME` as it was when
-`ps5-install` was built.
+Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) comes from psboot's installer runtime, an OCI
+artifact that `ps5-install` unpacks into RAM and chroots into to run its method. psboot pins it by its digest
+(`crates/lib/psboot-images/src/pins`), so a psboot bump brings a new one; `runtime=` in the settings names another.
 
 On a USB drive the root is the partition named `ps5root`, the FAT the one named `ps5boot`. With `usb_size=BYTES` in
 its settings, which the payload writes for a drive without Linux, `ps5-install` takes the one USB drive of exactly
@@ -158,17 +156,16 @@ erases it: `ps5boot` (FAT32) from 1 MiB to 500 MiB, `ps5root` after it to the en
 named `psbootdata` (Microsoft basic data), for an image store or files; a drive that has `ps5boot` and `ps5root`
 already is not partitioned again and gets none. A blank drive that holds an image store is not erased.
 
-Stage-1 has `ps5-install` too: psboot's "Install from bootc" (in Advanced) chooses the image (from image stores on the
-drives, then the catalog when psboot has a network), the M.2 SSD or a USB drive, the file system and the backend,
-and runs `ps5-install auto` with those settings on psboot's own network. It names the drive by Linux's name and size
-(`drive=sda` and `drive_size=BYTES`, refused when they do not name one disk): a USB drive named so is erased, all
-of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`. psboot's "Try without
-installing" boots an image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init
-stage-1 has.
+Stage-1 has `ps5-install` too: psboot's "Install from bootc" (in Advanced) chooses the image (one from an image store on
+a drive, one of the images psboot names, or any reference typed), the M.2 SSD or a USB drive, the file system and the
+backend, and runs `ps5-install auto` with those settings on psboot's own network. It names the drive by Linux's name and
+size (`drive=sda` and `drive_size=BYTES`, refused when they do not name one disk): a USB drive named so is erased, all
+of it, and gets the layout above; the M.2 SSD is installed to as with `target=m2`. psboot's "Try without installing"
+boots an image stored with its live files (`store --live`) from the USB drive, in memory, by the live /init stage-1 has.
 
 The method contract, version 3, is stated in psboot's
 [`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md), which is the reference. With
-`ps5-install` a list's method may rely on this:
+`ps5-install` the method may rely on this:
 
 - The method is `/usr/libexec/psboot-install/method`. `method contract` prints `3`; `ps5-install` refuses a runtime
   whose method prints another version, or fails. The method refuses to run when `METHOD_CONTRACT` is not its
@@ -181,12 +178,12 @@ The method contract, version 3, is stated in psboot's
   ostree|composefs --label LABEL [-- ARGS]` makes the file systems (FAT on ESP), installs IMAGE with ARGS, leaves
   the root mounted on `/target`, writable, and writes the installed tree's path to `/run/psboot-install/tree`. Its
   output is logged; `ps5-install` labels the root last and writes the boot files.
-- `--source oci:DIR` (install, and `convert` through `ps5-install method`): IMAGE's OCI image layout, by the digest
-  the catalog gives it, is at DIR, `/run/psboot-install/source`, which `ps5-install` bind-mounts read-only from an
+- `--source oci:DIR` (install, and `convert` through `ps5-install method`): IMAGE's OCI image layout
+  is at DIR, `/run/psboot-install/source`, which `ps5-install` bind-mounts read-only from an
   image store. The method installs from it and fetches nothing for the image; the installed root follows IMAGE on
   its registry all the same. For `convert`, IMAGE is its last word when that reads as an image reference (no
   leading `-` or `/`, a `/` in it) and no word is `--source`; `ps5-install` knows nothing else of its options.
-- `ps5-install method ARGS` runs the method with ARGS at the terminal, for the list's own commands, with
+- `ps5-install method ARGS` runs the method with ARGS at the terminal, for its other commands, with
   `METHOD_COMMAND` (`sudo ps5-install method WORD [--target T]`, for its hints). `--target m2|usb` in ARGS
   becomes the drive's devices: `--root DEV --esp DEV --label LABEL` (the label when the root has none), on the
   M.2 SSD with `--format-esp` (the ESP holds nothing to keep) and, without an ESP yet, `--shrink-for-esp
@@ -201,24 +198,21 @@ The method contract, version 3, is stated in psboot's
 ## Offline installs
 
 An image store is `psboot/images/` at the top of a FAT, exFAT or ext4 file system, with an OCI image layout
-(`oci-layout`, `index.json`, `blobs/sha256/`) for each image and runtime in a directory of any name. Beside an image's
-`index.json` is `catalog.json`, the catalog as it was when the image was stored: what names the image by that
-digest, and the runtime that installs it; a runtime's layout has none. Images stored on different days are each
-found by their own catalog. With the image and its runtime in a store, `ps5-install` (stage-1's `auto`, `install`,
-and `method convert`) installs without the network:
+(`oci-layout`, `index.json`, `blobs/sha256/`) for each image, runtime and kernel bundle, in directories as psboot's
+[`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md) has them; an image's
+`index.json` names it by its reference. With the image, its runtime and, for an image without a PS5 kernel, the platform
+kernel's bundle in a store, `ps5-install` (stage-1's `auto`, `install`, and `method convert`) installs without the
+network:
 
 - It looks at every partition, and every whole disk without any, of the drives attached, but the M.2 SSD and what
   the install is about to write (a USB drive's `ps5root` and `ps5boot`, all of a drive it erases); a data partition
   that stays is looked at. Each FAT, exFAT or ext4 file system is mounted read-only, in the order of their names
   (`sda1`, `sda2`, `sdb1`).
-- The image comes from the first layout, stores in that order and a store's layouts by name, whose `index.json`
-  holds the digest the image names itself (`…@sha256:…`) or the digest its own `catalog.json` gives the image (by its
-  reference or an alias). The runtime is the one that catalog names (the settings' for a layout without one), from
-  the first layout in any store that holds its digest. images names it by its index's digest (amd64 and arm64): a
-  layout holds that for the PS5 with the index's amd64 manifest beside it, as `store` puts it there; one stored on an
-  arm64 machine only is passed, with a line in the log, and the runtime comes from its registry. A `catalog.json`
-  that cannot be read leaves its layout out, with one line in the log.
-- Every blob of both is read and checked against its digest and size before the root is written; a bad copy
+- The image comes from the first layout, stores in that order and a store's layouts by name, that was stored by its
+  reference or holds the digest the image names itself (`…@sha256:…`). The runtime is the one `ps5-install` pins, from
+  the first layout in any store that holds it for the PS5 (amd64), else one stored with the image. Stores filled by
+  0.1's payload or `ps5-install`, which name their images in a `catalog.json`, are read too.
+- Every blob taken is read and checked against its digest and size before the root is written; a bad copy
   stops the install with the blob's name. The image's layout is bind-mounted read-only into the runtime for the method
   (`--source`), and the runtime is unpacked from its own layout.
 - What no store has comes from its registry, which takes the network. Without one and with something missing,
@@ -228,43 +222,37 @@ and `method convert`) installs without the network:
 
 A store is trusted as much as the drive it is on: the digests are checked, there are no signatures to check.
 
-Four ways to fill one, each storing the image and the runtime by the digests the catalog gives them:
+Four ways to fill one, each storing the image as its tag is then, with the runtime:
 
-- The payload's page: under Install Linux, pick the image, then a FAT or exFAT USB drive other than the one with
-  Linux, and press "Download to the USB drive for an offline install". PS5 OS does not say whether a drive is FAT
-  or exFAT, so the page keeps to FAT's 4 GiB a file.
-- psboot's menu in stage-1: "Install from bootc", an image from the network, "Download to a USB drive"; or "Try
-  without installing" (with its live files, then booted), "Make NAME ready to try" for one stored without them
-  (its live files only, from the catalog stored beside it when there is no network). It runs
+- The payload's page: under Install Linux, pick the image, then a FAT or exFAT USB drive other than the one with Linux,
+  and press "Download to the USB drive for an offline install". The platform kernel's bundle goes with it. PS5 OS does
+  not say whether a drive is FAT or exFAT, so the page keeps to FAT's 4 GiB a file.
+- psboot's menu in stage-1: "Install from bootc", then "Download to a USB drive"; or "Try without installing", which
+  downloads the image with its live files and boots it (or makes them for one stored without them). It runs
   `ps5-install store --to <partition> [--live] -- IMAGE` on the FAT or exFAT partition of a USB drive picked there,
   which writes nothing on it but under `psboot/images/`; Cancel stops it before it reads on.
 - In Linux, with the network: `sudo ps5-install store IMAGE --to /dev/sdb1` (a partition, or the directory one is
-  mounted on), IMAGE a reference, an alias of one or a name the catalog has (`bazzite`). It checks that every file
-  fits the file system and that there is room for what it downloads, before it downloads; a layout that holds the
-  image as this catalog names it is left as it is (one without a `catalog.json` gets it). Storing an image again
-  after it changed downloads only the layers that changed: the rest move over from the earlier copy, which is then
-  removed, and so is a `runtime-…` layout no stored catalog names any more; directories of other names stay. It
-  refuses the M.2 SSD and the drive the running system is on.
-- On a PC with skopeo, the drive mounted on `/mnt/usb`: for the image, its `image` (without the tag) and `digest`
-  from the catalog's `ps5` list, into a directory NAME of its own, then the catalog beside it:
+  mounted on), IMAGE a reference. It checks that every file fits the file system and that there is room for what it
+  downloads, before it downloads; a layout that holds the image as the registry has it is left as it is, and so is the
+  stored image when the registry does not answer. Storing an image again after it changed downloads only the layers that
+  changed: the rest move over from the earlier copy, which is then removed, and so is a `runtime-…` layout nothing in
+  the store needs; directories of other names stay. The platform kernel's bundle goes with an image that has no PS5
+  kernel. It refuses the M.2 SSD and the drive the running system is on.
+- On a PC with skopeo, the drive mounted on `/mnt/usb`, into a directory NAME of the image's own:
 
   ```sh
-  skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:/mnt/usb/psboot/images/NAME
-  curl -fo /mnt/usb/psboot/images/NAME/catalog.json https://images.psboot.dev/catalog.json
+  skopeo copy --override-os linux --override-arch amd64 docker://IMAGE oci:/mnt/usb/psboot/images/NAME:IMAGE
   ```
 
-  and the list's `runtime` (which names its digest) the same way into a directory of its own, without a catalog:
-  `skopeo copy --preserve-digests docker://RUNTIME oci:/mnt/usb/psboot/images/runtime`. That holds a runtime named
-  by a manifest's digest; one named by its index's, as images names it, takes `ps5-install store`, which puts the
-  index's amd64 manifest beside it in `index.json`.
+  That is the image alone: `ps5-install store` adds the runtime and the bundle, and finds the image there already.
 
 ## psboot's version
 
-`Cargo.lock`, `shim/Cargo.lock` and `payload/Cargo.lock` pin one psboot commit, and the tests refuse two. The
-`bump` workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand,
-once psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1's build takes. It writes the
-digest that artifact's manifest has into `psboot.digest` (`<url> <commit>`, then `sha256:<hex>`), and stage-1's build takes
-no other.
+`Cargo.lock`, `shim/Cargo.lock` and `payload/Cargo.lock` pin one psboot commit, and the tests refuse two. The `bump`
+workflow moves all three to psboot's `main` in a `psboot-bump` pull request, daily and when started by hand, once
+psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1's build takes, and with them the image
+the installer's test looks up (`tests/image`). It writes the digest that artifact's manifest has into `psboot.digest`
+(`<url> <commit>`, then `sha256:<hex>`), and stage-1's build takes no other.
 
 ## Credits
 

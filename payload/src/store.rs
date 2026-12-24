@@ -1,5 +1,5 @@
 //! An image store on a USB drive PS5 OS has mounted (psboot_images::store, written by psboot-registry): the picked
-//! image and the catalog's runtime by their digests, for ps5-install to install without the network.
+//! image, the installer runtime and the platform kernel's bundle, for ps5-install to install without the network.
 use crate::config::USB_STORES;
 use crate::data_dir_boot::has_boot_files;
 use crate::{images, log, sys, toast};
@@ -50,18 +50,19 @@ pub fn folder(to: &str) -> Result<PathBuf, String> {
     Ok(d)
 }
 
-/// `image` and the catalog's runtime into the image store on the USB drive at `to`.
+/// `image`, the runtime and the platform kernel's bundle into the image store on the USB drive at `to`. The bundle
+/// whatever the image: only ps5-install reads its layers to tell whether it has a PS5 kernel.
 pub fn run(image: &str, to: &str) -> Result<(), String> {
     if image.is_empty() {
         return Err("no image picked".into());
     }
     let d = folder(to)?;
-    let c = images::catalog()?;
     let fs = file_system();
     if fs == FileSystem::Fat {
         log(&format!("{to}: taken for FAT, which holds files up to 4 GiB"));
     }
-    psboot_registry::store::store(&d, crate::images::PLATFORM, fs, None, &c.bytes, image)?;
+    psboot_registry::store::store(&d, fs, None, image, &images::runtime())?;
+    psboot_registry::store::store_bundle(&d, fs, None, &images::bundle())?;
     toast(&format!("{image} is on the USB drive in {to}: it installs without the network"));
     Ok(())
 }

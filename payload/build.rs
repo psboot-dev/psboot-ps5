@@ -20,7 +20,21 @@ fn main() {
         assert!(sum.len() == 64 && sum.bytes().all(|c| c.is_ascii_hexdigit()), "PSBOOT_LOADER_SHA256: {sum}");
         println!("cargo:rustc-env=PSBOOT_LOADER_SHA256={}", sum.to_ascii_lowercase());
     }
-    if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie") {
+    // The boot files the payload puts on a PS5: by a digest, or a pull request's by its tag. Never latest, which
+    // changes without the payload.
+    for v in ["PSBOOT_BOOT_FILES", "PSBOOT_BOOT_TAG"] {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    let set = |v: &str| env::var(v).ok().filter(|v| !v.is_empty());
+    let ps5 = env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("sie");
+    match set("PSBOOT_BOOT_FILES") {
+        Some(r) => {
+            let digest = r.split_once("@sha256:").map_or("", |(_, d)| d);
+            assert!(digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()), "PSBOOT_BOOT_FILES: {r}");
+        }
+        None => assert!(!ps5 || set("PSBOOT_BOOT_TAG").is_some(), "no PSBOOT_BOOT_FILES and no PSBOOT_BOOT_TAG"),
+    }
+    if ps5 {
         upstream(out);
     }
 }

@@ -9,10 +9,9 @@ pub const INSTALL: &str = "ps5-install.conf";
 /// The time in unix seconds, beside them.
 pub const TIME: &str = "ps5-install.time";
 
-/// What ps5-install is called by, in psboot-ps5's menu and in ps5-install itself: the catalog's list, its command,
+/// What ps5-install is called by, in psboot-ps5's menu and in ps5-install itself: its command,
 /// and the payload's way to store an image on a USB drive.
 pub const WORDS: psboot_images::installer::Words = psboot_images::installer::Words {
-    list: "ps5",
     command: "ps5-install",
     download: Some("the payload's \"Download to the USB drive for an offline install\""),
 };
