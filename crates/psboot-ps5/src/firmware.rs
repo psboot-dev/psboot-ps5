@@ -22,6 +22,9 @@ const ROOT_C: &std::ffi::CStr = c"/run/psboot-ps5-root";
 const ROOT: &str = crate::text(ROOT_C);
 /// The handed pairings, which the image's ps5-bt-sync-stage1.service imports into BlueZ.
 pub const KEPT_PAIRINGS: &str = "lib/psboot-ps5/ps5-bt-sync.json";
+/// In /run, the handed pairings for an OS on the platform kernel's bundle: `psboot-ps5 import-pairings` imports them, a
+/// warm reboot hands them to the next psboot.
+pub const HANDED_ON: &str = "psboot-ps5/ps5-bt-sync.json";
 /// Made in /var by psboot-ps5's image (rootfs/usr/lib/tmpfiles.d/psboot-ps5.conf), which has the units that read
 /// what stage-1 keeps: a composefs install's /var without it is not written.
 const IMAGE_MARK: &str = "lib/psboot-ps5/stage1-keeps";
@@ -41,7 +44,7 @@ pub fn var(options: &[String]) -> Option<PathBuf> {
 #[derive(Clone)]
 struct Var {
     dir: PathBuf,
-    /// psboot-ps5's image's, whose units import the pairings: another's gets none.
+    /// psboot-ps5's image's, whose units import the pairings from there: another's keeps none.
     pairings: bool,
 }
 
@@ -59,7 +62,7 @@ fn find_var(options: &[String]) -> Option<Var> {
     })
 }
 
-/// Whether `var` has the platform kernel's bundle, which takes the Wi-Fi firmware stage-1 keeps; not the pairings.
+/// Whether `var` has the platform kernel's bundle, which takes what stage-1 passes on ([`for_bundle`]).
 fn has_bundle(var: &Path) -> bool {
     let units = fs::read_to_string(var.join(kernel_bundle::DIR).join(kernel_bundle::UNITS));
     units.is_ok_and(|u| u.lines().any(|l| l == BUNDLE_UNIT))
@@ -101,7 +104,7 @@ pub fn inside(var: &Path, dir: &Path) -> io::Result<()> {
 
 /// from to the file to under var, neither through a symlink nor out of var. It goes through `<to>.new`: after a
 /// power cut the old file or the new one is there.
-fn copy(var: &Path, mut from: impl io::Read, to: &Path, mode: u32) -> io::Result<()> {
+pub fn copy(var: &Path, mut from: impl io::Read, to: &Path, mode: u32) -> io::Result<()> {
     let dir = to.parent().unwrap();
     inside(var, dir)?;
     fs::create_dir_all(dir)?;
@@ -169,18 +172,25 @@ pub fn in_front<'a>(
 }
 
 fn viola_initrd(fw: &Path, initrd: &Path, out: &Path) -> io::Result<()> {
-    let file = |n: &&str| Ok((format!("viola_{n}.bin"), fs::read(fw.join(format!("viola_{n}.bin")))?));
-    let files = VIOLA_FIRMWARE.iter().map(file).collect::<io::Result<Vec<_>>>()?;
-    files_in_front("usr/lib/firmware/amdgpu", &files, initrd, out)
+    let file = |n: &&str| {
+        let name = format!("viola_{n}.bin");
+        Ok((format!("usr/lib/firmware/amdgpu/{name}"), 0o644, fs::read(fw.join(&name))?))
+    };
+    files_in_front(&VIOLA_FIRMWARE.iter().map(file).collect::<io::Result<Vec<_>>>()?, initrd, out)
 }
 
-/// `files` (names and contents) in the initramfs' `dir`, then `initrd`, as `out`.
-fn files_in_front(dir: &str, files: &[(String, Vec<u8>)], initrd: &Path, out: &Path) -> io::Result<()> {
-    let ends = dir.match_indices('/').map(|(i, _)| i).chain([dir.len()]);
-    let dirs = ends.map(|i| Entry::new(&dir[..i], DIR | 0o755, &[]));
-    let names: Vec<String> = files.iter().map(|(n, _)| format!("{dir}/{n}")).collect();
-    let files = names.iter().zip(files).map(|(n, (_, d))| Entry::new(n, FILE | 0o644, d));
-    in_front(dirs.chain(files), initrd, out, 0o644)
+/// `files` (path in the initramfs, mode and contents), then `initrd`, as `out`.
+fn files_in_front(files: &[(String, u32, Vec<u8>)], initrd: &Path, out: &Path) -> io::Result<()> {
+    let mut entries: Vec<Entry> = vec![];
+    for (path, mode, data) in files {
+        for dir in path.match_indices('/').map(|(i, _)| &path[..i]) {
+            if !entries.iter().any(|e| e.name == dir) {
+                entries.push(Entry::new(dir, DIR | 0o755, &[]));
+            }
+        }
+        entries.push(Entry::new(path, FILE | mode, data));
+    }
+    in_front(entries, initrd, out, 0o600)
 }
 
 /// On a PS5 Pro, the initrd with the Viola GPU firmware in front: amdgpu loads it
@@ -228,21 +238,27 @@ pub fn keep_wifi(var: Option<&Path>) {
     }
 }
 
-/// Where the platform kernel's bundle takes its firmware from in the initramfs (psboot's initrd.sh).
-const BUNDLE_FIRMWARE: &str = "usr/lib/psboot-kernel/firmware";
+/// Where the platform kernel's bundle has its files in the initramfs (psboot's initrd.sh): firmware/ for the kernel, run/
+/// for the OS's /run.
+const BUNDLE_FILES: &str = "usr/lib/psboot-kernel";
 
-/// For an OS on the platform kernel's bundle, the initrd with the kept IW620 firmware in front: the bundle hands its
-/// firmware to the kernel, where an image has units for it.
-fn bundle_wifi(var: &Path, initrd: &Path, out: &Path) -> Option<PathBuf> {
-    let (dir, name) = IW620.rsplit_once('/')?;
-    let fw = fs::read(var.join("lib/psboot-ps5/firmware").join(IW620)).ok().filter(|d| !d.is_empty())?;
+/// For an OS on the platform kernel's bundle, the initrd with the kept IW620 firmware and the handed pairings in front:
+/// the bundle has what an image's units do with them. The pairings are in memory only, never in the OS's /var.
+fn for_bundle(var: &Path, handed: Option<&[u8]>, initrd: &Path, out: &Path) -> Option<PathBuf> {
     if !has_bundle(var) {
         return None;
     }
-    match files_in_front(&format!("{BUNDLE_FIRMWARE}/{dir}"), &[(name.into(), fw)], initrd, out) {
+    let fw = fs::read(var.join("lib/psboot-ps5/firmware").join(IW620)).ok().filter(|d| !d.is_empty());
+    let fw = fw.map(|d| (format!("{BUNDLE_FILES}/firmware/{IW620}"), 0o644, d));
+    let pairings = handed.and_then(bt_sync).map(|d| (format!("{BUNDLE_FILES}/run/{HANDED_ON}"), 0o600, d));
+    let files: Vec<_> = fw.into_iter().chain(pairings).collect();
+    if files.is_empty() {
+        return None;
+    }
+    match files_in_front(&files, initrd, out) {
         Ok(()) => Some(out.into()),
         Err(e) => {
-            log!("could not pass the Wi-Fi firmware on: {e}");
+            log!("could not pass the Wi-Fi firmware and the Bluetooth pairings on: {e}");
             None
         }
     }
@@ -307,7 +323,8 @@ impl Plugin for Handed {
             b.initrd = i;
         }
         keep_wifi(var);
-        if let Some(i) = var.and_then(|v| bundle_wifi(v, &b.initrd, Path::new("/initrd-wifi.img"))) {
+        if let Some(i) = var.and_then(|v| for_bundle(v, handed.as_deref(), &b.initrd, Path::new("/initrd-bundle.img")))
+        {
             b.initrd = i;
         }
         if var.is_some_and(|v| v.starts_with(ROOT)) {
@@ -362,7 +379,7 @@ mod tests {
         let ours = ostree.join("ostree/deploy/default/var");
         let on_bundle = ostree.join("ostree/deploy/bazzite/var");
         let ours = (ours, true);
-        // No pairings for an image that is not psboot-ps5's.
+        // No pairings in the /var of an image that is not psboot-ps5's.
         let on_bundle = (on_bundle, false);
         let state = |r: &Path| (r.join("state/os/default/var"), true);
         // Not other's: its /var has no IMAGE_MARK.
@@ -449,27 +466,35 @@ mod tests {
     }
 
     #[test]
-    fn a_bundles_wifi_firmware() {
+    fn passed_on_to_the_bundle() {
         let t = std::env::temp_dir().join(format!("psboot-ps5-wifi-{}", std::process::id()));
         let (var, initrd, out) = (t.join("var"), t.join("initrd"), t.join("out"));
         let kept = var.join("lib/psboot-ps5/firmware").join(IW620);
         fs::create_dir_all(kept.parent().unwrap()).unwrap();
         fs::write(&kept, "iw620").unwrap();
         fs::write(&initrd, "rest").unwrap();
-        assert_eq!(bundle_wifi(&var, &initrd, &out), None, "an image's own units take it");
+        let handed = Some(HANDED.as_bytes());
+        assert_eq!(for_bundle(&var, handed, &initrd, &out), None, "an image's own units take them");
         let units = var.join(kernel_bundle::DIR).join(kernel_bundle::UNITS);
         fs::create_dir_all(units.parent().unwrap()).unwrap();
         fs::write(&units, "psboot-kernel.service\n").unwrap();
         assert!(!has_bundle(&var), "a bundle without the PS5's units");
         fs::write(&units, format!("psboot-kernel.service\n{BUNDLE_UNIT}\n")).unwrap();
-        assert_eq!(bundle_wifi(&var, &initrd, &out), Some(out.clone()));
+        assert_eq!(for_bundle(&var, handed, &initrd, &out), Some(out.clone()));
         let got = fs::read(&out).unwrap();
         let entries = cpio::read(got.strip_suffix(b"rest").unwrap()).unwrap();
-        let names: Vec<_> = entries.iter().map(|e| e.name).collect();
-        let dirs = ["usr", "usr/lib", "usr/lib/psboot-kernel", BUNDLE_FIRMWARE];
-        assert_eq!(names[..4], dirs);
-        assert_eq!(names[4..], [&format!("{BUNDLE_FIRMWARE}/nxp"), &format!("{BUNDLE_FIRMWARE}/{IW620}")]);
-        assert_eq!(entries[5].data, b"iw620");
+        let got: Vec<_> = entries.iter().map(|e| (e.name, e.mode)).collect();
+        let (fw, run) = (format!("{BUNDLE_FILES}/firmware"), format!("{BUNDLE_FILES}/run"));
+        let (fw_dir, iw) = (format!("{fw}/nxp"), format!("{fw}/{IW620}"));
+        let (run_dir, json) = (format!("{run}/psboot-ps5"), format!("{run}/{HANDED_ON}"));
+        let dir = |n| (n, DIR | 0o755);
+        let mut want: Vec<_> = ["usr", "usr/lib", BUNDLE_FILES, &fw, &fw_dir].map(dir).into();
+        want.extend([(iw.as_str(), FILE | 0o644), dir(&run), dir(&run_dir), (&json, FILE | 0o600)]);
+        assert_eq!(got, want);
+        assert_eq!((entries[5].data, entries[8].data), (&b"iw620"[..], &bt_sync(HANDED.as_bytes()).unwrap()[..]));
+        assert_eq!(files(&var).len(), 2, "no pairings in /var");
+        fs::remove_file(&kept).unwrap();
+        assert_eq!(for_bundle(&var, None, &initrd, &out), None, "nothing to pass on");
         fs::remove_dir_all(&t).unwrap();
     }
 

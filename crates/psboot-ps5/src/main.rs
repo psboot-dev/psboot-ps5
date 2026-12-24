@@ -20,6 +20,7 @@ mod installer;
 #[cfg(feature = "display-debug")]
 mod modeset;
 mod opt;
+mod pairings;
 mod reboot;
 #[cfg(feature = "display-debug")]
 mod regdump;
@@ -104,6 +105,9 @@ fn main() {
                 Err(e) => fail(format!("blessed: {e}")),
             }
             return;
+        }
+        Some("import-pairings") => {
+            return pairings::run().unwrap_or_else(|e| fail(format!("import-pairings: {e}")));
         }
         Some("move-state") => return state::moved(Path::new("/var"), || true),
         _ => {}

@@ -1,0 +1,20 @@
+# For an image without ps5-bt-sync-stage1.service (rootfs/), which does this with ps5-linux-image's program.
+[Unit]
+Description=Import PS5 Bluetooth pairings passed on by stage-1
+After=local-fs.target systemd-modules-load.service
+Before=bluetooth.service
+ConditionPathExists=/run/psboot-ps5/ps5-bt-sync.json
+ConditionPathExists=!/usr/lib/systemd/system/ps5-bt-sync-stage1.service
+RequiresMountsFor=/var/lib/bluetooth /var/lib/psboot-ps5
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/run/psboot-kernel/bin/psboot-ps5 import-pairings
+StateDirectory=bluetooth
+StateDirectoryMode=0700
+TimeoutStartSec=30
+UMask=0077
+
+[Install]
+WantedBy=bluetooth.service

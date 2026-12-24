@@ -76,6 +76,8 @@ echo "PSBOOT-TEST suspend $(busctl call org.freedesktop.login1 /org/freedesktop/
 echo "PSBOOT-TEST kexec $(systemctl show -P SuccessAction systemd-reboot.service)"
 modprobe bluetooth && udevadm settle && echo "PSBOOT-TEST ertm_off $(cat /sys/module/bluetooth/parameters/disable_ertm)"
 /run/psboot-kernel/bin/ps5-install --help | grep -q '^  ps5-install switch' && echo "PSBOOT-TEST ps5-install"
+systemctl start psboot-ps5-pairings.service
+echo "PSBOOT-TEST pairings $(systemctl show -P LoadState psboot-ps5-pairings.service) $(systemctl show -P ConditionResult psboot-ps5-pairings.service)"
 systemctl start psboot-ps5-blessed.service
 echo "PSBOOT-TEST blessed $(systemctl is-active psboot-ps5-blessed.service) $(cat /var/lib/psboot-ps5/blessed)"
 # As a restart stops it: no FAT with psboot on this disk, so the bundle's.
@@ -126,6 +128,7 @@ check 'suspend s "(no|na)"' "suspend is offered"
 check "kexec kexec-force" "a restart does not kexec"
 check "ertm_off N" "bluetooth.disable_ertm=1 stays"
 check ps5-install "no ps5-install switch"
+check "pairings loaded no" "the pairings' unit is not there, or runs with none handed on"
 check "blessed active .+" "the deployment is not noted as good"
 check "kexec_loaded 1" "a restart loads no psboot"
 ! grep -aq "PSBOOT-TEST avc " "$W/serial.log" || fail "SELinux denials"

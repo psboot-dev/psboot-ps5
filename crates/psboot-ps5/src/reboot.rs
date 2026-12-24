@@ -1,6 +1,6 @@
 //! `psboot-ps5 load`, before a reboot: the kernel it kexecs into.
 use crate::count::COUNTER;
-use crate::firmware::{KEPT_PAIRINGS, bt_sync, in_front};
+use crate::firmware::{HANDED_ON, KEPT_PAIRINGS, bt_sync, in_front};
 use crate::opt;
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use ps5_platform::{CMDLINE_TXT, boot_files};
@@ -105,7 +105,9 @@ pub fn load() -> Result<(), String> {
     if let Some(m) = missing {
         log!("no {m} in {}, using {}", b.display(), kernel.display());
     }
-    let kept = Path::new("/var").join(KEPT_PAIRINGS);
+    // On the platform kernel's bundle they are in memory only.
+    let handed = Path::new("/run").join(HANDED_ON);
+    let kept = if handed.is_file() { handed } else { Path::new("/var").join(KEPT_PAIRINGS) };
     let joined = Path::new("/run/psboot-ps5-initrd.img");
     let loaded = kexec::load(&kernel, &with_pairings(&initrd, &kept, joined), &args);
     // The kernel has its copy: the link keys stay in no other file.
@@ -197,8 +199,8 @@ fn cold_display(on_fat: bool, b: &Path) {
     log!("reboot psboot-shim: {}'s shim, the display off first", b.display());
 }
 
-/// The initrd with the pairings stage-1 kept in front, as the connection.json the loader hands over: psboot knows
-/// them after a warm reboot too. Wi-Fi networks only from a psboot/connection.json the user put next to psboot.
+/// The initrd with the pairings stage-1 kept or handed on in front, as the connection.json the loader hands over: psboot
+/// knows them after a warm reboot too. Wi-Fi networks only from a psboot/connection.json the user put next to psboot.
 fn with_pairings(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
     let Some(json) = fs::read(kept).ok().and_then(|k| bt_sync(&k)) else { return initrd.into() };
     let entries = [Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)];
