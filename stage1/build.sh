@@ -43,9 +43,10 @@ fi
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
 # publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
 # psbootctl, the https plugin's program (stage-1 has it, for "Install from bootc"), the live /init (stage-1
-# has it, for "Try without installing"), LICENSES and, for rootfs.tar, psboot-rootfs.tar with psboot's units.
+# has it, for "Try without installing"), the files plugin, whose program stage-1 has for "Boot from file", LICENSES
+# and, for rootfs.tar, psboot-rootfs.tar with psboot's units.
 # PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file>,
-# PSBOOT_LICENSES=<file> and PSBOOT_ROOTFS=<file> take others
+# PSBOOT_FILES_PSB=<file>, PSBOOT_LICENSES=<file> and PSBOOT_ROOTFS=<file> take others
 # (a local psboot's).
 # psboot.digest, "<url> <rev>" then "sha256:<hex>", holds the digest $PSBOOT's manifest had when bump.yml pinned rev:
 # the tag can be pushed again, and a $PSBOOT with another digest is not used.
@@ -77,7 +78,7 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
             exit 1
         fi
         if [ "$(stored)" != "$digest" ] && ! "$PODMAN" artifact pull "$PSBOOT"; then
-            echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE=, PSBOOT_LICENSES= and PSBOOT_ROOTFS=<file> take others" >&2
+            echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE=, PSBOOT_FILES_PSB=, PSBOOT_LICENSES= and PSBOOT_ROOTFS=<file> take others" >&2
             exit 1
         fi
         if [ "$(stored)" != "$digest" ]; then
@@ -93,6 +94,7 @@ take psboot-stub.efi "${PSBOOT_STUB:-}" psboot-stub-x86_64.efi
 take psbootctl "${PSBOOTCTL:-}" psbootctl-x86_64
 take psboot-https.so "${PSBOOT_HTTPS:-}" psboot-https-x86_64.so
 take psboot-live "${PSBOOT_LIVE:-}" psboot-live-x86_64
+take psboot-files.psb "${PSBOOT_FILES_PSB:-}" psboot-x86_64-files.psb
 take LICENSES "${PSBOOT_LICENSES:-}" LICENSES
 rootfs=""
 if [ -n "${INSTALL:-}" ] && [ -n "${mods:-}" ] && [ -e "$mods/vmlinuz" ]; then

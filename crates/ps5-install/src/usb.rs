@@ -461,7 +461,9 @@ impl Target for Usb {
             if root.label != USB_ROOT {
                 log(&format!("cmdline.txt: {}", set_root_arg(m, &root.label)?));
             }
-            crate::keep_cmdline(m)
+            crate::keep_cmdline(m)?;
+            crate::own_kernel(m);
+            Ok(())
         })
     }
 }

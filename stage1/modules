@@ -4,3 +4,4 @@ hid-playstation # DualSense, by cable or Bluetooth; before hid-generic takes it
 hid-generic
 usbhid          # USB keyboards and pads
 exfat           # image stores on exFAT for "Install from bootc" (FAT and ext4 are built in)
+isofs           # ISO images, for "Boot from file"

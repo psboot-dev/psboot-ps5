@@ -27,6 +27,7 @@ Usage:
                                  directory one is mounted on, for an install without the network
   ps5-install kernel [ROOT]      the platform kernel, which an image without a PS5 kernel boots, into the /var of
                                  ROOT (an install's root, mounted), else of this system; nothing when it is current
+  ps5-install kernel --to DIR    the same into psboot's directory on the FAT, DIR, for other systems' installer images
   ps5-install switch [IMAGE]     this ps5-* system onto the image it is made from (or IMAGE), on the platform kernel:
                                  the bundle, then bootc switch, for the next start
 
@@ -91,6 +92,9 @@ impl Program for Ps5Install {
             ["udev", name] => {
                 for (k, v) in udev_props(name, ps5_table) {
                     println!("{k}={v}");
+                }
+                if m2::kept_from_live(name, &std::fs::read_to_string("/proc/cmdline").unwrap_or_default()) {
+                    println!("PS5_M2_READ_ONLY=1");
                 }
                 Ok(())
             }

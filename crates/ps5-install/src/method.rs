@@ -1,7 +1,7 @@
 //! The PS5's part of `ps5-install method ARGS` (psboot_install::method): `--target m2|usb` names a drive, which the
 //! method gets as devices; the PS5's steps it asks for while it runs are [`step`]'s.
 use crate::m2::{self, disk_path, layout, open_disk, part};
-use crate::{keep_cmdline, shipped_boot_files, usb};
+use crate::{keep_cmdline, own_kernel, shipped_boot_files, usb};
 use ps5_platform::gpt::{self, Entry};
 use ps5_platform::probe::probe;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_ROOT};
@@ -32,16 +32,17 @@ pub fn drive(target: &str) -> Res<Drive> {
                 }
                 Ok(())
             });
+            let done = |m: &Path| keep_cmdline(m).map(|()| own_kernel(m));
             let then = move |tree: &Path| match (image_psboot(tree), &before) {
                 (Ok(efi), _) => {
                     log("FAT partition: the new install's psboot");
-                    with_mounted(&fat, |m| shipped_boot_files(m, &efi).and_then(|()| keep_cmdline(m)))
+                    with_mounted(&fat, |m| shipped_boot_files(m, &efi).and_then(|()| done(m)))
                 }
                 (Err(e), Some((shim, uki))) => {
                     log(&format!("FAT partition: its psboot from before the install ({e})"));
                     with_mounted(&fat, |m| {
                         write_boot_files(m, shim, uki).map_err(|e| format!("{}: {e}", m.display()))?;
-                        keep_cmdline(m)
+                        done(m)
                     })
                 }
                 (Err(e), None) => Err(e),

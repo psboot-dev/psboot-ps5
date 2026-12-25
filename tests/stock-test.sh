@@ -78,6 +78,7 @@ echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C /run/psboot-kernel/bin/psboot-ps5)"
 echo "PSBOOT-TEST gpt_auto $(grep -o 'systemd.gpt_auto=[^ ]*' /proc/cmdline)"
 echo "PSBOOT-TEST suspend $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend)"
+echo "PSBOOT-TEST m2_ro $(cat /sys/class/block/nvme0n1/ro)"
 echo "PSBOOT-TEST kexec $(systemctl show -P SuccessAction systemd-reboot.service)"
 modprobe bluetooth && udevadm settle && echo "PSBOOT-TEST ertm_off $(cat /sys/module/bluetooth/parameters/disable_ertm)"
 systemctl start bazzite-hardware-setup.service
@@ -108,6 +109,9 @@ done
 read -ra options <<<"$(sed -n 's/^options[[:space:]]\+//p' "$W/entry.conf")"
 # As Bazzite's hardware setup, and nobody at the console for a first user.
 options+=(bluetooth.disable_ertm=1 systemd.firstboot=no)
+# A live image's, as Arch's has it, which nothing in this one reads.
+options+=(archisobasedir=test)
+truncate -s 64M "$W/m2.img"
 keys=" $(printf '%s\n' "${options[@]}" | sed 's/=.*//' | tr '\n' ' ') "
 while read -r a; do
     [[ $keys == *" ${a%%=*} "* ]] || options+=("$a")
@@ -117,7 +121,8 @@ accel=tcg
 [ -w /dev/kvm ] && accel=kvm
 timeout 600 qemu-system-x86_64 -machine "q35,accel=$accel" -cpu max -m 4096 -smp 2 -nographic -no-reboot \
     -kernel "$W/bundle/vmlinuz" -initrd "$W/initrd.img" -append "${options[*]}" \
-    -drive "file=$W/disk.img,if=virtio,format=raw" -serial "file:$W/serial.log" -monitor none || true
+    -drive "file=$W/disk.img,if=virtio,format=raw" \
+    -drive "file=$W/m2.img,if=none,id=m2,format=raw" -device nvme,serial=m2,drive=m2 -serial "file:$W/serial.log" -monitor none || true
 
 fail() {
     echo "::error::$1"
@@ -132,6 +137,7 @@ check "selinux Enforcing" "SELinux is not enforcing"
 check "label .*:bin_t:.*" "the bundle's programs are not labeled as programs"
 check "gpt_auto systemd.gpt_auto=no" "the bundle's arguments are not on the command line"
 check 'suspend s "(no|na)"' "suspend is offered"
+check "m2_ro 1" "a live image can write to the M.2 SSD"
 check "kexec kexec-force" "a restart does not kexec"
 check "ertm_off N" "bluetooth.disable_ertm=1 stays"
 check "bazzite bluetooth.disable_ertm=" "Bazzite's hardware setup does not see the kernel's arguments"

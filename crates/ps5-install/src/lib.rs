@@ -10,7 +10,7 @@ pub mod usb;
 pub use hand::command as partition;
 use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, UBOOT_SHIM, cmdline, write_boot_files};
 use psboot_install::replace;
-use psboot_install::{Res, log};
+use psboot_install::{Res, log, run, warn};
 use std::fs::{self, File};
 use std::path::Path;
 
@@ -26,6 +26,20 @@ pub fn shipped_boot_files(dir: &Path, efi: &Path) -> Res {
         log(&format!("{}: boot files from {}", dir.display(), efi.display()));
     }
     Ok(())
+}
+
+/// The platform kernel's bundle in psboot's directory on the FAT dir: what psboot boots a distribution's installer image
+/// on, and what that installs until it has its own. Not what this install needs: it goes on without.
+pub fn own_kernel(dir: &Path) {
+    let to = dir.join("psboot");
+    let put = || {
+        fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        run(&me.to_string_lossy(), &["kernel", "--to", &to.to_string_lossy()], 0)
+    };
+    if let Err(e) = put() {
+        warn(&format!("no kernel for other systems' installer images: {e}"));
+    }
 }
 
 /// A cmdline.txt with [`DEFAULT_CMDLINE`] in the FAT dir when it has none: a warm reboot then starts the FAT's psboot,

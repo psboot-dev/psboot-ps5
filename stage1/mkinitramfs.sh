@@ -1,7 +1,7 @@
 #!/bin/sh
 # In Alpine: mkinitramfs.sh <out.img> <install.img>|"" <modules root>|none
-# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl, psboot-https.so, psboot-live, uboot-shim and
-# psboot's LICENSES.
+# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl, psboot-https.so, psboot-live, psboot-files.psb,
+# uboot-shim and psboot's LICENSES.
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
@@ -66,8 +66,11 @@ PSBOOT_BUILD=/shim/psboot-build
 
 # What goes in besides busybox, psboot-ps5 (/bin/psboot) and psboot's uefi set: U-Boot behind a bzImage header,
 # with which psboot gives the OS UEFI (psboot.uefi=0: not), its keymaps, its https plugin, with which
-# "Install from bootc" downloads, and its live /init (the live set), which "Try without installing" boots an
-# image stored on a USB drive with.
+# "Install from bootc" downloads, its live /init (the live set), which "Try without installing" boots an
+# image stored on a USB drive with, and its files plugin, "Boot from file": the program alone, as the modules beside
+# it are for psboot's own kernel.
+FILES="$(mktemp -d)"
+zstd -q -d -c /shim/psboot-files.psb | (cd "$FILES" && cpio -id usr/lib/psboot/plugins/files.so 2>/dev/null)
 R="$(mktemp -d)"
 mkdir -p "$R/modules"
 pack() { # <root> <out>
@@ -75,9 +78,10 @@ pack() { # <root> <out>
     mkdir -p "$sets/base"
     : > "$sets/base/set"
     cp -a "$1" "$sets/base/files"
-    PSBOOT_SETS_DIR="$sets" PSBOOT_INITRD_ONLY=1 PSBOOT_WITH=uefi,keymap,https,live PSBOOT_PLUGINS=uefi \
+    PSBOOT_SETS_DIR="$sets" PSBOOT_INITRD_ONLY=1 PSBOOT_WITH=uefi,keymap,https,live,files PSBOOT_PLUGINS=uefi \
         PSBOOT_NAME=stage1 PSBOOT_BUSYBOX=/bin/busybox.static \
         UBOOT_SHIM=/shim/uboot-shim PSBOOT_HTTPS=/shim/psboot-https.so PSBOOT_LIVE=/shim/psboot-live \
+        PSBOOT_FILES="$FILES/usr/lib/psboot/plugins/files.so" \
         "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | sed '/^base/d; /: 0 modules/d'
     mv "$o/stage1.initrd" "$2"
     rm -rf "$sets" "$o" "$tree"
