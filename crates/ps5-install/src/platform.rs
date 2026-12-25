@@ -23,6 +23,11 @@ pub fn kernel_bundle() -> String {
     bundle_of(env!("CARGO_PKG_REPOSITORY"))
 }
 
+/// The workflow that signs it there: an install or an update takes no other. As the certificate names it.
+fn kernel_signer() -> String {
+    format!("{}/.github/workflows/boot.yml@refs/heads/main", env!("CARGO_PKG_REPOSITORY").trim_end_matches('/'))
+}
+
 /// The kernel config symbol of a PS5 kernel, by which an install needs no bundle (kernel/bundle.sh's NATIVE).
 const NATIVE: &str = "CONFIG_X86_PS5";
 
@@ -103,6 +108,10 @@ impl Platform for Ps5 {
     fn kernel_bundle(&self) -> Option<Bundle> {
         Some(Bundle { image: kernel_bundle(), native: Some(NATIVE.into()) })
     }
+
+    fn kernel_signer(&self) -> Option<String> {
+        Some(kernel_signer())
+    }
 }
 
 #[cfg(test)]
@@ -115,6 +124,10 @@ mod tests {
         assert_eq!(
             bundle_of("https://github.com/psboot-dev/psboot-ps5"),
             "ghcr.io/psboot-dev/psboot-ps5-platform:latest"
+        );
+        assert_eq!(
+            kernel_signer(),
+            "https://github.com/psboot-dev/psboot-ps5/.github/workflows/boot.yml@refs/heads/main"
         );
         assert_eq!(bundle_of("https://github.com/Someone/psboot-ps5/"), "ghcr.io/someone/psboot-ps5-platform:latest");
     }
