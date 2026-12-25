@@ -124,18 +124,24 @@ user on the console, which takes a USB keyboard.
 
 `sudo ps5-install switch` moves an installed ps5-* system onto the image it is made from, by that image's label
 `dev.psboot.images.base` (`switch IMAGE`: onto that one): it asks, fetches the bundle, and has `bootc switch` prepare
-it for the next start. /etc, /var and the users stay, and the system from before is the rollback.
+it for the next start. /etc, /var and the users stay, and the system from before is the rollback. An image with OGC's
+kernel (by its label `ostree.linux`; an install goes by the kernel's configuration) gets the bundle on OGC's;
+`PSBOOT_KERNEL_BUNDLE=REF` names another.
 
 CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
 Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/bundle.sh`: `platform/cmdline`, the firmware
 uncompressed, `platform/run`, moal's options and `rootfs/`'s units, and `ps5-install` as the updater) beside
-psboot-ps5 as the artifact `ghcr.io/<owner>/psboot-ps5-platform` (`latest` from main, `pr-N`). `latest` is signed (cosign,
-without a key), and an install or an update takes it only as `boot.yml` on main signed it. `ps5-install kernel
-[ROOT]` puts it in the /var of ROOT (a root, mounted) or of the running system; the installer does that for an image
-without a PS5 kernel. It is one kernel for every image: it has the AMD color properties Bazzite's Game Mode does HDR
-with, but not the HDMI VRR changes of Bazzite's own kernel (OGC). Its security module is SELinux: an image made for
-AppArmor (Debian, Ubuntu, openSUSE) runs without either unless its kernel arguments have
-`lsm=landlock,yama,integrity,apparmor`.
+psboot-ps5 as the artifact `ghcr.io/<owner>/psboot-ps5-platform` (`latest` from main, `pr-N`). Main's are signed
+(cosign, without a key), and an install or an update takes them only as `boot.yml` on main signed them. `ps5-install
+kernel [ROOT]` puts it in the /var of ROOT (a root, mounted) or of the running system; the installer does that for an image
+without a PS5 kernel. Its security module is SELinux: an image made for AppArmor (Debian, Ubuntu, openSUSE) runs
+without either unless its kernel arguments have `lsm=landlock,yama,integrity,apparmor`.
+
+The tags with `-ogc` (`latest-ogc`, `pr-N-ogc`) are the same bundle on the kernel of the
+[Open Gaming Collective](https://github.com/OpenGamingCollective/linux), Bazzite's: `kernel/ogc/merge.sh` merges the
+PS5 patches into the release `kernel/ogc/ogc.rev` names, which a daily run moves to the one Bazzite's image has. It has
+what Bazzite's kernel adds, such as the HDMI VRR changes; both have the AMD color properties Bazzite's Game Mode does
+HDR with. A bundle is updated from the reference it came from, so a system stays on the kernel it chose.
 
 ## The installer and an image list
 

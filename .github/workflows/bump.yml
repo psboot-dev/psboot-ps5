@@ -1,7 +1,7 @@
 name: bump
 
-# The three lock files follow psboot's main: a new head becomes the psboot-bump pull request, which tests and boot
-# then check.
+# The three lock files follow psboot's main, and kernel/ogc/ogc.rev Bazzite's kernel: a new one becomes the psboot-bump
+# or ogc-bump pull request, which tests and boot then check.
 
 on:
   schedule:
@@ -78,3 +78,30 @@ jobs:
           bash .github/bump-pr.sh pr --hand-commits leave psboot-bump "psboot ${NEW::7}" \
             "cargo update to psboot $NEW in the three lock files: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/${OLD::12}...${NEW::12}
           tests and boot run on this branch." Cargo.lock shim/Cargo.lock payload/Cargo.lock psboot.digest -- tests.yml boot.yml
+
+  # The OGC kernel Bazzite's image has: 7.3.9-ogc1.1.fc45.x86_64 is OGC's v7.3.9-ogc1.
+  ogc:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The ogc-bump pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          linux="$(skopeo inspect --format '{{index .Labels "ostree.linux"}}' docker://ghcr.io/ublue-os/bazzite:stable)"
+          tag="$(sed -nE 's/^([0-9.]+-ogc[0-9]+)\..*/v\1/p' <<<"$linux")"
+          [ -n "$tag" ] || { echo "::error::no OGC version in Bazzite's ostree.linux=$linux"; exit 1; }
+          # An annotated tag's commit is its ^{}, the last line.
+          refs="$(git ls-remote https://github.com/OpenGamingCollective/linux.git "refs/tags/$tag" "refs/tags/$tag^{}")"
+          commit="$(tail -n1 <<<"$refs" | cut -f1)"
+          [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::OGC's linux has no $tag"; exit 1; }
+          echo "$tag $commit" | tee kernel/ogc/ogc.rev
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then git diff --stat; exit 0; fi
+          bash .github/bump-pr.sh pr --hand-commits leave ogc-bump "OGC's kernel ${tag#v}" \
+            "Bazzite's kernel is $linux: the platform kernel on OGC's follows it. boot compiles it on this branch." \
+            kernel/ogc/ogc.rev -- boot.yml

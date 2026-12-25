@@ -1,7 +1,7 @@
 //! `ps5-install switch [IMAGE]`: an installed ps5-* system onto the image it is made from, which boots on the
 //! platform kernel's bundle. The bundle comes first; the switch itself is bootc's, a new deployment for the next
 //! start, with the running one kept for a rollback.
-use crate::platform::NATIVE;
+use crate::platform::{ENV, NATIVE, ogc_bundle};
 use psboot_install::{Res, ask, log, me, run};
 use psboot_registry::size;
 use std::path::Path;
@@ -12,15 +12,24 @@ const BUNDLE: &str = "/var/lib/psboot/kernel";
 /// The label an image list's images name the image they are made from with.
 const BASE: &str = "dev.psboot.images.base";
 
-/// The image `followed` is made from, by its label in the registry.
-fn upstream(followed: &str) -> Res<String> {
-    let (format, image) = (format!("{{{{index .Labels \"{BASE}\"}}}}"), format!("docker://{followed}"));
-    let o = Command::new("skopeo").args(["inspect", "--format", &format, &image]).output();
+/// The label a Fedora-made image names its kernel with: 7.3.9-ogc1.1.fc45.x86_64.
+const KERNEL: &str = "ostree.linux";
+
+/// `image`'s label `name` in the registry.
+fn label(image: &str, name: &str) -> Res<String> {
+    let (format, from) = (format!("{{{{index .Labels \"{name}\"}}}}"), format!("docker://{image}"));
+    let o = Command::new("skopeo").args(["inspect", "--format", &format, &from]).output();
     let o = o.map_err(|e| format!("skopeo: {e}"))?;
     if !o.status.success() {
-        return Err(format!("{followed}: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        return Err(format!("{image}: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
     Ok(String::from_utf8_lossy(&o.stdout).trim().into())
+}
+
+/// The platform kernel's bundle for an image with the kernel `linux`, unless `named` names one: the one on OGC's for
+/// an OGC kernel; None: the one the system has, or the default.
+fn bundle(linux: &str, named: Option<String>) -> Option<String> {
+    named.filter(|n| !n.trim().is_empty()).or_else(|| linux.contains("-ogc").then(ogc_bundle))
 }
 
 /// `image` as bootc takes it: a registry's reference.
@@ -37,14 +46,20 @@ fn to(image: Option<&str>, base: impl FnOnce() -> Res<String>) -> Res<String> {
 }
 
 pub fn command(image: Option<&str>, yes: bool, followed: impl FnOnce() -> Res<String>) -> Res {
-    let image = to(image, || upstream(&followed()?))?;
+    let image = to(image, || label(&followed()?, BASE))?;
+    let bundle = bundle(&label(&image, KERNEL)?, std::env::var(ENV).ok());
     let mib = size(&image)? >> 20;
     log(&format!("{image}: {mib} MiB at most to download"));
-    log(&format!("1. the platform kernel's bundle into {BUNDLE}: an image without {NATIVE} boots on it"));
+    let from = bundle.as_ref().map(|b| format!(" from {b}")).unwrap_or_default();
+    log(&format!("1. the platform kernel's bundle{from} into {BUNDLE}: an image without {NATIVE} boots on it"));
     log("2. its psboot onto the boot partition, when newer");
     log("3. bootc switch: the image for the next start; /etc, /var and the users stay");
     ask(yes, "The running system stays as the rollback (sudo bootc rollback, or psboot's menu).", "switch")?;
-    run(&me().to_string_lossy(), &["kernel"], 0)?;
+    match Command::new(me()).arg("kernel").envs(bundle.iter().map(|b| (ENV, b))).status() {
+        Ok(s) if s.success() => {}
+        Ok(s) => return Err(format!("the platform kernel's bundle: {s}; the system boots as before")),
+        Err(e) => return Err(format!("ps5-install kernel: {e}")),
+    }
     // An older bundle's: the image's own psboot, which is on the boot partition already.
     let efi = format!("{BUNDLE}/psboot.efi");
     if Path::new(&efi).is_file() {
@@ -63,6 +78,18 @@ pub fn command(image: Option<&str>, yes: bool, followed: impl FnOnce() -> Res<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn which_bundle() {
+        let ogc = Some(ogc_bundle());
+        assert_eq!(bundle("7.3.9-ogc1.1.fc45.x86_64", None), ogc);
+        assert_eq!(bundle("7.3.9-ogc1.1.fc45.x86_64", Some(String::new())), ogc);
+        let named = Some("ghcr.io/x/y:pr-1".to_string());
+        assert_eq!(bundle("7.3.9-ogc1.1.fc45.x86_64", named.clone()), named);
+        for linux in ["7.3.8-200.fc45.x86_64", "", "<no value>"] {
+            assert_eq!(bundle(linux, None), None);
+        }
+    }
 
     #[test]
     fn where_to() {

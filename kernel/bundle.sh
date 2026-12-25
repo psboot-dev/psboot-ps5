@@ -4,7 +4,8 @@
 # (platform/cmdline), its Cyan Skillfish firmware uncompressed (amdgpu writes into it) from <firmware>, a
 # linux-firmware tree, platform/run with the modprobe.d beside <modules> (kernel/build.sh's,
 # moal's options), and from <boot>, stage1/build.sh's output, psboot.efi with uboot-shim, psbootctl, ps5-install, which
-# is the updater, and psboot-ps5 with the units an image takes from rootfs/.
+# is the updater, and psboot-ps5 with the units an image takes from rootfs/. IMAGE=<reference> and
+# SIGNER=<workflow> are psboot-build's: what the bundle's list is signed as, and by whom.
 # Usage: kernel/bundle.sh <modules, with <version>/vmlinuz> <out> <firmware> <boot>
 set -euo pipefail
 

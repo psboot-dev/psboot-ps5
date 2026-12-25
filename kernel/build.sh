@@ -2,8 +2,8 @@
 # Usage: kernel/build.sh <out>
 # psboot's PS5 kernel: the PS5 kernel source (kernel/source.sh) with kernel/psboot.config, compiled in
 # ps5-linux-image's kernel-builder (with the onboard Wi-Fi's moal). <out>/lib/modules/<kver>/: vmlinuz, config,
-# modules; <out>/lib/modprobe.d. KERNEL_CONFIG=kernel/os.config: the platform kernel, an OS's (README). A config's
-# line `# KCFLAGS=<flags>` is the compiler's too.
+# modules; <out>/lib/modprobe.d. KERNEL_CONFIG=kernel/os.config: the platform kernel, an OS's (README); with OGC=1 too, on
+# Bazzite's kernel (kernel/ogc). A config's line `# KCFLAGS=<flags>` is the compiler's too.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -16,6 +16,15 @@ CONFIG="$(realpath "${KERNEL_CONFIG:-$HERE/psboot.config}")"
 
 "$HERE/source.sh" "$W"
 read -r PATCHES_TAG _ < "$HERE/ps5-linux-patches.rev"
+if [ -n "${OGC:-}" ]; then
+    "$HERE/ogc/merge.sh" "$W/linux"
+    read -r OGC_TAG _ < "$HERE/ogc/ogc.rev"
+    # OGC has an option in place of the flag.
+    { grep -v "^# KCFLAGS=" "$CONFIG"; cat "$HERE/ogc/ogc.config"; } > "$W/ogc.config"
+    # 7.3.9-ogc1.ps5
+    echo "CONFIG_LOCALVERSION=\"-${OGC_TAG##*-}.ps5\"" >> "$W/ogc.config"
+    CONFIG="$W/ogc.config"
+fi
 (cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "$CONFIG")
 
 echo "=== compile ==="
