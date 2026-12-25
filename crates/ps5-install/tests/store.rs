@@ -12,41 +12,23 @@ use std::sync::Mutex;
 
 const BIN: &str = env!("CARGO_BIN_EXE_ps5-install");
 const IMAGE: &str = "ghcr.io/test/ps5-test:latest";
-const OTHER: &str = "ghcr.io/test/ps5-other:latest";
-
-/// The catalog's ps5 list: the test image at `image`'s digest (none: not pushed yet), the runtime at `runtime`'s.
-fn catalog(image: Option<&Oci>, runtime: &Oci) -> String {
-    catalog_of(image, None, runtime)
-}
-
-/// With OTHER at `other`'s digest too.
-fn catalog_of(image: Option<&Oci>, other: Option<&Oci>, runtime: &Oci) -> String {
-    let digest = image.map_or("null".into(), |i| format!("\"{}\"", i.digest));
-    let other = other.map_or(String::new(), |o| {
-        format!(r#",{{"name":"other","base":"x","image":"{OTHER}","tag":"latest","digest":"{}"}}"#, o.digest)
-    });
-    format!(
-        r#"{{"version":3,"platforms":{{"ps5":{{"method":"bootc","runtime":"ghcr.io/test/psboot-install-runtime@{}",
-          "images":[{{"name":"test","base":"x","image":"{IMAGE}","tag":"latest","aliases":["1"],"digest":{digest}}}{other}]}}}}}}"#,
-        runtime.digest
-    )
-}
 
 fn layer(n: usize) -> Vec<u8> {
     random(n)
 }
 
-/// The image and the runtime the stand-in serves, its catalog naming them.
-fn serve(reg: &Registry, image: &Oci, runtime: &Oci) {
-    serve_all(reg, &[image, runtime], catalog(Some(image), runtime));
+/// The stand-in serves the image and the runtime; the environment of a `store` whose runtime that is.
+fn serve(reg: &Registry, image: &Oci, runtime: &Oci) -> [(&'static str, String); 2] {
+    reg.with(|s| s.oci = vec![image.clone(), runtime.clone()]);
+    [
+        ("PSBOOT_REGISTRY", reg.url.clone()),
+        ("PSBOOT_INSTALL_RUNTIME", format!("ghcr.io/{RUNTIME_REPO}@{}", runtime.digest)),
+    ]
 }
 
-fn serve_all(reg: &Registry, oci: &[&Oci], catalog: String) {
-    reg.with(|s| {
-        s.oci = oci.iter().map(|&o| o.clone()).collect();
-        s.images = catalog;
-        s.blobs_asked.clear();
-    });
+/// `store` onto `to` with that environment.
+fn store(w: &Work, env: &[(&str, String); 2], to: &str) -> (bool, String) {
+    output(BIN, w, &env.each_ref().map(|(k, v)| (*k, v.as_str())), &["store", IMAGE, "--to", to])
 }
 
 /// An install whose method checks that its --source is a read-only layout. It makes the root in a file of its own:
@@ -83,16 +65,14 @@ fn install_from_a_store() {
     let reg = Registry::start(vec![], None);
     let image = Oci::new("test/ps5-test", "latest", &[layer(2 * MIB)]);
     let rt = Oci::new("test/psboot-install-runtime", "1", &[runtime(&w)]);
-    serve(&reg, &image, &rt);
+    let env = serve(&reg, &image, &rt);
     sized(&w.p("store.img"), 256 << 20);
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "store.img"]);
     let usb = Loop::new(&w, "store.img");
     let name = usb.0.trim_start_matches("/dev/").to_string();
-    let cat = format!("{}/images.json", reg.url);
 
     eprintln!("=== stored on the USB drive while the registry is there ===");
-    let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_CATALOG", cat.as_str())];
-    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = store(&w, &env, &usb.0);
     assert!(ok, "{out}");
     assert!(!fs::read_to_string("/proc/mounts").unwrap().contains(&usb.0), "unmounted after");
 
@@ -108,12 +88,10 @@ fn install_from_a_store() {
     ];
     let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(ok, "{out}");
-    let from = format!("from the image store on {} (psboot/images/test-latest-{})", usb.0, &image.digest[7..19]);
+    let from = format!("from the image store on {} (psboot/images/ps5-test-latest-{})", usb.0, &image.digest[7..19]);
     assert!(out.contains(&format!("image {IMAGE} {from}")), "{out}");
-    assert!(out.contains(&format!(
-        "installer runtime ghcr.io/test/psboot-install-runtime@{} from the image store",
-        rt.digest
-    )));
+    assert!(out.contains(&format!("the one stored with the image, {}, is used", rt.digest)), "{out}");
+    assert!(out.contains(&format!("installer runtime from the image store on {}", usb.0)), "{out}");
     assert!(
         out.contains(&format!("method: install --image {IMAGE} --source oci:/run/psboot-install/source --part {root}"))
     );
@@ -127,7 +105,7 @@ fn install_from_a_store() {
     sized(&w.p("root.img"), 64 << 20);
     let layer_hex = &image.blobs[1].0[7..];
     changed(&w, &usb.0, |m| {
-        let f = m.join(format!("psboot/images/test-latest-{}/blobs/sha256/{layer_hex}", &image.digest[7..19]));
+        let f = m.join(format!("psboot/images/ps5-test-latest-{}/blobs/sha256/{layer_hex}", &image.digest[7..19]));
         let mut b = fs::read(&f).unwrap();
         b[100] ^= 1;
         fs::write(&f, b).unwrap();
@@ -141,14 +119,14 @@ fn install_from_a_store() {
     assert!(!out.contains("method:"));
 
     eprintln!("=== the runtime in no store and no registry: refused before anything is written ===");
-    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = store(&w, &env, &usb.0);
     assert!(!ok || out.contains("already"), "{out}");
     changed(&w, &usb.0, |m| {
         let images = m.join("psboot/images");
-        fs::remove_dir_all(images.join(format!("test-latest-{}", &image.digest[7..19]))).unwrap();
+        fs::remove_dir_all(images.join(format!("ps5-test-latest-{}", &image.digest[7..19]))).unwrap();
         fs::remove_file(images.join(format!("runtime-{}/index.json", &rt.digest[7..19]))).unwrap();
     });
-    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = store(&w, &env, &usb.0);
     assert!(ok, "{out}");
     changed(&w, &usb.0, |m| {
         fs::remove_file(m.join(format!("psboot/images/runtime-{}/index.json", &rt.digest[7..19]))).unwrap();
@@ -176,14 +154,14 @@ fn install_from_a_store() {
         "old",
         &[psboot_test::standin::runtime(&w, "rt1", old, &[], &[], None)],
     );
-    serve(&reg, &image2, &rt1);
-    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let env = serve(&reg, &image2, &rt1);
+    let (ok, out) = store(&w, &env, &usb.0);
     assert!(ok, "{out}");
     sized(&w.p("root.img"), 64 << 20);
     let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
-    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 3"), "{out}");
+    assert!(!ok && out.contains("speaks method contract 1, this ps5-install 4 and 3"), "{out}");
     assert!(out.contains(&format!("; it is from the image store on {} (psboot/images/runtime-", usb.0)), "{out}");
-    assert!(out.contains("store the image again with this ps5-install's catalog"), "{out}");
+    assert!(out.contains("store the image again (ps5-install store, or the payload's download)"), "{out}");
 }
 
 /// The runtime named by its index's digest, stored on a USB drive: an install with no registry to reach finds it
@@ -196,14 +174,12 @@ fn install_with_the_runtime_by_its_index() {
     let reg = Registry::start(vec![], None);
     let image = Oci::new("test/ps5-test", "latest", &[layer(MIB)]);
     let rt = Oci::runtime_index("1", runtime(&w));
-    serve(&reg, &image, &rt);
+    let env = serve(&reg, &image, &rt);
     sized(&w.p("store.img"), 128 << 20);
     cmd(&w.0, "mke2fs", &["-q", "-F", "-t", "ext4", "store.img"]);
     let usb = Loop::new(&w, "store.img");
     let name = usb.0.trim_start_matches("/dev/").to_string();
-    let cat = format!("{}/images.json", reg.url);
-    let env = [("PSBOOT_REGISTRY", reg.url.as_str()), ("PSBOOT_INSTALL_CATALOG", cat.as_str())];
-    let (ok, out) = output(BIN, &w, &env, &["store", IMAGE, "--to", &usb.0]);
+    let (ok, out) = store(&w, &env, &usb.0);
     assert!(ok, "{out}");
 
     eprintln!("=== installed with no registry to reach: the runtime from the store, by its index's digest ===");
@@ -218,8 +194,8 @@ fn install_with_the_runtime_by_its_index() {
     ];
     let (ok, out) = output(BIN, &w, &offline, &["install", IMAGE, "--yes"]);
     assert!(ok, "{out}");
-    let rt_ref = format!("ghcr.io/{RUNTIME_REPO}@{}", rt.digest);
-    assert!(out.contains(&format!("installer runtime {rt_ref} from the image store on {}", usb.0)), "{out}");
+    assert!(out.contains(&format!("the one stored with the image, {}, is used", rt.digest)), "{out}");
+    assert!(out.contains(&format!("installer runtime from the image store on {}", usb.0)), "{out}");
     assert!(out.contains("method: the layout is there, read-only") && out.contains("ps5-install: done"), "{out}");
     assert!(!Path::new("/run/psboot-install-runtime").exists());
 

@@ -1,4 +1,4 @@
-//! psboot: a web UI to install Linux from an image list and start it with psboot.
+//! psboot: a web UI to install Linux and start it with psboot.
 #[cfg(target_vendor = "sie")]
 use ps5_std_rt as _;
 
@@ -47,7 +47,7 @@ pub fn repo() -> (String, String) {
 }
 
 /// The boot files, ghcr.io/<owner>/psboot-ps5 (boot.yml): at `tag`, else PSBOOT_BOOT_TAG at build time (a pull
-/// request's), else latest.
+/// request's), else latest (a build for this machine: build.rs).
 pub fn psboot_ps5(tag: Option<&str>) -> String {
     let tag = tag.unwrap_or(option_env!("PSBOOT_BOOT_TAG").filter(|t| !t.is_empty()).unwrap_or("latest"));
     format!("ghcr.io/{}/psboot-ps5:{tag}", repo().0)

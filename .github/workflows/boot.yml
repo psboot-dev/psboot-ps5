@@ -3,9 +3,9 @@ name: boot
 # psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes), the platform kernels (psboot-ps5-os-kernel)
 # and their bundles (psboot-ps5-platform:<tag> and :<tag>-ogc), and psboot-ps5: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
-# PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar, and psboot.tar where it
-# does not install psboot's package). Under the tag
-# test-<tag>: what an image list's install tests run (ps5-install with test-hooks, psboot-ps5's unit tests).
+# PS5's module options (ps5-modprobe.conf), what an OS image takes from here (rootfs.tar, and psboot.tar where it does
+# not install psboot's package) and LICENSES. Under the tag
+# test-<tag>: what install tests elsewhere run (ps5-install with test-hooks, psboot-ps5's unit tests).
 
 on:
   push:
@@ -199,8 +199,9 @@ jobs:
             sudo podman pull -q "$1"
             sudo mkdir -p "work/$2"
             sudo cp -a "$(sudo podman image mount "$1")/lib" "work/$2/"
-            sudo env PSBOOT_BUILD=out/psboot-build IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:$3" \
-              SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
+            sudo env PSBOOT_BUILD=out/psboot-build \
+              PSBOOT_BUNDLE_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:$3" \
+              PSBOOT_BUNDLE_SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
               bash kernel/bundle.sh "work/$2/lib/modules" "out/$2" "work/$2/lib/firmware" out
           }
           bundle "$PLAIN" platform latest
@@ -231,6 +232,7 @@ jobs:
             out/psbootctl
             out/ps5-install
             out/psboot-build
+            out/LICENSES
           retention-days: 1
       - name: psboot-ps5's unit tests, for the test tag
         run: |
@@ -239,6 +241,7 @@ jobs:
             jq -r 'select(.profile.test and .executable != null and .target.name == "psboot-ps5") | .executable')"
           sudo install -m 0755 "$tests" out/test/psboot-ps5-tests
       - name: The artifacts, pushed here unless they are main's
+        id: push
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           PR: ${{ github.event.number }}
@@ -263,7 +266,7 @@ jobs:
           # main's are pushed once the tests below pass. A pull request's go first: its payload takes pr-<n>.
           for t in $tags ${main:+latest}; do
             sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
-              psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar psboot.tar
+              psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar psboot.tar LICENSES
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
             # The platform kernels' bundles, which ps5-install kernel takes (latest by default).
@@ -275,18 +278,17 @@ jobs:
             sudo podman artifact push "$image:test-$t"
             sudo podman artifact push "$image-platform:$t"
             sudo podman artifact push "$image-platform:$t-ogc"
+            echo "bundle=$image-platform:$t" >> "$GITHUB_OUTPUT"
           done
       - name: Stage-1 with a stub kexec
         run: sudo bash tests/stage1-test.sh out/initrd.img out/test/psboot-ps5
       - name: What the installer carries runs
         env:
-          # An image and the runtime that installs it, on a registry, for the installer's dry run.
-          TEST_IMAGE: ${{ vars.TEST_IMAGE }}
-          TEST_RUNTIME: ${{ vars.TEST_RUNTIME }}
+          # main's own bundle is pushed after this: the one before it.
+          BUNDLE: ${{ steps.push.outputs.bundle }}
         run: |
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "${TEST_IMAGE:-ghcr.io/$owner/ps5-bazzite:latest}" \
-            "${TEST_RUNTIME:-ghcr.io/$owner/psboot-install-runtime:latest}"
+          sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "$(cat tests/image)" \
+            "${BUNDLE:-ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest}"
       - name: Push main's artifacts
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |

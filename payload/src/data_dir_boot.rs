@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
 
 fn write(name: &str, parts: &[&[u8]]) -> Result<(), String> {
     write_in(&data_dir(), name, parts)
@@ -21,36 +21,18 @@ fn write_in(dir: &Path, name: &str, parts: &[&[u8]]) -> Result<(), String> {
     ps5_platform::replace(&dst, &parts.concat()).map_err(|e| format!("{}: {e}", dst.display()))
 }
 
-/// The boot files `boot=` names: a tag or a reference; none, those the image list pins, else PSBOOT_BOOT_TAG's or
-/// latest. Those named by a digest are checked against it as they are downloaded, before anything is written.
-fn boot_ref(r: &str) -> Result<String, String> {
-    Ok(match r.trim() {
-        "" => pinned()?.unwrap_or_else(|| crate::psboot_ps5(None)),
+/// The boot files `boot=` names: a tag or a reference; none, those this payload was built with. Those named by a digest
+/// are checked against it as they are downloaded, before anything is written.
+fn boot_ref(r: &str) -> String {
+    match r.trim() {
+        "" => crate::images::boot_files().unwrap_or_else(|| crate::psboot_ps5(None)),
         r if r.contains('/') => crate::images::normalize(r),
         tag => crate::psboot_ps5(Some(tag)),
-    })
-}
-
-/// The boot files the image list pins, for a payload built without a tag of its own (a pull request's has one).
-fn pinned() -> Result<Option<String>, String> {
-    static SAID: Once = Once::new();
-    if option_env!("PSBOOT_BOOT_TAG").is_some_and(|t| !t.is_empty()) {
-        return Ok(None);
     }
-    let r = match crate::images::has_catalog() {
-        true => crate::images::boot_files().map_err(|e| format!("the boot files the image list pins: {e}"))?,
-        false => None,
-    };
-    if r.is_none() {
-        SAID.call_once(|| {
-            log(&format!("the image list pins no boot files: {}, as it is now", crate::psboot_ps5(None)))
-        });
-    }
-    Ok(r)
 }
 
 pub fn boot_files(r: &str) -> Result<HashMap<String, Vec<u8>>, String> {
-    let r = boot_ref(r)?;
+    let r = boot_ref(r);
     log(&format!("getting the boot files of {r}"));
     let files: HashMap<_, _> = registry::files(&r, &[ART_SHIM, ART_UKI, ART_INSTALL])?.into_iter().collect();
     let shim = files.get(ART_SHIM).is_some_and(|k| k.len() > 0x210 && &k[0x202..0x206] == b"HdrS");
@@ -73,7 +55,7 @@ pub fn installer(files: &HashMap<String, Vec<u8>>, settings: &[u8]) -> Result<Ve
 pub fn refresh_settings() -> Result<(), String> {
     let Ok(uki) = std::fs::read(data_dir().join(UKI)) else { return Ok(()) };
     let Some((old, rest)) = split_settings(&uki) else { return Ok(()) };
-    let text = from_conf(old)?;
+    let text = from_conf()?;
     let cmdline = std::fs::read_to_string(data_dir().join(CMDLINE_TXT)).ok();
     let fit = with_label(cmdline.as_deref().unwrap_or(DEFAULT_CMDLINE));
     let cmdline = cmdline.unwrap_or_default();
@@ -90,10 +72,9 @@ pub fn refresh_settings() -> Result<(), String> {
     Ok(())
 }
 
-/// The settings for the installer waiting in /data with those in `was`, from /data/psboot.conf.
-fn from_conf(was: &[u8]) -> Result<Vec<u8>, String> {
-    let was = String::from_utf8_lossy(was);
-    settings::installer(&install_conf()?.0, InstallTarget::M2, Some(&was)).map(String::into_bytes)
+/// The settings for the installer waiting in /data, from /data/psboot.conf.
+fn from_conf() -> Result<Vec<u8>, String> {
+    Ok(settings::installer(&install_conf()?.0, InstallTarget::M2).into_bytes())
 }
 
 /// U-Boot of `files` and `uki` in `dir`.
@@ -119,7 +100,7 @@ const GOT: &str = "psboot-ps5.txt";
 /// The [`GOT`] line of what `boot=` names now. Asked for before the files: a push between the two leaves an older line,
 /// so that [`behind`] gets the files again.
 fn got(r: &str) -> Result<String, String> {
-    let r = boot_ref(r)?;
+    let r = boot_ref(r);
     Ok(format!("{r} {}\n", registry::digests(&r)?))
 }
 
@@ -186,7 +167,7 @@ pub fn follow() -> Result<(), String> {
     let r = get(&conf(), "boot").unwrap_or("").to_string();
     let before = std::fs::read_to_string(data_dir().join(GOT)).ok();
     let now = got(&r)?;
-    update_in(&data_dir(), &boot_files(&r)?, from_conf)?;
+    update_in(&data_dir(), &boot_files(&r)?, |_| from_conf())?;
     note(&now);
     let what = format!("replaced the boot files in {}: {}", data_dir_str(), change(before.as_deref(), Some(&now)));
     log(&format!("{what} (boot_follow=0 in {CONF} keeps them)"));
@@ -207,7 +188,7 @@ pub fn update(r: &str) -> Result<(), String> {
         places += 1;
     }
     if has_boot_files(&data_dir()) {
-        update_in(&data_dir(), &files, from_conf)?;
+        update_in(&data_dir(), &files, |_| from_conf())?;
         note(&now);
         log(&format!("updated the boot files in {}", data_dir().display()));
         places += 1;
@@ -249,7 +230,7 @@ pub fn run(m2: M2) -> Result<(), String> {
     let (image, fit): (_, fn(&str) -> String) = match m2 {
         M2::Install => {
             let (conf, image) = install_conf()?;
-            let settings = settings::installer(&conf, InstallTarget::M2, None)?;
+            let settings = settings::installer(&conf, InstallTarget::M2);
             put(&data_dir(), &files, &installer(&files, settings.as_bytes())?)?;
             (Some(image), with_label)
         }

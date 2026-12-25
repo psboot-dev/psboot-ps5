@@ -10,21 +10,21 @@ use psboot_registry::size;
 use std::process::Command;
 
 const USAGE: &str = "\
-Installs a Linux image from an image list on the PS5's M.2 SSD. Run it on a PS5 started from a USB drive.
+Installs a Linux image (bootc) on the PS5's M.2 SSD. Run it on a PS5 started from a USB drive.
 
 Usage:
   ps5-install init               partition the SSD, erasing it
-  ps5-install partitioner REF    download the partitioning tool that the catalog names, into RAM
+  ps5-install partitioner        download the partitioning tool into RAM
   ps5-install partition DRIVE [--erase] [-- PROGRAM ARGS...]
                                  run it, or PROGRAM, on the SSD's free space and Linux partitions (PSBOOT_DISKS:
                                  their nodes); with --erase, the SSD, which has no Linux yet, erased first
   ps5-install install [IMAGE]    install IMAGE (default: the image this install follows) and boot from the SSD
-  ps5-install method ARGS...     the image list's own commands, in its runtime (see the list's README);
+  ps5-install method ARGS...     the runtime's own commands (psboot's docs/contracts.md);
                                  --target m2|usb in ARGS names the drive
   ps5-install store IMAGE --to DRIVE [--live]
-                                 store IMAGE and the installer runtime, by the catalog's digests, in the image
-                                 store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the directory
-                                 one is mounted on, for an install without the network
+                                 store IMAGE, the installer runtime and, if IMAGE needs it, the platform kernel in
+                                 the image store (psboot/images/) on DRIVE, a FAT, exFAT or ext4 partition or the
+                                 directory one is mounted on, for an install without the network
   ps5-install kernel [ROOT]      the platform kernel, which an image without a PS5 kernel boots, into the /var of
                                  ROOT (an install's root, mounted), else of this system; nothing when it is current
   ps5-install switch [IMAGE]     this ps5-* system onto the image it is made from (or IMAGE), on the platform kernel:
@@ -38,13 +38,11 @@ Options:
   --label NAME                  install: the root's label (default ps5root-m2)
   --backend ostree|composefs    install: bootc's backend (default ostree); composefs needs the ESP init makes
   --to DRIVE                    store: where the image store is
-  --catalog URL                 store: the catalog to read (default: the image list's)
   --live                        store: and IMAGE's live files beside it, for psboot's \"Try without installing\" to
                                 boot it from the drive
   --settings FILE               auto: the settings to follow (default: the loader's, at the initramfs' root)
   --net IFACE                   auto: the network is up on IFACE already (a loader's menu): no Wi-Fi or DHCP
   Images and runtimes in image stores on other drives are installed from there.
-  Roots come from the image list's runtime.
   -h, --help                    show this";
 
 /// The PS5's installer program: the M.2 SSD's commands beside every installer's.
@@ -97,7 +95,7 @@ impl Program for Ps5Install {
                 Ok(())
             }
             ["init"] => as_root().and_then(|()| m2::init(a.yes)),
-            ["partitioner", reference] => as_root().and_then(|()| get_partitioner(reference)),
+            ["partitioner"] => as_root().and_then(|()| get_partitioner()),
             ["partition", drive, program @ ..] => {
                 as_root().and_then(|()| ps5_install::partition(drive, a.switch("--erase"), program))
             }

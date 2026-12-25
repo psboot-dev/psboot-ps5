@@ -212,9 +212,9 @@ impl psboot::install::Installer for Menu {
         by_hand(drive, &Path::new("/dev").join(&drive.name))
     }
 
-    fn partitioner(&self, reference: &str) -> Result<Child, String> {
+    fn partitioner(&self) -> Result<Child, String> {
         let mut c = Command::new(installer());
-        c.args(["partitioner", reference]);
+        c.arg("partitioner");
         spawn(c)
     }
 
@@ -251,7 +251,7 @@ impl psboot::install::Installer for Menu {
     }
 }
 
-/// `ps5-install store IMAGE --to DEV [--live]`; `--` before IMAGE, which is the catalog's.
+/// `ps5-install store IMAGE --to DEV [--live]`; `--` before IMAGE, which a person may have typed.
 fn store_args(image: &str, dev: &str, live: bool) -> Vec<String> {
     let mut a: Vec<String> = ["store", "--to", dev].map(String::from).into();
     if live {

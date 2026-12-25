@@ -4,12 +4,12 @@ use crate::m2::{Fat, M2};
 use crate::usb::Usb;
 use crate::{hand, method};
 use ps5_platform::conf;
-use ps5_platform::root::{CONNECTION, INSTALLER, RUNTIME, is_m2};
+use ps5_platform::root::{CONNECTION, INSTALLER, is_m2};
 use psboot_images::installer::PART;
 use psboot_images::settings::{self, get};
 use psboot_install::Res;
 use psboot_install::{Bundle, Drive, Names, Platform};
-use psboot_install::{Target, named_drive};
+use psboot_install::{Target, named_drive, test_hook};
 use std::fs;
 use std::path::Path;
 
@@ -18,9 +18,9 @@ pub struct Ps5;
 pub static PS5: Ps5 = Ps5;
 
 /// The platform kernel's bundle (README) for an image without a PS5 kernel: the one this repository's CI pushes from
-/// main.
+/// main; PSBOOT_INSTALL_KERNEL's (tests).
 pub fn kernel_bundle() -> String {
-    bundle_of(env!("CARGO_PKG_REPOSITORY"))
+    test_hook("KERNEL").unwrap_or_else(|| bundle_of(env!("CARGO_PKG_REPOSITORY")))
 }
 
 /// The workflow that signs it there: an install or an update takes no other. As the certificate names it.
@@ -50,13 +50,12 @@ pub const NATIVE: &str = "CONFIG_X86_PS5";
 
 fn bundle_of(repository: &str) -> String {
     let owner = repository.trim_end_matches('/').rsplit('/').nth(1).unwrap_or_default();
-    format!("ghcr.io/{}/psboot-ps5-platform:latest", owner.to_lowercase())
+    ps5_platform::bundle(&owner.to_lowercase())
 }
 
 static NAMES: Names = Names {
     words: conf::WORDS,
     installer: INSTALLER,
-    runtime: RUNTIME,
     settings: conf::INSTALL,
     time: conf::TIME,
     title: "PS5 Linux install",
@@ -120,6 +119,11 @@ impl Platform for Ps5 {
 
     fn step(&self, step: &[String]) -> Res {
         method::step(step)
+    }
+
+    /// bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's partition table.
+    fn env(&self) -> &'static [(&'static str, &'static str)] {
+        &[("SYSTEMD_RELAX_ESP_CHECKS", "1")]
     }
 
     fn kernel_bundle(&self) -> Option<Bundle> {

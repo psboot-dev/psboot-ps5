@@ -41,6 +41,11 @@ pub const DEFAULT_CMDLINE: &str = "console=tty0 idle=halt preempt=full";
 /// VRAM without a vram.txt there.
 pub const DEFAULT_VRAM: u64 = 512 << 20;
 
+/// The platform kernel's bundle (README), which boot.yml of `owner`'s psboot-ps5 pushes from main.
+pub fn bundle(owner: &str) -> String {
+    format!("ghcr.io/{owner}/psboot-ps5-platform:latest")
+}
+
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};

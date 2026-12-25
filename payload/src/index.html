@@ -80,7 +80,7 @@
       <span class="dim">When Linux starts and the M.2 SSD has no Linux yet, it ERASES the SSD (games too) after a 30 s countdown, installs the image and boots it.</span></label>
     <label class="choice" id="c-keep"><input type="radio" name="m2" value="keep" onchange="m2mode(this.value)">Keep the Linux on the M.2 SSD
       <span class="dim">Gets psboot from the registry, without the installer.</span></label>
-    <div class="dim note">To divide the SSD yourself, for more than one Linux or a /home of its own: Keep, Get the boot files, then Start Linux with Boot: The boot menu on the TV, and pick Install Linux… there. The first time, that ERASES the SSD (games too) as well.</div>
+    <div class="dim note">To divide the SSD yourself, for more than one Linux or a /home of its own: Keep, Get the boot files, then Start Linux with Boot: The boot menu on the TV, and pick Install from bootc (Advanced) there. The first time, that ERASES the SSD (games too) as well.</div>
   </div>
 
   <label id="image-box">Image
@@ -136,8 +136,8 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>. No tag: those the image list pins by their digest, or latest if it pins none; latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow them whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
-      <label>Tag <input id="boot-ref" placeholder="the image list's"></label>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>. No tag: those this psboot was built with; latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow them whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
+      <label>Tag <input id="boot-ref" placeholder="this psboot's"></label>
       <label><input type="checkbox" id="boot-follow" onchange="saveBootFollow()">Replace the ones in <span class="data-dir"></span> when the payload starts</label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
       <label>Folder without a USB drive <input id="data-dir" autocomplete="off"></label>
@@ -202,7 +202,7 @@
   function short(ref) {
     if (!ref) return '?';
     var i = (images || []).filter(function (i) { return i.ref == ref; })[0];
-    return !i ? ref : i.tag == 'latest' ? i.name : i.name + ' ' + i.tag;
+    return i && i.name || ref;
   }
   function has(f) { return s.data_dir_files.indexOf(f) >= 0; }
   function options(id, names) { names.forEach(function (n) { $(id).add(new Option(n)); }); }
@@ -282,7 +282,7 @@
     });
     sel.innerHTML = '';
     list.forEach(function (i) { sel.add(new Option(short(i.ref), i.ref)); });
-    if (!images) sel.add(new Option(images === null ? 'Looking up the images…' : 'Could not list the images', '-'));
+    if (!images) sel.add(new Option(images === null ? 'Reading the list…' : 'Could not list the images', '-'));
     sel.add(new Option('Other…', ''));
     sel.value = want;
     if (sel.selectedIndex < 0 || !want) sel.value = '';
@@ -364,7 +364,7 @@
   function fillStores() {
     fill($('store-to'), storeFolders().map(function (f) { return [f.dir + (f.store ? ': has an image store' : ''), f.dir]; }));
     $('store-info').textContent = storeFolders().length
-      ? 'Stores the image and the installer runtime in psboot/images, checked by their digests; files up to 4 GiB, as on FAT (exFAT cannot be told apart here). Downloading an image again replaces its earlier copy and fetches only what changed. Plugged in when Linux starts, it needs no network. Trusted as much as the USB drive: digests are checked, there are no signatures.'
+      ? 'Stores the image, the installer runtime and the PS5 kernel in psboot/images, checked by their digests; files up to 4 GiB, as on FAT (exFAT cannot be told apart here). Downloading an image again replaces its earlier copy and fetches only what changed. Plugged in when Linux starts, it needs no network. Trusted as much as the USB drive: digests are checked, there are no signatures.'
       : 'No USB drive for an offline install: plug in a FAT or exFAT USB drive other than the one with Linux.';
   }
   function storeImage() {
@@ -498,7 +498,6 @@
   }
   function loadImages() {
     request('/api/images').then(function (j) {
-      if (j.pending) return setTimeout(loadImages, 2000);
       images = j.images || false;
       if (s) fillImages();
     });
