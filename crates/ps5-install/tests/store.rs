@@ -291,14 +291,14 @@ fn nothing_written_before_the_image_is_found() {
     eprintln!("=== the network, the registry not reachable: stops at the lookup ===");
     let (code, out) = auto(&usb_conf, "LABEL=ps5root", true);
     assert_eq!(code, Some(1), "{out}");
-    assert!(out.contains("it is in no image store either") && !out.contains("partitioning"), "{out}");
+    assert!(out.contains(", in no image store: ") && !out.contains("partitioning"), "{out}");
     unchanged();
 
     eprintln!("=== the M.2 SSD without Linux: not erased, no countdown ===");
     let (code, out) = auto("target=m2", "LABEL=ps5root-m2", true);
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("it is erased once the image and the runtime are found"), "{out}");
-    assert!(out.contains("it is in no image store either") && !out.contains("erasing in"), "{out}");
+    assert!(out.contains(", in no image store: ") && !out.contains("erasing in"), "{out}");
     unchanged();
 }
 
@@ -338,7 +338,7 @@ fn the_menus_settings_for_a_usb_drive() {
     assert_eq!(code, Some(1), "{out}");
     assert!(out.contains(&format!("the USB drive the menu named: {}", usb.0)), "{out}");
     assert!(out.contains("is erased and partitioned once the image and the runtime are found"), "{out}");
-    assert!(out.contains("it is in no image store either") && !out.contains("partitioning"), "{out}");
+    assert!(out.contains(", in no image store: ") && !out.contains("partitioning"), "{out}");
 
     eprintln!("=== another size: another drive ===");
     let (code, out) = auto(size + 512, &name);
