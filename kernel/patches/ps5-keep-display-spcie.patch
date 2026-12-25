@@ -37,12 +37,12 @@ index fb85df351..7a430e675 100755
  {
  	int mode = READ_ONCE(hdcp_mode);
 diff --git a/drivers/ps5/spcie.c b/drivers/ps5/spcie.c
-index 6c0538057..fc1b895b3 100644
+index 64b34e3f6..2d0251abe 100644
 --- a/drivers/ps5/spcie.c
 +++ b/drivers/ps5/spcie.c
-@@ -11,6 +11,32 @@
- #include <linux/delay.h>
- #include <linux/kfifo.h>
+@@ -14,6 +14,32 @@
+ #include <linux/suspend.h>
+ #include <linux/syscore_ops.h>
  
 +/* The kernel that kexec'd this one left the picture on (amdgpu.keep_display): no HDMI bridge reset. */
 +static bool keep_display;
@@ -73,7 +73,7 @@ index 6c0538057..fc1b895b3 100644
  #define PCI_DEVICE_ID_SPCIE	0x9107
  #define SPCIE_SUBFUNC_ICC	12
  #define NUM_IRQS		16
-@@ -759,8 +785,12 @@ static int spcie_icc_init(struct spcie_dev *sdev)
+@@ -956,8 +982,12 @@ static int spcie_icc_init(struct spcie_dev *sdev)
  
  	/* Initialize HDMI */
  	getHdmiConfiguration();
@@ -89,10 +89,10 @@ index 6c0538057..fc1b895b3 100644
  	ret = misc_register(&icc_misc_device);
  	if (ret)
 diff --git a/include/linux/ps5.h b/include/linux/ps5.h
-index 2d98a4401..7fb83dc26 100755
+index fd7909e3f..33d4397a1 100755
 --- a/include/linux/ps5.h
 +++ b/include/linux/ps5.h
-@@ -68,6 +68,7 @@ int ps5_rtc_register(struct pci_dev *pdev);
+@@ -77,6 +77,7 @@ int ps5_rtc_register(struct pci_dev *pdev);
  void ps5_rtc_unregister(struct pci_dev *pdev);
  
  void hdmiSystemResume(void);
