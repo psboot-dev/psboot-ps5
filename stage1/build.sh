@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: stage1/build.sh <out.img> [<install.img>] [<modules dir>|none]
-# Beside <out.img>: psboot-ps5, psboot-build, psbootctl, ps5-modprobe.conf, uboot-shim and, with modules whose vmlinuz
-# is beside them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. Stage-1 has the installer (ps5-install) for
+# Beside <out.img>: psboot-ps5, psboot-build, psbootctl, ps5-modprobe.conf, uboot-shim, LICENSES (what they hold) and,
+# with modules whose vmlinuz is beside them, psboot.efi: a UKI of that kernel and stage-1 on psboot-stub. Stage-1 has the installer (ps5-install) for
 # psboot's "Install from bootc"; <install.img>: stage-1 with the installer's modules (ps5-install beside it too), which
 # the payload starts; PSBOOT_INSTALL_RUNTIME=<ref> is the runtime it takes when the settings name none.
 # With <install.img> and psboot.efi: rootfs.tar and psboot.tar, what an OS image takes from here (stage1/rootfs.sh).
@@ -43,8 +43,9 @@ fi
 # psboot's, for the rev Cargo.lock pins, from ghcr.io/<owner>/psboot:<rev's first 12 digits>, which psboot's CI
 # publishes: psboot-build, which packs stage-1 and makes the UKI U-Boot starts, psboot-stub, the UKI's stub,
 # psbootctl, the https plugin's program (stage-1 has it, for "Install from bootc"'s catalog), the live /init (stage-1
-# has it, for "Try without installing") and, for rootfs.tar, psboot-rootfs.tar with psboot's units. PSBOOT_BUILD=<file>,
-# PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file> and PSBOOT_ROOTFS=<file> take others
+# has it, for "Try without installing"), LICENSES and, for rootfs.tar, psboot-rootfs.tar with psboot's units.
+# PSBOOT_BUILD=<file>, PSBOOT_STUB=<file>, PSBOOTCTL=<file>, PSBOOT_HTTPS=<file>, PSBOOT_LIVE=<file>,
+# PSBOOT_LICENSES=<file> and PSBOOT_ROOTFS=<file> take others
 # (a local psboot's).
 # psboot.digest, "<url> <rev>" then "sha256:<hex>", holds the digest $PSBOOT's manifest had when bump.yml pinned rev:
 # the tag can be pushed again, and a $PSBOOT with another digest is not used.
@@ -76,7 +77,7 @@ take() { # <name in $SHIM> <file, or empty> <title in $PSBOOT>
             exit 1
         fi
         if [ "$(stored)" != "$digest" ] && ! "$PODMAN" artifact pull "$PSBOOT"; then
-            echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE= and PSBOOT_ROOTFS=<file> take others" >&2
+            echo "cannot pull $PSBOOT: psboot's CI publishes its main's commits and its pull requests' heads; PSBOOT_BUILD=, PSBOOT_STUB=, PSBOOTCTL=, PSBOOT_HTTPS=, PSBOOT_LIVE=, PSBOOT_LICENSES= and PSBOOT_ROOTFS=<file> take others" >&2
             exit 1
         fi
         if [ "$(stored)" != "$digest" ]; then
@@ -92,6 +93,7 @@ take psboot-stub.efi "${PSBOOT_STUB:-}" psboot-stub-x86_64.efi
 take psbootctl "${PSBOOTCTL:-}" psbootctl-x86_64
 take psboot-https.so "${PSBOOT_HTTPS:-}" psboot-https-x86_64.so
 take psboot-live "${PSBOOT_LIVE:-}" psboot-live-x86_64
+take LICENSES "${PSBOOT_LICENSES:-}" LICENSES
 rootfs=""
 if [ -n "${INSTALL:-}" ] && [ -n "${mods:-}" ] && [ -e "$mods/vmlinuz" ]; then
     rootfs=1
@@ -133,7 +135,7 @@ args+=(-v "$SHIM:/shim:ro")
 # The id is <commit's UTC time, YYYYMMDDhhmm>g<commit>, as psboot's BUILD is. A shallow checkout has no commit count.
 if build="$(TZ=UTC git -C "$ROOT" log -1 --date=format-local:%Y%m%d%H%M --abbrev=7 --format=%cdg%h 2>/dev/null)"; then
     git -C "$ROOT" diff --quiet HEAD -- 2>/dev/null || build="$build-dirty"
-    args+=(-e "PSBOOT_PS5_BUILD=$build")
+    args+=(-e "PSBOOT_PS5_BUILD=$build" -e "COMMIT=$(git -C "$ROOT" rev-parse HEAD)")
 fi
 
 "$PODMAN" run --rm --platform linux/amd64 "${args[@]}" \

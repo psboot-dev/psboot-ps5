@@ -5,7 +5,8 @@
 # linux-firmware tree, platform/run with the modprobe.d beside <modules> (kernel/build.sh's,
 # moal's options), and from <boot>, stage1/build.sh's output, psboot.efi with uboot-shim, psbootctl, ps5-install, which
 # is the updater, and psboot-ps5 with the units an image takes from rootfs/. IMAGE=<reference> and
-# SIGNER=<workflow> are psboot-build's: what the bundle's list is signed as, and by whom.
+# SIGNER=<workflow> are psboot-build's: what the bundle's list is signed as, and by whom. Its LICENSES: this kernel's
+# and the firmware's lines before <boot>'s.
 # Usage: kernel/bundle.sh <modules, with <version>/vmlinuz> <out> <firmware> <boot>
 set -euo pipefail
 
@@ -50,6 +51,17 @@ ln -s ../ps5-warm-reboot.service ../psboot-ps5-blessed.service "$W/run/$s/multi-
 install -D -m 0755 "$BOOT/psboot-ps5" "$W/run/psboot-kernel/bin/psboot-ps5"
 ln -s ../update "$W/run/psboot-kernel/bin/ps5-install"
 
+# As kernel/build.sh names OGC's.
+case "$(ls "$MODULES")" in *-ogc*) export OGC=1 ;; esac
+{
+    echo "The kernel, its modules and its firmware, by psboot-ps5's kernel/bundle.sh:"
+    echo
+    "$ROOT/kernel/licenses.sh" kernel/os.config
+    echo "Cyan Skillfish firmware: AMD's (the text amdgpu below); https://gitlab.com/kernel-firmware/linux-firmware, amdgpu/, from Fedora's amd-gpu-firmware"
+    echo
+    cat "$BOOT/LICENSES"
+} > "$W/LICENSES"
+
 NATIVE=CONFIG_X86_PS5 CMDLINE="$ROOT/platform/cmdline" FIRMWARE="$W/firmware" RUN="$W/run" \
-    UPDATER="$BOOT/ps5-install" PSBOOTCTL="$BOOT/psbootctl" EFI="$BOOT/psboot.efi" \
+    UPDATER="$BOOT/ps5-install" PSBOOTCTL="$BOOT/psbootctl" EFI="$BOOT/psboot.efi" FILES="$W/LICENSES" \
     "${PSBOOT_BUILD:?psboot-build-x86_64 of the pinned psboot artifact}" bundle "$MODULES" "$OUT"

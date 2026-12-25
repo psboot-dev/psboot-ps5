@@ -1,20 +1,25 @@
 #!/bin/sh
 # In Alpine: mkinitramfs.sh <out.img> <install.img>|"" <modules root>|none
-# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl, psboot-https.so, psboot-live and uboot-shim.
+# In /shim (build.sh's): psboot-build, psboot-stub.efi, psbootctl, psboot-https.so, psboot-live, uboot-shim and
+# psboot's LICENSES.
 set -eu
 # shellcheck disable=SC3040 # busybox ash has it
 set -o pipefail
 
 apk add --no-cache busybox-static zstd >/dev/null
 
+# What stage-1 has of Alpine's packages, for LICENSES.
+TAKEN="$(mktemp)"
+took() { realpath "$1" >> "$TAKEN"; }
 copy_bin() { # <root> <binary>...
     r="$1"
     shift
     for b in "$@"; do
         mkdir -p "$r$(dirname "$b")"
         cp -L "$b" "$r$b"
+        took "$b"
         ldd "$b" | awk '$2 == "=>" { print $3 } $1 ~ /^\/lib\/ld-musl/ { print $1 }' |
-            while read -r lib; do mkdir -p "$r$(dirname "$lib")" && cp -L "$lib" "$r$lib"; done
+            while read -r lib; do mkdir -p "$r$(dirname "$lib")" && cp -L "$lib" "$r$lib" && took "$lib"; done
     done
 }
 # From stdin: zstd quietly fails on a symlink given by name.
@@ -112,6 +117,7 @@ add_modules() { # <list> <name in /modules>
                 [ -e "$f" ] || continue
                 mkdir -p "$R/lib/firmware/$(dirname "$fw")"
                 unpack "$f" > "$R/lib/firmware/$fw"
+                took "$f"
                 echo "firmware: $fw"
                 break
             done
@@ -133,7 +139,7 @@ mkdir -p "$R/usr/lib/psboot/exit"
 echo 'killall wpa_supplicant 2>/dev/null' > "$R/usr/lib/psboot/exit/wifi"
 mkdir -p "$R/lib/firmware"
 for f in /lib/firmware/regulatory.db* /usr/lib/firmware/regulatory.db*; do
-    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/"
+    [ -e "$f" ] && cp -L "$f" "$R/lib/firmware/" && took "$f"
 done
 [ -e "$R/lib/firmware/regulatory.db" ] || { echo "no regulatory.db" >&2; exit 1; }
 # psboot.remote=1's SSH server, where psboot runs them, and its exit hook, as its remote set has them.
@@ -170,6 +176,30 @@ fi
 install -m 0755 /shim/psbootctl "$(dirname "$1")/"
 # The module options, for an OS to take too.
 install -m 0644 /src/stage1/ps5-modprobe.conf "$(dirname "$1")/"
+
+# What psboot.efi and the programs beside it hold: a line each with its licence and source, the texts psboot's own
+# LICENSES does not have, and that.
+took /bin/busybox.static
+{
+    echo "What psboot-ps5's psboot.efi, ps5-install, psboot-ps5 and psbootctl hold, the licence of each and where its source is."
+    echo
+    echo "psboot-ps5: Apache-2.0; https://github.com/psboot-dev/psboot-ps5/tree/${COMMIT:-main}"
+    sh /src/kernel/licenses.sh psboot.config
+    # Alpine says custom of the firmware, whose texts are in licenses/.
+    sort -u "$TAKEN" | sh /src/stage1/packages.sh |
+        sed "s/^\\(linux-firmware-\\([a-z]*\\) [^:]*\\): custom;/\\1: its maker's (the text \\2 below);/"
+    echo "Rust's core, alloc and std $(rustc -V | cut -d' ' -f2): MIT OR Apache-2.0; https://github.com/rust-lang/rust"
+    # psboot's crates are in its LICENSES.
+    cargo tree -q --locked --manifest-path /src/Cargo.toml -p psboot-ps5 -p ps5-install -e normal,no-proc-macro \
+        --target "$target" --prefix none -f '{p}: {l}' | sed '/^$/d; / (/d' | LC_ALL=C sort -u |
+        while read -r name v licence; do
+            v="${v#v}" && v="${v%:}"
+            echo "$name $v: $licence; https://crates.io/crates/$name/$v"
+        done
+    for f in /src/stage1/licenses/*; do printf '\n==> %s <==\n\n' "$(basename "$f" .txt)" && cat "$f"; done
+    printf "\n==> psboot's LICENSES: its release's, which has the stub, U-Boot, psbootctl and the plugins used here <==\n\n"
+    cat /shim/LICENSES
+} > "$(dirname "$1")/LICENSES"
 
 [ -n "${2:-}" ] || exit 0
 # The installer's stage-1: with its modules.

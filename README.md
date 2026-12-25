@@ -273,4 +273,6 @@ there, with their credits: Tux by Larry Ewing and Garrett LeSage, CC0; Terminus 
 
 ## License
 
-Apache-2.0; `payload/` GPL-3.0-or-later (ps5-payload-sdk, ps5-rust and the loader built into it).
+Apache-2.0; `payload/` GPL-3.0-or-later (ps5-payload-sdk, ps5-rust and the loader built into it). `LICENSES`, in the
+`psboot-ps5` artifact and each kernel bundle, names what their files hold, with its licence and source: the kernel's parts
+(`kernel/licenses.sh`), Alpine's packages in stage-1 (`stage1/packages.sh`), the firmware, the crates and psboot's own.
