@@ -2,7 +2,7 @@
 //! method gets as devices; the PS5's steps it asks for while it runs are [`step`]'s.
 use crate::m2::{self, disk_path, layout, open_disk, part};
 use crate::{keep_cmdline, own_kernel, shipped_boot_files, usb};
-use ps5_platform::gpt::{self, Entry};
+use ps5_platform::gpt::{self, Entry, Place};
 use ps5_platform::probe::probe;
 use ps5_platform::root::{M2_ESP, M2_ROOT, USB_ROOT};
 use ps5_platform::{boot_files, write_boot_files};
@@ -10,7 +10,7 @@ use psboot_install::Drive;
 use psboot_install::image_psboot;
 use psboot_install::write_udev_db as write_db;
 use psboot_install::{Res, dev_name, log, with_mounted};
-use std::fs::{self, File};
+use std::fs;
 use std::path::Path;
 
 /// What `--target` stands for: the method's arguments; for the USB drive, its FAT, whose psboot goes back after
@@ -58,23 +58,21 @@ pub fn drive(target: &str) -> Res<Drive> {
 /// the ESP, with the root's label in its cmdline.txt.
 fn m2_drive() -> Res<Drive> {
     let disk = disk_path()?;
-    let (d, last_lba) = open_disk(false)?;
+    let (d, place) = open_disk(false)?;
+    // Checked as the kernel checks it, before anything is changed: add_esp writes only such a table again.
+    let table = gpt::read_layout(&d.f, place.header(), 512);
     drop(d);
-    // Checked as the kernel checks it, before anything is changed: add_esp writes only such a table again. Not
-    // on a disk with an ordinary GPT, which is the one the kernel reads there.
-    let table = gpt::ps5_table(Path::new(&disk), 512)
-        .and_then(|_| gpt::read_layout(&File::open(&disk).ok()?, gpt::PS5_HEADER_LBA, 512));
     let (_, table) = table.ok_or_else(|| format!("{disk} has no PS5 M.2 GPT that passes its checks"))?;
     let root =
         table.iter().find(|e| e.n == 1 && e.name == M2_ROOT).ok_or_else(|| format!("{disk} has no {M2_ROOT}"))?;
-    let parts = init_parts(&table, root, last_lba)
+    let parts = init_parts(&table, root, place)
         .ok_or_else(|| format!("{disk}'s partitions are not as ps5-install init makes them"))?;
     let mut args =
         ["--root", &part(1)?, "--esp", &part(2)?, "--label", M2_ROOT, "--format-esp"].map(String::from).to_vec();
     if parts.len() == 2 {
         kernel_parts(&parts)?;
     } else {
-        let (start, end, _) = layout(last_lba);
+        let (start, end, _) = layout(place);
         args.extend(["--shrink-for-esp".into(), (end - start + 1).to_string()]);
     }
     let then = |tree: &Path| {
@@ -87,8 +85,8 @@ fn m2_drive() -> Res<Drive> {
 
 /// (n, first LBA, last LBA) of `root`, partition 1, and of the ESP when there is one, as `table` has them. A person may
 /// have made the root smaller. None when there is another partition, or no ESP and no room for one within the root.
-fn init_parts(table: &[Entry], root: &Entry, last_lba: u64) -> Option<Vec<(u32, u64, u64)>> {
-    let (start, end, _) = layout(last_lba);
+fn init_parts(table: &[Entry], root: &Entry, place: Place) -> Option<Vec<(u32, u64, u64)>> {
+    let (start, end, _) = layout(place);
     let esp = table.iter().find(|e| e.n == 2 && e.kind == gpt::ESP && e.name == M2_ESP);
     let parts: Vec<_> = [Some(root), esp].into_iter().flatten().map(|e| (e.n, e.first_lba, e.last_lba)).collect();
     let as_made = root.first_lba == start && (esp.is_some() || root.last_lba >= end) && parts.len() == table.len();
@@ -107,11 +105,10 @@ pub fn step(step: &[String]) -> Res {
             None => Ok(()),
         },
         ["esp"] => {
-            let (dev, last_lba) = open_disk(true)?;
-            let (start, end, esp_end) = layout(last_lba);
+            let (dev, place) = open_disk(true)?;
+            let (start, end, esp_end) = layout(place);
             log(&format!("adding {}, the ESP", part(2)?));
-            m2::add_esp(&dev.f, last_lba, m2::guid()?)
-                .map_err(|e| format!("{}: {e}", disk_path().unwrap_or_default()))?;
+            m2::add_esp(&dev.f, place, m2::guid()?).map_err(|e| format!("{}: {e}", disk_path().unwrap_or_default()))?;
             drop(dev);
             kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])
         }
@@ -137,11 +134,11 @@ mod tests {
 
     #[test]
     fn the_partitions_as_the_table_has_them() {
-        let last = (8 << 30) / 512 - 1 - gpt::PS5_TAIL;
-        let (start, end, esp_end) = layout(last);
-        let table = m2::parts(last, true).unwrap();
+        let place = Place::whole((8 << 30) / 512);
+        let (start, end, esp_end) = layout(place);
+        let table = m2::parts(place, true).unwrap();
         let root = |last_lba| Entry { last_lba, ..table[0].clone() };
-        let parts = |t: &[Entry]| init_parts(t, &t[0], last);
+        let parts = |t: &[Entry]| init_parts(t, &t[0], place);
         let esp = (2, end + 1, esp_end);
         assert_eq!(parts(&table), Some(vec![(1, start, end), esp]));
         let smaller = [root(end - 2048), table[1].clone()];

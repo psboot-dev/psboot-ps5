@@ -14,7 +14,8 @@ LBA 65537, as every install so far wrote it, is read as before, on the
 whole disk; so is a drive without one. Only sectors of 512 bytes.
 
 A kernel without this patch finds no partitions on a drive of the new
-form.
+form. The disk's ps5_plain in sysfs, which such a kernel lacks, says
+whether it is shown so.
 
 diff --git a/block/partitions/efi.c b/block/partitions/efi.c
 index 5ffe7fefe..995ae190c 100644
@@ -168,6 +169,31 @@ index a643c4723..67c6b7b35 100644
  	return sector >> (head->lba_shift - SECTOR_SHIFT);
  }
  
+diff --git a/drivers/nvme/host/sysfs.c b/drivers/nvme/host/sysfs.c
+index e1e3dcfd0..c464db1ad 100644
+--- a/drivers/nvme/host/sysfs.c
++++ b/drivers/nvme/host/sysfs.c
+@@ -249,7 +249,20 @@ static ssize_t nuse_show(struct device *dev, struct device_attribute *attr,
+ }
+ static DEVICE_ATTR_RO(nuse);
+ 
++#ifdef CONFIG_X86_PS5
++/* 1: without PS5 OS's areas. ps5-install changes a drive only for a kernel that has this. */
++static ssize_t ps5_plain_show(struct device *dev, struct device_attribute *attr,
++		char *buf)
++{
++	return sysfs_emit(buf, "%d\n", dev_to_disk(dev)->ps5_plain);
++}
++static DEVICE_ATTR_RO(ps5_plain);
++#endif
++
+ static struct attribute *nvme_ns_attrs[] = {
++#ifdef CONFIG_X86_PS5
++	&dev_attr_ps5_plain.attr,
++#endif
+ 	&dev_attr_wwid.attr,
+ 	&dev_attr_uuid.attr,
+ 	&dev_attr_nguid.attr,
 diff --git a/include/linux/blkdev.h b/include/linux/blkdev.h
 index 29ab86e62..e93f0e16a 100644
 --- a/include/linux/blkdev.h

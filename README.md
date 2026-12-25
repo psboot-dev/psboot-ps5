@@ -122,6 +122,12 @@ earlier one gets it by `sudo ps5-install kernel --to /boot/efi/psboot`. It takes
 GiB: larger images go on exFAT or ext4. An installer finds none of the M.2 SSD's partitions, which are not where it
 looks, and would erase it for an empty one: the bundle makes it read-only in a live image.
 
+`sudo ps5-install plain` makes the M.2 SSD a disk like any other, for those installers too: from the next start on
+the kernel shows it without PS5 OS's areas (`kernel/patches/ps5-m2-plain.patch`), its partition table where every
+program looks. Only the numbers in the table change, not what is on the SSD, and `--undo` puts them back. A kernel
+without that patch finds no partitions on it then: psboot on every drive that starts the PS5, and each system on the
+SSD, has to have it before.
+
 The bundle has the rest of what psboot-dev/images' PS5 images have: warm reboots and boot counting (`psboot-ps5`,
 `ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
 PS5's Wi-Fi firmware and the PS5's udev rules and arguments. The PS5 OS's Bluetooth pairings reach it in memory, not in
