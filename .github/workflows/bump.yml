@@ -1,8 +1,8 @@
 name: bump
 
 # The three lock files follow psboot's main, and with them tests/image, which the installer's test looks up, Bazzite's
-# stable; kernel/ogc/ogc.rev follows Bazzite's kernel: a new one becomes the psboot-bump or ogc-bump pull request, which
-# tests and boot then check.
+# stable; kernel/ogc/ogc.rev follows Bazzite's kernel, and kernel/ps5-linux-*.rev and linux.rev ps5-linux-image's: a new
+# one becomes the psboot-bump, ogc-bump or patches-bump pull request, which tests and boot then check.
 
 on:
   schedule:
@@ -111,3 +111,44 @@ jobs:
           bash .github/bump-pr.sh pr --hand-commits leave ogc-bump "OGC's kernel ${tag#v}" \
             "Bazzite's kernel is $linux: the platform kernel on OGC's follows it. boot compiles it on this branch." \
             kernel/ogc/ogc.rev -- boot.yml
+
+  # The patches ps5-linux-image builds, and the Linux they are for. One that kernel/patches or kernel/ogc does not fit
+  # fails boot, and is fixed by hand on the branch.
+  patches:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The patches-bump pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rev() { # <repository URL> <tag>
+            local refs commit
+            refs="$(git ls-remote "$1" "refs/tags/$2" "refs/tags/$2^{}")"
+            commit="$(tail -n1 <<<"$refs" | cut -f1)"
+            [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$1 has no $2" >&2; exit 1; }
+            echo "$2 $commit"
+          }
+          raw=https://raw.githubusercontent.com/ps5-linux
+          image="$(bash .github/bump-pr.sh head https://github.com/ps5-linux/ps5-linux-image)"
+          tag="$(curl -fsSL "$raw/ps5-linux-image/$image/build_image.sh" | sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p')"
+          [ -n "$tag" ] || { echo "::error::no PATCHES_REF in ps5-linux-image $image"; exit 1; }
+          read -r old _ < kernel/ps5-linux-patches.rev
+          [ "$tag" != "$old" ] || { echo "the patches are at $tag"; exit 0; }
+          rev https://github.com/ps5-linux/ps5-linux-patches "$tag" > patches.rev
+          read -r _ commit < patches.rev
+          linux="$(curl -fsSL "$raw/ps5-linux-patches/$commit/.config" | sed -nE 's/^# Linux\/[^ ]+ ([0-9.]+) .*/v\1/p' | head -n1)"
+          rev https://github.com/gregkh/linux "$linux" > linux.rev
+          echo "$image" > kernel/ps5-linux-image.rev
+          mv patches.rev kernel/ps5-linux-patches.rev
+          mv linux.rev kernel/linux.rev
+          git diff --stat
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exit 0; fi
+          bash .github/bump-pr.sh pr --hand-commits leave patches-bump "ps5-linux-patches ${tag##*-}" \
+            "https://github.com/ps5-linux/ps5-linux-patches/compare/${old##*-}...${tag##*-}, for Linux ${linux#v}. boot compiles the kernels on this branch." \
+            kernel/linux.rev kernel/ps5-linux-image.rev kernel/ps5-linux-patches.rev -- boot.yml
