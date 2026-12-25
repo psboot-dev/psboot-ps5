@@ -6,3 +6,4 @@ ps5-efi-subarch.patch
 ps5-keep-display-kexec.patch
 ps5-keep-display-spcie.patch
 ps5-keep-display-seamless.patch
+ps5-m2-plain.patch
