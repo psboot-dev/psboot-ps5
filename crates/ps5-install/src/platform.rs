@@ -28,6 +28,23 @@ fn kernel_signer() -> String {
     format!("{}/.github/workflows/boot.yml@refs/heads/main", env!("CARGO_PKG_REPOSITORY").trim_end_matches('/'))
 }
 
+/// The bundle of the platform kernel on OGC's, Bazzite's.
+pub fn ogc_bundle() -> String {
+    kernel_bundle() + "-ogc"
+}
+
+/// psboot-install's variable that names the bundle, in place of any other.
+pub const ENV: &str = "PSBOOT_KERNEL_BUNDLE";
+
+/// The bundle of this repository's that [`ENV`]'s value `named` names, else the platform's: the one whose signature
+/// `ps5-install kernel` asks for.
+pub fn ours(named: Option<&str>) -> String {
+    Some(ogc_bundle()).filter(|o| named.map(str::trim) == Some(o)).unwrap_or_else(kernel_bundle)
+}
+
+/// The kernel config symbol of an image with OGC's kernel, which has it and Linux does not.
+const OGC: &str = "CONFIG_DRM_AMD_COLOR_STEAMDECK";
+
 /// The kernel config symbol of a PS5 kernel, by which an install needs no bundle (kernel/bundle.sh's NATIVE).
 pub const NATIVE: &str = "CONFIG_X86_PS5";
 
@@ -112,6 +129,10 @@ impl Platform for Ps5 {
     fn kernel_signer(&self) -> Option<String> {
         Some(kernel_signer())
     }
+
+    fn kernel_variants(&self) -> Vec<(String, String)> {
+        vec![(OGC.into(), ogc_bundle())]
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +150,10 @@ mod tests {
             kernel_signer(),
             "https://github.com/psboot-dev/psboot-ps5/.github/workflows/boot.yml@refs/heads/main"
         );
+        assert_eq!(ours(Some("ghcr.io/psboot-dev/psboot-ps5-platform:latest-ogc")), ogc_bundle());
+        for named in [None, Some(""), Some("ghcr.io/psboot-dev/psboot-ps5-platform:pr-1-ogc")] {
+            assert_eq!(ours(named), kernel_bundle());
+        }
         assert_eq!(bundle_of("https://github.com/Someone/psboot-ps5/"), "ghcr.io/someone/psboot-ps5-platform:latest");
     }
 

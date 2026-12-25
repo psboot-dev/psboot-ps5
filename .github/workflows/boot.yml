@@ -1,7 +1,7 @@
 name: boot
 
-# psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes), the platform kernel (psboot-ps5-os-kernel)
-# and its bundle (psboot-ps5-platform), and psboot-ps5: the boot files a payload puts
+# psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes), the platform kernels (psboot-ps5-os-kernel)
+# and their bundles (psboot-ps5-platform:<tag> and :<tag>-ogc), and psboot-ps5: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
 # PS5's module options (ps5-modprobe.conf) and what an OS image takes from here (rootfs.tar, and psboot.tar where it
 # does not install psboot's package). Under the tag
@@ -82,16 +82,29 @@ jobs:
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           sudo podman push "$REF"
 
-  # The platform kernel (README), an OS's, with the PS5's Cyan Skillfish firmware from Fedora: psboot-ps5-os-kernel,
-  # tagged by what it is compiled from. The boot job makes its bundle.
+  # The platform kernel (README), an OS's, and the one on OGC's, with the PS5's Cyan Skillfish firmware from Fedora:
+  # psboot-ps5-os-kernel, tagged by what it is compiled from. The boot job makes their bundles.
   platform:
+    name: platform (${{ matrix.kernel }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kernel: plain
+          - kernel: ogc
+            ogc: 1
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     permissions:
       contents: read
       packages: write
     outputs:
-      ref: ${{ steps.key.outputs.ref }}
+      # Each job of the matrix sets its own.
+      plain: ${{ steps.key.outputs.plain }}
+      ogc: ${{ steps.key.outputs.ogc }}
+    env:
+      KERNEL: ${{ matrix.kernel }}
+      OGC: ${{ matrix.ogc }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Key
@@ -114,7 +127,7 @@ jobs:
               ref="$kernel:$scope-$key"
             fi
           fi
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          { echo "ref=$ref"; echo "$KERNEL=$ref"; } >> "$GITHUB_OUTPUT"
           if have "$ref"; then
             echo "have=true" >> "$GITHUB_OUTPUT"
           elif [ "$FORK" = true ]; then
@@ -125,15 +138,17 @@ jobs:
         if: steps.key.outputs.have != 'true'
         with:
           path: work/os-kernel/ccache
-          key: os-ccache-${{ hashFiles('kernel/**') }}
-          restore-keys: os-ccache-
+          key: os-ccache-${{ matrix.kernel }}-${{ hashFiles('kernel/**') }}
+          restore-keys: |
+            os-ccache-${{ matrix.kernel }}-
+            os-ccache-
       - name: Build
         if: steps.key.outputs.have != 'true'
         env:
           REF: ${{ steps.key.outputs.ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          sudo env KERNEL_CONFIG=kernel/os.config KERNEL_WORK="$PWD/work/os-kernel" bash kernel/build.sh work/os
+          sudo env OGC="$OGC" KERNEL_CONFIG=kernel/os.config KERNEL_WORK="$PWD/work/os-kernel" bash kernel/build.sh work/os
           grep -qx CONFIG_X86_PS5=y work/os/lib/modules/*/config
           sudo mkdir -p work/os/lib/firmware
           sudo podman run --rm -v "$PWD/work/os/lib/firmware:/out" quay.io/fedora/fedora:45 \
@@ -175,17 +190,23 @@ jobs:
             bash stage1/build.sh out/initrd.img out/install.img "work/kmod/lib/modules/$kver"
           sudo cp "work/kmod/lib/modules/$kver/vmlinuz" out/bzImage
           ls -l out
-      - name: The platform kernel's bundle
+      - name: The platform kernels' bundles
         env:
-          OS_KERNEL: ${{ needs.platform.outputs.ref }}
+          PLAIN: ${{ needs.platform.outputs.plain }}
+          OGC: ${{ needs.platform.outputs.ogc }}
         run: |
-          sudo podman pull -q "$OS_KERNEL"
-          sudo mkdir -p work/os
-          sudo cp -a "$(sudo podman image mount "$OS_KERNEL")/lib" work/os/
-          sudo env PSBOOT_BUILD=out/psboot-build \
-            IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest" \
-            SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
-            bash kernel/bundle.sh work/os/lib/modules out/platform work/os/lib/firmware out
+          bundle() { # <kernel image> <name> <tag>
+            sudo podman pull -q "$1"
+            sudo mkdir -p "work/$2"
+            sudo cp -a "$(sudo podman image mount "$1")/lib" "work/$2/"
+            sudo env PSBOOT_BUILD=out/psboot-build IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:$3" \
+              SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
+              bash kernel/bundle.sh "work/$2/lib/modules" "out/$2" "work/$2/lib/firmware" out
+          }
+          bundle "$PLAIN" platform latest
+          bundle "$OGC" platform-ogc latest-ogc
+          ls out/platform*
+          grep -H . out/platform*/release
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
       # psboot's docs/contracts.md, "Kernel bundle"; checked as an install checks it.
@@ -245,12 +266,15 @@ jobs:
               psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar psboot.tar
             # In psboot-ps5's package, so as public as it is.
             sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
-            # The platform kernel's bundle, which ps5-install kernel takes (latest by default).
-            (cd platform && sudo podman artifact add "$image-platform:$t" *)
+            # The platform kernels' bundles, which ps5-install kernel takes (latest by default).
+            for b in '' -ogc; do
+              (cd "platform$b" && sudo podman artifact add "$image-platform:$t$b" *)
+            done
             [ -z "$main" ] || continue
             sudo podman artifact push "$image:$t"
             sudo podman artifact push "$image:test-$t"
             sudo podman artifact push "$image-platform:$t"
+            sudo podman artifact push "$image-platform:$t-ogc"
           done
       - name: Stage-1 with a stub kexec
         run: sudo bash tests/stage1-test.sh out/initrd.img out/test/psboot-ps5
@@ -268,7 +292,7 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
           for t in "${GITHUB_SHA::12}" latest; do
-            for a in "$image:$t" "$image:test-$t" "$image-platform:$t"; do
+            for a in "$image:$t" "$image:test-$t" "$image-platform:$t" "$image-platform:$t-ogc"; do
               sudo podman artifact push "$a"
             done
           done
