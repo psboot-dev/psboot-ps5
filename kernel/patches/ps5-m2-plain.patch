@@ -1,0 +1,185 @@
+nvme: a PS5's M.2 SSD as a plain disk, where the drive asks for it
+
+PS5 OS keeps the first 32 MiB of its M.2 SSD and the last sectors, so
+ps5-linux-patches read the GPT at LBA 65536 instead of 0. Only this
+kernel finds that GPT: every other partitioner, a distribution's
+installer among them, looks at the start and the end of the disk and
+sees none, or writes over PS5 OS's areas.
+
+A GPT header after those 32 MiB that says it is at LBA 1 now asks for a
+disk that starts there and ends before PS5 OS's last sectors: the driver
+adds the start to each command and takes both off the capacity, and the
+partition table is read where any disk has it. One that says it is at
+LBA 65537, as every install so far wrote it, is read as before, on the
+whole disk; so is a drive without one. Only sectors of 512 bytes.
+
+A kernel without this patch finds no partitions on a drive of the new
+form.
+
+diff --git a/block/partitions/efi.c b/block/partitions/efi.c
+index 5ffe7fefe..995ae190c 100644
+--- a/block/partitions/efi.c
++++ b/block/partitions/efi.c
+@@ -93,6 +93,14 @@
+ #define PS5_M2_PART44_LBA_OFFSET 34224
+ #define PS5_M2_MBR_LBA 65536
+ 
++#ifdef CONFIG_X86_PS5
++/* A PS5's M.2 SSD whose GPT is after PS5 OS's first sectors, which the NVMe driver has not taken off it. */
++static bool ps5_m2(struct gendisk *disk)
++{
++	return !strncmp(disk->disk_name, "nvme", 4) && !disk->ps5_plain;
++}
++#endif
++
+ /* This allows a kernel command line option 'gpt' to override
+  * the test for invalid PMBR.  Not __initdata because reloading
+  * the partition tables happens after init too.
+@@ -137,7 +145,7 @@ efi_crc32(const void *buf, unsigned long len)
+ static u64 last_lba(struct gendisk *disk)
+ {
+ #ifdef CONFIG_X86_PS5
+-	if (strncmp(disk->disk_name, "nvme", 4) == 0) {
++	if (ps5_m2(disk)) {
+ 		return div_u64(bdev_nr_bytes(disk->part0),
+ 			       queue_logical_block_size(disk->queue)) - 1ULL - PS5_M2_PART44_LBA_OFFSET;
+ 	} else
+@@ -615,7 +623,7 @@ static int find_valid_gpt(struct parsed_partitions *state, gpt_header **gpt,
+ 			goto fail;
+ 
+ #ifdef CONFIG_X86_PS5
+-		if (strncmp(state->disk->disk_name, "nvme", 4) == 0) {
++		if (ps5_m2(state->disk)) {
+ 			read_lba(state, PS5_M2_MBR_LBA, (u8 *)legacymbr, sizeof(*legacymbr));
+ 		} else
+ #endif
+@@ -632,7 +640,7 @@ static int find_valid_gpt(struct parsed_partitions *state, gpt_header **gpt,
+ 	}
+ 
+ #ifdef CONFIG_X86_PS5
+-	if (strncmp(state->disk->disk_name, "nvme", 4) == 0) {
++	if (ps5_m2(state->disk)) {
+ 		good_pgpt = is_gpt_valid(state, PS5_M2_MBR_LBA + GPT_PRIMARY_PARTITION_TABLE_LBA,
+ 					 &pgpt, &pptes);
+ 	} else
+diff --git a/drivers/nvme/host/core.c b/drivers/nvme/host/core.c
+index 7eb0f9fe6..4cdd6f088 100644
+--- a/drivers/nvme/host/core.c
++++ b/drivers/nvme/host/core.c
+@@ -2395,6 +2395,12 @@ static bool nvme_invalid_lba_sz(u64 nsze, signed int shift, sector_t *capacity)
+ 	return check_shl_overflow(nsze, shift, capacity);
+ }
+ 
++#ifdef CONFIG_X86_PS5
++/* What PS5 OS keeps of its M.2 SSD, in 512-byte sectors at the start and at the end. */
++#define PS5_M2_START	65536
++#define PS5_M2_END	34224
++#endif
++
+ static int nvme_update_ns_info_block(struct nvme_ns *ns,
+ 		struct nvme_ns_info *info)
+ {
+@@ -2510,6 +2516,10 @@ static int nvme_update_ns_info_block(struct nvme_ns *ns,
+ 		goto out;
+ 	}
+ 
++#ifdef CONFIG_X86_PS5
++	if (ns->head->ps5_start && capacity)
++		capacity -= PS5_M2_START + PS5_M2_END;
++#endif
+ 	set_capacity_and_notify(ns->disk, capacity);
+ 	set_disk_ro(ns->disk, nvme_ns_is_readonly(ns, info));
+ 	set_bit(NVME_NS_READY, &ns->flags);
+@@ -4253,6 +4263,43 @@ static void nvme_ns_add_to_ctrl_list(struct nvme_ns *ns)
+ 	list_add_rcu(&ns->list, &ns->ctrl->namespaces);
+ }
+ 
++#ifdef CONFIG_X86_PS5
++/*
++ * A GPT header after PS5 OS's first sectors that says it is at LBA 1 asks for a disk that starts there and ends
++ * before PS5 OS's last ones. One that says it is at LBA 65537 is efi.c's, and the disk stays whole.
++ */
++static void nvme_ps5_plain(struct nvme_ns *ns)
++{
++	struct nvme_command c = {
++		.rw.opcode	= nvme_cmd_read,
++		.rw.nsid	= cpu_to_le32(ns->head->ns_id),
++		.rw.slba	= cpu_to_le64(PS5_M2_START + 1),
++	};
++	sector_t capacity = get_capacity(ns->disk);
++	__le64 *gpt;
++
++	if (ns->head->ps5_start || ns->head->lba_shift != SECTOR_SHIFT || ns->head->ms ||
++	    capacity <= PS5_M2_START + PS5_M2_END)
++		return;
++	gpt = kzalloc(SECTOR_SIZE, GFP_KERNEL);
++	if (!gpt)
++		return;
++	/* "EFI PART", then its own LBA at byte 24. */
++	if (!nvme_submit_sync_cmd(ns->queue, &c, gpt, SECTOR_SIZE) &&
++	    !memcmp(gpt, "EFI PART", 8) && gpt[3] == cpu_to_le64(1)) {
++		ns->head->ps5_start = PS5_M2_START;
++		ns->disk->ps5_plain = true;
++		set_capacity(ns->disk, capacity - PS5_M2_START - PS5_M2_END);
++		if (ns->head->disk) {
++			ns->head->disk->ps5_plain = true;
++			set_capacity(ns->head->disk, get_capacity(ns->disk));
++		}
++		dev_info(ns->ctrl->device, "%s without PS5 OS's areas\n", ns->disk->disk_name);
++	}
++	kfree(gpt);
++}
++#endif
++
+ static void nvme_alloc_ns(struct nvme_ctrl *ctrl, struct nvme_ns_info *info)
+ {
+ 	struct queue_limits lim = { };
+@@ -4310,6 +4357,9 @@ static void nvme_alloc_ns(struct nvme_ctrl *ctrl, struct nvme_ns_info *info)
+ 
+ 	if (nvme_update_ns_info(ns, info))
+ 		goto out_unlink_ns;
++#ifdef CONFIG_X86_PS5
++	nvme_ps5_plain(ns);
++#endif
+ 
+ 	mutex_lock(&ctrl->namespaces_lock);
+ 	/*
+diff --git a/drivers/nvme/host/nvme.h b/drivers/nvme/host/nvme.h
+index a643c4723..67c6b7b35 100644
+--- a/drivers/nvme/host/nvme.h
++++ b/drivers/nvme/host/nvme.h
+@@ -546,6 +546,9 @@ struct nvme_ns_head {
+ 	struct nvme_subsystem	*subsys;
+ 	struct nvme_ns_ids	ids;
+ 	u8			lba_shift;
++#ifdef CONFIG_X86_PS5
++	sector_t		ps5_start;
++#endif
+ 	u16			ms;
+ 	u16			pi_size;
+ 	u8			pi_type;
+@@ -772,6 +775,9 @@ static inline int nvme_reset_subsystem(struct nvme_ctrl *ctrl)
+  */
+ static inline u64 nvme_sect_to_lba(struct nvme_ns_head *head, sector_t sector)
+ {
++#ifdef CONFIG_X86_PS5
++	sector += head->ps5_start;
++#endif
+ 	return sector >> (head->lba_shift - SECTOR_SHIFT);
+ }
+ 
+diff --git a/include/linux/blkdev.h b/include/linux/blkdev.h
+index 29ab86e62..e93f0e16a 100644
+--- a/include/linux/blkdev.h
++++ b/include/linux/blkdev.h
+@@ -142,6 +142,10 @@ struct blk_integrity {
+ #define BLK_OPEN_STRICT_SCAN	((__force blk_mode_t)(1 << 6))
+ 
+ struct gendisk {
++#ifdef CONFIG_X86_PS5
++	/* A PS5's M.2 SSD without PS5 OS's areas, its GPT where any disk has it. */
++	bool ps5_plain;
++#endif
+ 	/*
+ 	 * major/first_minor/minors should not be set by any new driver, the
+ 	 * block core will take care of allocating them automatically.
