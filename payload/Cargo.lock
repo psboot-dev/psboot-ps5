@@ -418,12 +418,12 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 
 [[package]]
 name = "psboot-bootc-layout"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 dependencies = [
  "psboot-formats",
 ]
@@ -431,7 +431,7 @@ dependencies = [
 [[package]]
 name = "psboot-clock"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 dependencies = [
  "rustls",
 ]
@@ -439,12 +439,12 @@ dependencies = [
 [[package]]
 name = "psboot-formats"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 
 [[package]]
 name = "psboot-images"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 dependencies = [
  "psboot-json",
  "sha2 0.11.3",
@@ -453,12 +453,12 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 
 [[package]]
 name = "psboot-logo"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 
 [[package]]
 name = "psboot-payload"
@@ -485,7 +485,7 @@ dependencies = [
 [[package]]
 name = "psboot-registry"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 dependencies = [
  "psboot-clock",
  "psboot-images",
@@ -499,7 +499,7 @@ dependencies = [
 [[package]]
 name = "psboot-test"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#0962007efe121a254f235ec43502c4f32fadfcf0"
+source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
 dependencies = [
  "png",
  "psboot-formats",
