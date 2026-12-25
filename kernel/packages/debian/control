@@ -1,0 +1,34 @@
+Source: @NAME@
+Section: kernel
+Priority: optional
+Maintainer: psboot-ps5 <psboot-ps5@users.noreply.github.com>
+Homepage: https://github.com/psboot-dev/psboot-ps5
+Rules-Requires-Root: no
+Build-Depends: debhelper-compat (= 13), bc, bison, cpio, dwarves, flex, gawk, kmod, libdw-dev, libelf-dev, libssl-dev,
+ python3, rsync, zstd
+Standards-Version: 4.7.0
+
+Package: linux-image-@KVER@
+Architecture: amd64
+Depends: kmod
+Recommends: linux-initramfs-tool
+Description: Linux @V@ for the PS5
+ The kernel and its modules, with ps5-linux-patches.
+
+Package: linux-headers-@KVER@
+Architecture: amd64
+Depends: ${gcc}, make, ${shlibs:Depends}
+Description: Headers of Linux @V@ for the PS5
+ To build modules for linux-image-@KVER@, by DKMS too.
+
+Package: linux-image-ps5@FLAVOUR@
+Architecture: amd64
+Depends: linux-image-@KVER@
+Description: Linux for the PS5 (metapackage)
+ Depends on the latest linux-image of it.
+
+Package: linux-headers-ps5@FLAVOUR@
+Architecture: amd64
+Depends: linux-headers-@KVER@
+Description: Headers of Linux for the PS5 (metapackage)
+ Depends on the latest linux-headers of it.

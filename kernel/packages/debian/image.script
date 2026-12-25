@@ -1,0 +1,12 @@
+#!/bin/sh
+# As Linux's scripts/package/builddeb.
+set -e
+export DEB_MAINT_PARAMS="$*" INITRD=Yes
+hookdirs=
+for dir in /etc/kernel /usr/share/kernel; do
+    [ ! -d "$dir/@SCRIPT@.d" ] || hookdirs="$hookdirs $dir/@SCRIPT@.d"
+done
+# shellcheck disable=SC2086 # none, one or two
+[ -z "$hookdirs" ] || run-parts --arg=@KVER@ --arg=/boot/vmlinuz-@KVER@ $hookdirs
+#DEBHELPER#
+exit 0

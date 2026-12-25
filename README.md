@@ -15,6 +15,7 @@ platform kernel below.
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
 | `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
 | `rootfs/` | the units and udev rules an OS image needs for stage-1, `psboot-ps5` and `ps5-install`, in `rootfs.tar` |
+| `kernel/packages/` | the platform kernels as packages of Debian, Ubuntu, Arch, Fedora and EL (Packages, below) |
 | `platform/` | what the platform kernel's bundle gives an OS: kernel arguments (`cmdline`) and files for `/run` |
 | `tests/` | CI's tests of the built images: stage-1 with a stub kexec, what the installer carries, and a stock image on the platform kernel's bundle |
 
@@ -142,6 +143,16 @@ The tags with `-ogc` (`latest-ogc`, `pr-N-ogc`) are the same bundle on the kerne
 PS5 patches into the release `kernel/ogc/ogc.rev` names, which a daily run moves to the one Bazzite's image has. It has
 what Bazzite's kernel adds, such as the HDMI VRR changes; both have the AMD color properties Bazzite's Game Mode does
 HDR with. A bundle is updated from the reference it came from, so a system stays on the kernel it chose.
+
+## Packages
+
+`kernel/packages/source.sh <out>` (`OGC=1` for Bazzite's kernel) makes source packages of the platform kernel for
+Debian 13, Ubuntu 24.04 and 26.04, Arch, Fedora and EL 10: the kernel, and headers to build modules with, by DKMS
+too. Each distribution compiles its own, and the kernel is named as that distribution's are, such as
+`7.3.3+deb13+9-ps5` or `7.3.3-9.ps5.fc45.x86_64`. The sources are kernel.org's tarball and one patch, and the build
+needs no network. CI (`packages.yml`) pushes them to the branch `obs`, from which `home:psboot:ps5` on the Open Build
+Service, made by `kernel/packages/obs/setup.sh`, builds them; with the secret `OBS_TOKEN` (`osc token --create
+--operation runservice`) CI tells it of new ones. The bundles do not come from them yet.
 
 ## The installer
 

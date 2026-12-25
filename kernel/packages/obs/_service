@@ -1,0 +1,11 @@
+<services>
+  <service name="obs_scm">
+    <param name="scm">git</param>
+    <param name="url">https://github.com/psboot-dev/psboot-ps5.git</param>
+    <param name="revision">obs</param>
+    <param name="extract">@PACKAGE@/*</param>
+    <param name="version">0</param>
+  </service>
+  <!-- kernel.org's tarball, by the .spec's Source0 -->
+  <service name="download_files"/>
+</services>
