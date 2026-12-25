@@ -2,6 +2,7 @@
 # partition types and UUIDs, for lsblk and bootc (the composefs backend's ESP).
 # The disk and its partitions both: each has its own properties. Before
 # 60-persistent-storage.rules, which makes the /dev/disk links from them.
+# Nothing for an SSD made plain, which libblkid reads.
 ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme[0-9]*n[0-9]*", \
   IMPORT{program}="/usr/bin/ps5-install udev %k"
 # A distribution's installer would take it for an empty disk.

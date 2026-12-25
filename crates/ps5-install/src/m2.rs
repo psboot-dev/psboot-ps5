@@ -1,6 +1,6 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
 use crate::{DEVICE_WAIT, keep_cmdline, own_kernel, set_root_arg, shipped_boot_files};
-use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL};
+use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL, Place};
 use ps5_platform::root::{M2_ESP, M2_ROOT, disk_of, is_m2};
 use ps5_platform::{boot_files, cmdline, fat_dir, is_ps5};
 use psboot_install::cancel_point;
@@ -20,8 +20,8 @@ use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
+/// The slots of the table init makes in the PS5's form; an ordinary disk's has 128.
 const ENTRIES: u32 = 32;
-const ENTRY_SECTORS: u64 = ENTRIES as u64 * 128 / 512;
 /// The ESP after the root: psboot's boot files, and the composefs backend's kernels and entries.
 const ESP_SECTORS: u64 = 2048 * 1024;
 /// The least room for the root.
@@ -64,10 +64,11 @@ pub fn disk_path() -> Res<String> {
 }
 
 /// Whether `name`, the M.2 SSD or a partition of it, is to be read-only: in a distribution's live image, by the
-/// kernel's command line, whose installer finds no GPT at LBA 1, takes the SSD for an empty one and erases it.
+/// kernel's command line, unless the SSD's GPT is in the plain form. The image's installer finds no other, takes the
+/// SSD for an empty one and erases it.
 pub fn kept_from_live(name: &str, cmdline: &str) -> bool {
     let disk = Path::new("/dev").join(disk_of(name));
-    let plain = || File::open(&disk).is_ok_and(|f| gpt::table_at(&f, 1, 512).is_some());
+    let plain = || File::open(&disk).is_ok_and(|f| Place::of(&f).is_plain());
     is_m2(name) && live(cmdline) && !plain()
 }
 
@@ -84,17 +85,21 @@ pub fn part(n: u32) -> Res<String> {
     Ok(part_path(&disk_path()?, n))
 }
 
-pub fn open_disk(write: bool) -> Res<(Dev, u64)> {
+/// The SSD and where its GPT is.
+pub fn open_disk(write: bool) -> Res<(Dev, Place)> {
     let path = disk_path()?;
     let d = open(&path, "is the M.2 SSD in?", write)?;
     if d.block && sysfs(&path, "queue/logical_block_size").as_deref() != Some("512") {
         return Err(format!("{path} does not have 512-byte sectors"));
     }
-    let sectors = d.size / 512;
-    if sectors < PS5_MBR_LBA + ROOT_MIN_SECTORS + PS5_TAIL + 2 {
+    if d.size / 512 < PS5_MBR_LBA + ROOT_MIN_SECTORS + PS5_TAIL + 2 {
         return Err(format!("{path} is too small"));
     }
-    Ok((d, sectors - 1 - PS5_TAIL))
+    let place = Place::of(&d.f);
+    if gpt::other_form(&d.f, place).is_some() {
+        return Err(format!("{path}'s partition table has another form from the next start on: restart first"));
+    }
+    Ok((d, place))
 }
 
 fn zeros(f: &File, off: u64, len: u64) -> Res<bool> {
@@ -118,26 +123,29 @@ pub fn guid() -> Res<String> {
 }
 
 /// Where init puts the root and the ESP after it: first, last LBA of the root, last of the ESP.
-pub fn layout(last_lba: u64) -> (u64, u64, u64) {
-    let first = PS5_MBR_LBA + 1 + ENTRY_SECTORS + 1;
-    let last = last_lba - ENTRY_SECTORS - 1;
-    let start = first.div_ceil(2048) * 2048;
-    let esp_end = (last + 1) / 2048 * 2048 - 1;
+pub fn layout(place: Place) -> (u64, u64, u64) {
+    let t = table(place, "");
+    let start = t.first_usable.div_ceil(2048) * 2048;
+    let esp_end = (t.last_usable + 1) / 2048 * 2048 - 1;
     (start, esp_end - ESP_SECTORS, esp_end)
 }
 
-/// The GPT the PS5 kernel reads, as m2_init lays it out: the protective MBR at LBA 65536, the header after it,
-/// 32 entries, the backup at last_lba.
-fn table(last_lba: u64, disk_guid: &str) -> Layout {
+/// The SSD's GPT: an ordinary disk's, or the one the PS5 kernel reads, as m2_init lays it out: 32 entries, and
+/// partitions right after them.
+fn table(place: Place, disk_guid: &str) -> Layout {
+    if place.is_plain() {
+        return Layout::new(512, 0, place.last, 128, disk_guid);
+    }
+    let sectors = ENTRIES as u64 * 128 / 512;
     Layout {
-        first_usable: PS5_MBR_LBA + 2 + ENTRY_SECTORS,
-        last_usable: last_lba - ENTRY_SECTORS - 1,
-        ..Layout::new(512, PS5_MBR_LBA, last_lba, ENTRIES, disk_guid)
+        first_usable: place.header() + 1 + sectors,
+        last_usable: place.last - sectors - 1,
+        ..Layout::new(512, place.mbr, place.last, ENTRIES, disk_guid)
     }
 }
 
-pub fn write_table(f: &File, last_lba: u64, parts: &[Entry], disk_guid: &str) -> io::Result<()> {
-    gpt::write(f, &table(last_lba, disk_guid), parts)
+pub fn write_table(f: &File, place: Place, parts: &[Entry], disk_guid: &str) -> io::Result<()> {
+    gpt::write(f, &table(place, disk_guid), parts)
 }
 
 fn entry(n: u32, kind: &str, uuid: String, first_lba: u64, last_lba: u64, name: &str) -> Entry {
@@ -146,34 +154,34 @@ fn entry(n: u32, kind: &str, uuid: String, first_lba: u64, last_lba: u64, name: 
 
 /// The table's root made to end where init ends it and the ESP put after it; what else the table says of the root
 /// and of the disk stays.
-pub fn add_esp(f: &File, last_lba: u64, esp_guid: String) -> Res {
+pub fn add_esp(f: &File, place: Place, esp_guid: String) -> Res {
     let (was, mut parts) =
-        gpt::read_layout(f, gpt::PS5_HEADER_LBA, 512).ok_or("the PS5 GPT does not pass its checks; not changing it")?;
-    let (_, end, esp_end) = layout(last_lba);
+        gpt::read_layout(f, place.header(), 512).ok_or("the PS5 GPT does not pass its checks; not changing it")?;
+    let (_, end, esp_end) = layout(place);
     parts.retain(|p| p.n == 1);
     parts.first_mut().ok_or("the PS5 GPT has no partition 1")?.last_lba = end;
     parts.push(entry(2, gpt::ESP, esp_guid, end + 1, esp_end, M2_ESP));
-    write_table(f, last_lba, &parts, &was.disk_guid).map_err(|e| e.to_string())
+    write_table(f, place, &parts, &was.disk_guid).map_err(|e| e.to_string())
 }
 
-/// The SSD opened as init opens it, refused as init refuses it before it writes: (it, its last LBA).
-fn init_ready(write: bool) -> Res<(Dev, u64)> {
+/// The SSD opened as init opens it, refused as init refuses it before it writes.
+fn init_ready(write: bool) -> Res<(Dev, Place)> {
     let path = disk_path()?;
-    let (d, last_lba) = open_disk(write)?;
+    let (d, place) = open_disk(write)?;
     // Never formatted by PS5 OS: it would ask to, erasing this.
-    if zeros(&d.f, 0, PS5_MBR_LBA * 512)? && zeros(&d.f, (last_lba + 1) * 512, PS5_TAIL * 512)? {
+    if !place.is_plain() && zeros(&d.f, 0, PS5_MBR_LBA * 512)? && zeros(&d.f, (place.last + 1) * 512, PS5_TAIL * 512)? {
         return Err(format!("{path} looks blank. Format it in PS5 OS first: Settings > Storage > M.2 SSD Storage."));
     }
-    Ok((d, last_lba))
+    Ok((d, place))
 }
 
 /// Whether a GPT on the disk has the root init makes as its partition 1. Read from the disk, not from the kernel's
-/// partitions, which may not be there yet: an ordinary GPT (a test's disk) and the PS5 kernel's, each with its
-/// backup. An error when that cannot be told: the disk is not read, a table on it fails its checks, or the PS5
-/// kernel's holds partitions init did not make (another tool's Linux).
-fn root_in(f: &File, sectors: u64) -> Res<bool> {
+/// partitions, which may not be there yet: an ordinary GPT and the one at `place`, each with its backup. An error
+/// when that cannot be told: the disk is not read, a table on it fails its checks, or the one at `place` holds
+/// partitions init did not make (another tool's Linux, a distribution's own installer's).
+fn root_in(f: &File, sectors: u64, place: Place) -> Res<bool> {
     let (mut failed, mut others) = (false, false);
-    let ps5 = [gpt::PS5_HEADER_LBA, sectors.saturating_sub(1 + PS5_TAIL)];
+    let ps5 = [place.header(), place.last];
     for lba in [1, sectors.saturating_sub(1), ps5[0], ps5[1]] {
         if lba == 0 || lba >= sectors {
             continue;
@@ -202,7 +210,7 @@ fn root_in(f: &File, sectors: u64) -> Res<bool> {
 fn has_root(path: &str) -> Res<bool> {
     let size = File::open(path).and_then(|mut f| Ok((f.seek(SeekFrom::End(0))?, f)));
     let (size, f) = size.map_err(|e| format!("{path}: {e}"))?;
-    root_in(&f, size / 512).map_err(|e| format!("{path}: {e}"))
+    root_in(&f, size / 512, Place::of(&f)).map_err(|e| format!("{path}: {e}"))
 }
 
 pub fn init(yes: bool) -> Res {
@@ -222,8 +230,8 @@ pub fn init_empty() -> Res {
 }
 
 /// The partitions init makes: the root, unless a person makes it, and the ESP.
-pub fn parts(last_lba: u64, root: bool) -> Res<Vec<Entry>> {
-    let (start, end, esp_end) = layout(last_lba);
+pub fn parts(place: Place, root: bool) -> Res<Vec<Entry>> {
+    let (start, end, esp_end) = layout(place);
     let mut v = vec![entry(2, gpt::ESP, guid()?, end + 1, esp_end, M2_ESP)];
     if root {
         v.insert(0, entry(1, gpt::ROOT_X86_64, guid()?, start, end, M2_ROOT));
@@ -235,11 +243,11 @@ pub fn parts(last_lba: u64, root: bool) -> Res<Vec<Entry>> {
 /// writes the table; without the `root`, only the ESP is made.
 fn init_as(yes: bool, first: bool, root: bool) -> Res {
     let path = disk_path()?;
-    let (d, last_lba) = init_ready(true)?;
-    if first && root_in(&d.f, d.size / 512).map_err(|e| format!("{path}: {e}"))? {
+    let (d, place) = init_ready(true)?;
+    if first && root_in(&d.f, d.size / 512, place).map_err(|e| format!("{path}: {e}"))? {
         return Err(format!("{path} has a Linux partition now; not erasing it"));
     }
-    let (start, end, esp_end) = layout(last_lba);
+    let (start, end, esp_end) = layout(place);
     let model = sysfs(&path, "device/model").map(|m| format!(" ({m})")).unwrap_or_default();
     log(&format!("{path}{model} {} GiB", d.size >> 30));
     if root {
@@ -247,13 +255,13 @@ fn init_as(yes: bool, first: bool, root: bool) -> Res {
     }
     log(&format!("partition 2: LBA {}..{esp_end} ({} GiB), the ESP, named {M2_ESP}", end + 1, ESP_SECTORS >> 21));
     confirm(yes, &format!("This erases what PS5 OS stored on {path} (games, apps) and Linux on it, if any."))?;
-    let mut parts = parts(last_lba, root)?;
+    let mut parts = parts(place, root)?;
     // Without the ESP, as older versions made it: PSBOOT_INSTALL_ESP=0 (the migration test).
     if root && hook("ESP").is_some_and(|e| e == "0") {
         parts.truncate(1);
         parts[0].last_lba = esp_end;
     }
-    write_table(&d.f, last_lba, &parts, &guid()?).map_err(|e| format!("{path}: {e}"))?;
+    write_table(&d.f, place, &parts, &guid()?).map_err(|e| format!("{path}: {e}"))?;
     if d.block {
         drop(d);
         let rr = File::open(&path).map(|f| unsafe { libc::ioctl(f.as_raw_fd(), BLKRRPART) });
@@ -489,8 +497,9 @@ mod tests {
         let img = std::env::temp_dir().join(format!("ps5-m2-table-{}.img", std::process::id()));
         let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
         f.set_len(8 << 30).unwrap();
-        let last = (8 << 30) / 512 - 1 - PS5_TAIL;
-        let (start, end, esp_end) = layout(last);
+        let place = Place::whole((8 << 30) / 512);
+        let last = place.last;
+        let (start, end, esp_end) = layout(place);
         assert_eq!((last, start, end, esp_end), (16742991, 67584, 14645247, 16742399));
         let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
         let read = |lba: u64, n: u64| {
@@ -506,13 +515,13 @@ mod tests {
 
         // init without the ESP, as older versions made it, then migrate's edit: as init makes it now.
         let alone = entry(1, gpt::ROOT_X86_64, g(1), start, esp_end, M2_ROOT);
-        write_table(&f, last, std::slice::from_ref(&alone), &g(0)).unwrap();
+        write_table(&f, place, std::slice::from_ref(&alone), &g(0)).unwrap();
         assert_eq!(crcs(), [0xd6a2bdde, 0xde913abe, 0xde913abe, 0x44405dda]);
-        add_esp(&f, last, g(2)).unwrap();
+        add_esp(&f, place, g(2)).unwrap();
         assert_eq!(crcs(), both);
         let root = Entry { last_lba: end, ..alone.clone() };
         let parts = [root.clone(), entry(2, gpt::ESP, g(2), end + 1, esp_end, M2_ESP)];
-        write_table(&f, last, &parts, &g(0)).unwrap();
+        write_table(&f, place, &parts, &g(0)).unwrap();
         assert_eq!(crcs(), both);
         // What the PS5 plugin and the kernel take: both copies, checked.
         assert_eq!(gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).as_deref(), Some(&parts[..]));
@@ -527,15 +536,15 @@ mod tests {
 
         // The root's attributes and GUID stay when the ESP is added.
         let marked = Entry { attrs: 1 << 63 | 1 << 2, ..alone };
-        write_table(&f, last, std::slice::from_ref(&marked), &g(0)).unwrap();
-        add_esp(&f, last, g(2)).unwrap();
+        write_table(&f, place, std::slice::from_ref(&marked), &g(0)).unwrap();
+        add_esp(&f, place, g(2)).unwrap();
         let now = gpt::read_at(&f, gpt::PS5_HEADER_LBA, 512).unwrap();
         assert_eq!(now, [Entry { last_lba: end, ..marked }, parts[1].clone()]);
 
         // A table that fails its checks is not written again.
         f.write_all_at(b"X", (PS5_MBR_LBA + 2) * 512 + 56).unwrap();
         let broken = (crcs(), read(PS5_MBR_LBA, 1));
-        assert!(add_esp(&f, last, g(3)).unwrap_err().contains("checks"));
+        assert!(add_esp(&f, place, g(3)).unwrap_err().contains("checks"));
         assert!((crcs(), read(PS5_MBR_LBA, 1)) == broken);
         let _ = fs::remove_file(&img);
     }
@@ -548,26 +557,37 @@ mod tests {
         let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
         f.set_len(8 << 30).unwrap();
         let sectors = (8 << 30) / 512;
-        let last = sectors - 1 - PS5_TAIL;
-        let (start, end, _) = layout(last);
+        let place = Place::whole(sectors);
+        let last = place.last;
+        let (start, end, _) = layout(place);
         let g = |n: u8| format!("01234567-89ab-4def-8123-4567890000{n:02x}");
         let named = |name: &str| [entry(1, gpt::ROOT_X86_64, g(1), start, end, name)];
-        assert_eq!(root_in(&f, sectors), Ok(false), "no table");
-        write_table(&f, last, &[], &g(0)).unwrap();
-        assert_eq!(root_in(&f, sectors), Ok(false), "an empty table");
-        write_table(&f, last, &named("other"), &g(0)).unwrap();
-        let refused = root_in(&f, sectors).unwrap_err();
+        assert_eq!(root_in(&f, sectors, Place::of(&f)), Ok(false), "no table");
+        write_table(&f, place, &[], &g(0)).unwrap();
+        assert_eq!(root_in(&f, sectors, Place::of(&f)), Ok(false), "an empty table");
+        write_table(&f, place, &named("other"), &g(0)).unwrap();
+        let refused = root_in(&f, sectors, Place::of(&f)).unwrap_err();
         assert!(refused.contains("not the ones ps5-install init makes") && refused.ends_with("sudo ps5-install init"));
-        write_table(&f, last, &named(M2_ROOT), &g(0)).unwrap();
-        assert_eq!(root_in(&f, sectors), Ok(true));
+        write_table(&f, place, &named(M2_ROOT), &g(0)).unwrap();
+        assert_eq!(root_in(&f, sectors, Place::of(&f)), Ok(true));
         let unread = File::options().write(true).open(&img).unwrap();
-        assert!(root_in(&unread, sectors).unwrap_err().starts_with("read: "));
+        assert!(root_in(&unread, sectors, place).unwrap_err().starts_with("read: "));
         // The primary gone: the backup says it still.
         f.write_all_at(&[0; 512], (PS5_MBR_LBA + 1) * 512).unwrap();
-        assert_eq!(root_in(&f, sectors), Ok(true));
+        assert_eq!(root_in(&f, sectors, Place::of(&f)), Ok(true));
         // The backup's entries changed under its CRC32: no table says there is a root, and none that there is not.
-        f.write_all_at(b"X", (last - ENTRY_SECTORS) * 512 + 56).unwrap();
-        assert!(root_in(&f, sectors).unwrap_err().contains("does not pass its checks"));
+        f.write_all_at(b"X", (last - 8) * 512 + 56).unwrap();
+        assert!(root_in(&f, sectors, Place::of(&f)).unwrap_err().contains("does not pass its checks"));
+
+        // An ordinary disk's table, a distribution's installer's or init's on one.
+        f.set_len(0).unwrap();
+        f.set_len(8 << 30).unwrap();
+        let place = Place::plain(sectors);
+        write_table(&f, place, &named("root"), &g(0)).unwrap();
+        assert_eq!(Place::of(&f), place);
+        assert!(root_in(&f, sectors, place).unwrap_err().contains("not the ones ps5-install init makes"));
+        write_table(&f, place, &parts(place, true).unwrap(), &g(0)).unwrap();
+        assert_eq!(root_in(&f, sectors, place), Ok(true));
         let _ = fs::remove_file(&img);
     }
 }

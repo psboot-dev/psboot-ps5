@@ -169,21 +169,22 @@ fn targets(drives: &[Drive]) -> Vec<Target> {
     drives.iter().filter_map(target).collect()
 }
 
-/// The M.2 SSD `d` for a person to divide: the Linux partitions of its PS5 table, whose ESP has the boot files; one
+/// The M.2 SSD `d` for a person to divide: the Linux partitions of its table, whose ESP has the boot files; one
 /// that has none yet is erased first. None with another table on it.
 fn by_hand(d: &Drive, dev: &Path) -> Option<ByHand> {
     let f = fs::File::open(dev).ok().filter(|_| ps5_platform::root::is_m2(&d.name))?;
-    if gpt::table_at(&f, 1, 512).is_some() {
+    let place = gpt::Place::of(&f);
+    if !place.is_plain() && gpt::table_at(&f, 1, 512).is_some() {
         return None;
     }
     let (drive, size) = (settings::DRIVE, settings::DRIVE_SIZE);
     let settings = format!("{}={PART}\n{drive}={}\n{size}={}\n", settings::TARGET, d.name, d.size);
     let hand = ByHand { settings, label: M2_ROOT, ..ByHand::default() };
-    let Some((l, all)) = gpt::read_layout(&f, gpt::PS5_HEADER_LBA, 512) else {
+    let Some((l, all)) = gpt::read_layout(&f, place.header(), 512) else {
         let erases = "What PS5 OS keeps on it (games, apps) is lost. Then you divide it, and one partition of 1 GB is \
                       made for the boot files.";
         // One that fails its checks may have Linux on it.
-        return gpt::table_at(&f, gpt::PS5_HEADER_LBA, 512)
+        return gpt::table_at(&f, place.header(), 512)
             .is_none()
             .then(|| ByHand { erases: Some(erases.into()), ..hand });
     };

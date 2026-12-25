@@ -1,6 +1,6 @@
 //! ps5-install: the M.2 SSD's partitions and an install onto them, and stage-1's installer (`auto`).
 use ps5_install::platform::PS5;
-use ps5_install::{m2, switch};
+use ps5_install::{m2, plain, switch};
 use ps5_platform::gpt::ps5_table;
 use ps5_platform::root::M2_ROOT;
 use psboot_install::{
@@ -14,6 +14,8 @@ Installs a Linux image (bootc) on the PS5's M.2 SSD. Run it on a PS5 started fro
 
 Usage:
   ps5-install init               partition the SSD, erasing it
+  ps5-install plain [--undo]     make the SSD a disk like any other to the kernel, for other systems' own installers;
+                                 what is on it stays
   ps5-install partitioner        download the partitioning tool into RAM
   ps5-install partition DRIVE [--erase] [-- PROGRAM ARGS...]
                                  run it, or PROGRAM, on the SSD's free space and Linux partitions (PSBOOT_DISKS:
@@ -66,6 +68,7 @@ impl Program for Ps5Install {
             ("--backend", true),
             ("--disk", true),
             ("--erase", false),
+            ("--undo", false),
         ]
     }
 
@@ -99,6 +102,7 @@ impl Program for Ps5Install {
                 Ok(())
             }
             ["init"] => as_root().and_then(|()| m2::init(a.yes)),
+            ["plain"] => as_root().and_then(|()| plain::command(a.switch("--undo"), a.yes)),
             ["partitioner"] => as_root().and_then(|()| get_partitioner()),
             ["partition", drive, program @ ..] => {
                 as_root().and_then(|()| ps5_install::partition(drive, a.switch("--erase"), program))

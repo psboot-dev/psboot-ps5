@@ -5,7 +5,7 @@
 mod ssd;
 
 use ps5_install::m2;
-use ps5_platform::gpt::{Entry, PS5_TAIL};
+use ps5_platform::gpt::{Entry, Place};
 use psboot_test::standin::*;
 use ssd::Ssd;
 use std::fs::{self, File};
@@ -64,13 +64,13 @@ fn method_on_a_divided_ssd() {
     let reg = Registry::start(psboot_test::standin::runtime(&w, "rt", script, &[], &[BIN], None), None);
     sized(&w.p("ssd.img"), 8 << 30);
     let ssd = &Ssd::new(&w, "ssd.img").0;
-    let last = (8 << 30) / 512 - 1 - PS5_TAIL;
+    let place = Place::whole((8 << 30) / 512);
     let f = File::options().read(true).write(true).open(&ssd.0).unwrap();
     let disk_guid = m2::guid().unwrap();
-    let mut table = m2::parts(last, true).unwrap();
+    let mut table = m2::parts(place, true).unwrap();
     let end = table[0].last_lba;
     table[0].last_lba -= 2 << 20;
-    m2::write_table(&f, last, &table, &disk_guid).unwrap();
+    m2::write_table(&f, place, &table, &disk_guid).unwrap();
     let runtime = format!("ghcr.io/test/runtime@{}", reg.with(|s| sha256(&s.manifest())));
     let env = [
         ("PSBOOT_REGISTRY", reg.url.as_str()),
@@ -95,7 +95,7 @@ fn method_on_a_divided_ssd() {
         ..table[0].clone()
     };
     table.push(Entry { uuid: m2::guid().unwrap(), ..third });
-    m2::write_table(&f, last, &table, &disk_guid).unwrap();
+    m2::write_table(&f, place, &table, &disk_guid).unwrap();
     let out = convert();
     assert!(out.contains("partitions are not as ps5-install init makes them") && !out.contains("args: "), "{out}");
 }

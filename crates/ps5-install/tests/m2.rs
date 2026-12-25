@@ -8,7 +8,7 @@ mod ssd;
 
 use ps5_install::m2;
 use ps5_platform::DEFAULT_CMDLINE;
-use ps5_platform::gpt::{self, Entry, PS5_HEADER_LBA, PS5_MBR_LBA, PS5_TAIL, crc32, le};
+use ps5_platform::gpt::{self, Entry, PS5_HEADER_LBA, PS5_MBR_LBA, PS5_TAIL, Place, crc32, le};
 use psboot_test::standin::*;
 use ssd::Ssd;
 use std::fs::{self, File};
@@ -339,7 +339,7 @@ fn m2_erased_by_auto() {
 
 fn write_ssd_table(img: &Path, table: &[Entry]) {
     let f = File::options().read(true).write(true).open(img).unwrap();
-    m2::write_table(&f, SSD / 512 - 1 - PS5_TAIL, table, &m2::guid().unwrap()).unwrap();
+    m2::write_table(&f, Place::whole(SSD / 512), table, &m2::guid().unwrap()).unwrap();
 }
 
 /// The size of the SSD's image.
@@ -376,7 +376,7 @@ fn partition_erases() {
     f.read_exact_at(&mut t, SSD - tail.len() as u64).unwrap();
     assert!(h == head && t == tail, "PS5 OS's sectors kept");
 
-    let table = m2::parts(SSD / 512 - 1 - PS5_TAIL, true).unwrap();
+    let table = m2::parts(Place::whole(SSD / 512), true).unwrap();
     write_ssd_table(&ssd, &table);
     let (ok, out) = erase(&path);
     assert!(!ok && out.contains("has a Linux partition now; not erasing it"), "{out}");
@@ -406,7 +406,7 @@ fn a_chosen_partition() {
         last_lba: first_lba + (1 << 20) - 1,
         attrs: 0,
     };
-    let mut table = m2::parts(SSD / 512 - 1 - PS5_TAIL, false).unwrap();
+    let mut table = m2::parts(Place::whole(SSD / 512), false).unwrap();
     table.extend([root(3, 1 << 20, "first"), root(4, 4 << 20, "second")]);
     write_ssd_table(&p("ssd.img"), &table);
     let (ssd, other) = (Ssd::new(&w, "ssd.img"), Loop::new(&w, "other.img"));

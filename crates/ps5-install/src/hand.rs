@@ -1,7 +1,7 @@
 //! The M.2 SSD divided by a person (psboot_install::partition), and the system on the partitions they chose
-//! (psboot_install::Chosen): its GPT is where the PS5 kernel reads it, and its ESP is the one init makes.
+//! (psboot_install::Chosen): its GPT is where the kernel reads it, and its ESP is the one init makes.
 use crate::m2::{self, disk_path, esp_files};
-use ps5_platform::gpt::{self, Entry, Layout, PS5_HEADER_LBA};
+use ps5_platform::gpt::{self, Entry, Layout, Place};
 use ps5_platform::root::M2_ROOT;
 use psboot_blk::free::MARK;
 use psboot_blk::root::part_path;
@@ -15,11 +15,11 @@ static M2_DRIVE: M2Drive = M2Drive;
 
 impl Divided for M2Drive {
     fn read(&self, f: &File, sector: u64) -> Res<(Layout, Vec<Entry>)> {
-        // One where UEFI has it is the one the PS5 kernel reads there.
-        if gpt::table_at(f, 1, sector).is_some() {
+        let place = Place::of(f);
+        if !place.is_plain() && gpt::table_at(f, 1, sector).is_some() {
             return Err("its partition table is not the PS5's".into());
         }
-        gpt::read_layout(f, PS5_HEADER_LBA, sector).ok_or_else(|| "it has no PS5 GPT that passes its checks".into())
+        gpt::read_layout(f, place.header(), sector).ok_or_else(|| "it has no PS5 GPT that passes its checks".into())
     }
 
     fn write(&self, f: &File, sector: u64, was: &[Entry], now: &[Entry]) -> Res {
@@ -85,7 +85,6 @@ pub fn command(drive: &str, erase: bool, program: &[&str]) -> Res {
 mod tests {
     use super::*;
     use crate::m2::{layout, write_table};
-    use ps5_platform::gpt::PS5_TAIL;
 
     #[test]
     fn the_table_of_a_divided_ssd() {
@@ -93,10 +92,10 @@ mod tests {
         let f = File::options().read(true).write(true).create(true).truncate(true).open(&img).unwrap();
         f.set_len(8 << 30).unwrap();
         assert!(M2_DRIVE.read(&f, 512).is_err());
-        let last = (8 << 30) / 512 - 1 - PS5_TAIL;
-        let (start, end, _) = layout(last);
-        let was = m2::parts(last, false).unwrap();
-        write_table(&f, last, &was, &m2::guid().unwrap()).unwrap();
+        let place = Place::whole((8 << 30) / 512);
+        let (start, end, _) = layout(place);
+        let was = m2::parts(place, false).unwrap();
+        write_table(&f, place, &was, &m2::guid().unwrap()).unwrap();
         assert_eq!(M2_DRIVE.esp("/dev/nvme0n1", &was, Some("/dev/sda1")).as_deref(), Some("/dev/nvme0n1p2"));
         let root = Entry {
             n: 1,
