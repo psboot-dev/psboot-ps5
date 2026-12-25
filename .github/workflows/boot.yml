@@ -199,8 +199,9 @@ jobs:
             sudo podman pull -q "$1"
             sudo mkdir -p "work/$2"
             sudo cp -a "$(sudo podman image mount "$1")/lib" "work/$2/"
-            sudo env PSBOOT_BUILD=out/psboot-build IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:$3" \
-              SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
+            sudo env PSBOOT_BUILD=out/psboot-build \
+              PSBOOT_BUNDLE_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:$3" \
+              PSBOOT_BUNDLE_SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
               bash kernel/bundle.sh "work/$2/lib/modules" "out/$2" "work/$2/lib/firmware" out
           }
           bundle "$PLAIN" platform latest
