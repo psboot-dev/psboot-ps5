@@ -496,7 +496,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1376,7 +1376,7 @@ dependencies = [
 [[package]]
 name = "psboot"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
  "psboot-blk",
@@ -1402,12 +1402,12 @@ dependencies = [
 [[package]]
 name = "psboot-blk"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-bootc-layout"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
  "psboot-core",
@@ -1419,12 +1419,12 @@ dependencies = [
 [[package]]
 name = "psboot-bootcfg"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-bt"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
 ]
@@ -1432,12 +1432,12 @@ dependencies = [
 [[package]]
 name = "psboot-chain"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-clock"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "rustls",
 ]
@@ -1445,7 +1445,7 @@ dependencies = [
 [[package]]
 name = "psboot-core"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "flate2",
  "libc",
@@ -1461,7 +1461,7 @@ dependencies = [
 [[package]]
 name = "psboot-dm"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "aes",
  "argon2",
@@ -1479,7 +1479,7 @@ dependencies = [
 [[package]]
 name = "psboot-efi"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "fatfs",
  "libc",
@@ -1491,12 +1491,12 @@ dependencies = [
 [[package]]
 name = "psboot-formats"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-images"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "psboot-json",
  "sha2",
@@ -1505,7 +1505,7 @@ dependencies = [
 [[package]]
 name = "psboot-install"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
  "psboot-blk",
@@ -1529,17 +1529,17 @@ dependencies = [
 [[package]]
 name = "psboot-json"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-logo"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-net"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
 ]
@@ -1547,7 +1547,7 @@ dependencies = [
 [[package]]
 name = "psboot-plugin"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "psboot-json",
  "rustix",
@@ -1571,7 +1571,7 @@ dependencies = [
 [[package]]
 name = "psboot-psb"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
  "psboot-core",
@@ -1583,7 +1583,7 @@ dependencies = [
 [[package]]
 name = "psboot-registry"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "psboot-clock",
  "psboot-images",
@@ -1597,7 +1597,7 @@ dependencies = [
 [[package]]
 name = "psboot-rt"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
  "psboot-chain",
@@ -1606,12 +1606,12 @@ dependencies = [
 [[package]]
 name = "psboot-selinux"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 
 [[package]]
 name = "psboot-sig"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "libc",
  "psboot-formats",
@@ -1622,7 +1622,7 @@ dependencies = [
 [[package]]
 name = "psboot-squashfs"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "miniz_oxide 0.9.1",
  "ruzstd",
@@ -1631,7 +1631,7 @@ dependencies = [
 [[package]]
 name = "psboot-test"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "png",
  "psboot-formats",
@@ -1642,7 +1642,7 @@ dependencies = [
 [[package]]
 name = "psboot-ui"
 version = "0.1.2"
-source = "git+https://github.com/psboot-dev/psboot#d910fb4f1ee3c7a609af588babb0259cb304ede1"
+source = "git+https://github.com/psboot-dev/psboot#456fca214eff7feb213ae5a46829a3029e34513d"
 dependencies = [
  "drm",
  "fontdue",
@@ -1709,7 +1709,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1883,7 +1883,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1941,7 +1941,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2436,7 +2436,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
