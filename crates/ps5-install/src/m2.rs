@@ -1,7 +1,7 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
-use crate::{DEVICE_WAIT, keep_cmdline, set_root_arg, shipped_boot_files};
+use crate::{DEVICE_WAIT, keep_cmdline, own_kernel, set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL};
-use ps5_platform::root::{M2_ESP, M2_ROOT};
+use ps5_platform::root::{M2_ESP, M2_ROOT, disk_of, is_m2};
 use ps5_platform::{boot_files, cmdline, fat_dir, is_ps5};
 use psboot_install::cancel_point;
 use psboot_install::udev_props as props;
@@ -61,6 +61,23 @@ pub fn disk_path() -> Res<String> {
         None if is_ps5() => Ok(PS5_DISK.into()),
         None => Err("this is not a PS5: name the disk with --disk".into()),
     }
+}
+
+/// Whether `name`, the M.2 SSD or a partition of it, is to be read-only: in a distribution's live image, by the
+/// kernel's command line, whose installer finds no GPT at LBA 1, takes the SSD for an empty one and erases it.
+pub fn kept_from_live(name: &str, cmdline: &str) -> bool {
+    let disk = Path::new("/dev").join(disk_of(name));
+    let plain = || File::open(&disk).is_ok_and(|f| gpt::table_at(&f, 1, 512).is_some());
+    is_m2(name) && live(cmdline) && !plain()
+}
+
+/// Fedora's and Anaconda's own, Ubuntu's and Debian's, Arch's.
+fn live(cmdline: &str) -> bool {
+    let is = |a: &str| {
+        matches!(a, "rd.live.image" | "boot=casper" | "boot=live")
+            || ["root=live:", "inst.stage2=", "archisobasedir="].iter().any(|k| a.starts_with(k))
+    };
+    cmdline.split_ascii_whitespace().any(is)
 }
 
 pub fn part(n: u32) -> Res<String> {
@@ -307,7 +324,9 @@ pub fn esp_files(esp: &str, tree: &Path, label: Option<&str>) -> Res {
         match label {
             Some(l) => set_root_arg(m, l).map(drop),
             None => keep_cmdline(m),
-        }
+        }?;
+        own_kernel(m);
+        Ok(())
     })
 }
 
@@ -446,6 +465,22 @@ impl Target for M2 {
 mod tests {
     use super::*;
     use ps5_platform::gpt::crc32;
+
+    #[test]
+    fn a_live_image_does_not_write_to_the_ssd() {
+        for line in [
+            "root=live:CDLABEL=Fedora-WS-Live-45 rd.live.image quiet",
+            "boot=casper iso-scan/filename=/isos/ubuntu.iso ---",
+            "boot=live components findiso=/isos/debian.iso",
+            "archisobasedir=arch img_dev=UUID=1 img_loop=/isos/arch.iso",
+            "inst.stage2=hd:LABEL=AlmaLinux-10-3-x86_64-dvd",
+        ] {
+            assert!(live(line), "{line}");
+        }
+        assert!(!live("root=UUID=1 ro rootflags=subvol=root boot=UUID=2 rhgb quiet"));
+        let line = "rd.live.image";
+        assert!(kept_from_live("nvme9n9p1", line) && !kept_from_live("sda", line));
+    }
 
     /// The headers and entries are, byte for byte, what the writer before psboot's made of the same partitions
     /// and GUIDs (their CRC32s, taken from it); its protective MBR had zeros for the partition's CHS.

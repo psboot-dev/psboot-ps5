@@ -4,3 +4,5 @@
 # 60-persistent-storage.rules, which makes the /dev/disk links from them.
 ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme[0-9]*n[0-9]*", \
   IMPORT{program}="/usr/bin/ps5-install udev %k"
+# A distribution's installer would take it for an empty disk.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{PS5_M2_READ_ONLY}=="1", RUN+="/usr/sbin/blockdev --setro $devnode"

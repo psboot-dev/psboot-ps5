@@ -34,6 +34,8 @@ check='
     ps5-install --help | head -1
     export PSBOOT_INSTALL_KERNEL="$BUNDLE"
     ps5-install install "$LOOKUP" --dry-run
+    # The kernel for installer images, as main signed it.
+    mkdir /tmp/psboot && env -u PSBOOT_INSTALL_KERNEL ps5-install kernel --to /tmp/psboot && [ -s /tmp/psboot/kernel/vmlinuz ]
     # The installer itself, as far as a container goes: its settings,
     # ghcr.io and its log on port 8085.
     printf "image=%s\\ntarget=m2\\ndryrun=1\\n" "$LOOKUP" > /ps5-install.conf

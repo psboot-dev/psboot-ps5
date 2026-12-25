@@ -115,6 +115,13 @@ bundle ([Another kernel](https://github.com/psboot-dev/psboot#another-kernel)) i
 the bundle does not roll back with it, but an update keeps the one that ran before ("Previous kernel" among the
 entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every entry, `entry` never.
 
+A distribution's own installer image boots on it too: psboot's "Boot from file" (in Advanced) starts an ISO file from
+any drive, on the bundle in `psboot/kernel/` on the FAT, and so does the system that puts on a USB drive until it has
+a bundle in its own `/var`, which it fetches minutes after its first start. Every install puts that one there; an
+earlier one gets it by `sudo ps5-install kernel --to /boot/efi/psboot`. It takes 45 MB. A FAT holds no file over 4
+GiB: larger images go on exFAT or ext4. An installer finds none of the M.2 SSD's partitions, which are not where it
+looks, and would erase it for an empty one: the bundle makes it read-only in a live image.
+
 The bundle has the rest of what psboot-dev/images' PS5 images have: warm reboots and boot counting (`psboot-ps5`,
 `ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
 PS5's Wi-Fi firmware and the PS5's udev rules and arguments. The PS5 OS's Bluetooth pairings reach it in memory, not in
