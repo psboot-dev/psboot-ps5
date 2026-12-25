@@ -57,19 +57,10 @@ fn next_files(next: Option<&Path>, running: &Path) -> Option<(PathBuf, PathBuf)>
     files.or_else(|| shipped(running))
 }
 
-/// Where the FAT with the boot files is mounted: the ESP's place, /boot on composefs.
-pub fn fat_dir() -> PathBuf {
-    ["/boot/efi", "/boot"]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|b| boot_files(b).is_some())
-        .unwrap_or("/boot/efi".into())
-}
-
 /// Reboots kexec into stage-1, so they stay in Linux; `--firmware-setup` and `reboot ps5` are a firmware reboot,
 /// back to the PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
 pub fn load() -> Result<(), String> {
-    let b = fat_dir();
+    let b = ps5_platform::fat_dir();
     COUNTER.forget_inherited();
     // next keeps the next deployment mounted until the kernel is loaded.
     let (next_files, next) = next_boot();
@@ -161,7 +152,7 @@ fn plan(f: Found, started_from: impl FnOnce(&str) -> String, held: impl FnOnce()
     // Held as the reboot goes, as a key held as psboot starts: the next psboot sees only keyboards up by then.
     if held() {
         log!("a key is held: psboot's menu next");
-        args = with_param(&args, &format!("menu={}", opt::MENU_WAITS)).unwrap_or(args);
+        args = with_param(&args, &format!("menu={}", ps5_platform::arg::MENU_WAITS)).unwrap_or(args);
     }
     Some(Load { kernel, initrd, args })
 }

@@ -1,8 +1,8 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
 use crate::{DEVICE_WAIT, keep_cmdline, set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL};
-use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT};
-use ps5_platform::{boot_files, cmdline, is_ps5};
+use ps5_platform::root::{M2_ESP, M2_ROOT};
+use ps5_platform::{boot_files, cmdline, fat_dir, is_ps5};
 use psboot_install::cancel_point;
 use psboot_install::udev_props as props;
 use psboot_install::{
@@ -43,15 +43,11 @@ pub enum Fat {
 }
 
 impl Fat {
-    /// The FAT partition where Linux mounts it, /boot/efi (ostree), else /boot (composefs) when that has the boot
-    /// files, unless PSBOOT_INSTALL_EFI names a directory or `none` (the tests).
+    /// The FAT partition where Linux mounts it ([`fat_dir`]), unless PSBOOT_INSTALL_EFI names a directory or
+    /// `none` (the tests).
     pub fn from_env() -> Fat {
-        let efi = Path::new("/").join(EFI_MOUNT);
         match hook("EFI") {
-            None if boot_files(&efi).is_none() && boot_files(Path::new("/boot")).is_some() => {
-                Fat::Mounted("/boot".into())
-            }
-            None => Fat::Mounted(efi),
+            None => Fat::Mounted(fat_dir()),
             Some(n) if n == "none" => Fat::None,
             Some(d) => Fat::Dir(d.into()),
         }

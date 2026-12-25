@@ -10,6 +10,8 @@ pub mod root;
 pub mod arg {
     /// Seconds the menu waits for a pick.
     pub const MENU: &str = "psboot.menu";
+    /// [`MENU`] for one that waits for a pick, however long.
+    pub const MENU_WAITS: u64 = u64::MAX;
     /// `=1`: the deployment before the default one.
     pub const ROLLBACK: &str = "psboot.ps5.rollback";
     /// The FAT psboot was started from, as UUID=; [`NO_FAT`] for boot files from /data.
@@ -92,9 +94,15 @@ pub fn efi_head(file: &Path) -> io::Result<Vec<u8>> {
 /// without both, or when UKI is not psboot (bootc's systemd-boot on an M.2 SSD's ESP).
 pub fn boot_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let uki = dir.join(UKI);
-    let shim = [SHIM, "bzImage"].into_iter().map(|f| dir.join(f)).find(|f| f.is_file())?;
+    let shim = [SHIM, BZIMAGE].into_iter().map(|f| dir.join(f)).find(|f| f.is_file())?;
     let psboot = efi_head(&uki).is_ok_and(|h| loader_info(&h).is_some_and(|i| i.starts_with("psboot-stub ")));
     psboot.then_some((shim, uki))
+}
+
+/// Where Linux mounts the FAT with the boot files: /boot/efi (ostree), else /boot (composefs) when that has them.
+pub fn fat_dir() -> PathBuf {
+    let efi = Path::new("/").join(root::EFI_MOUNT);
+    [&efi, Path::new("/boot")].into_iter().find(|d| boot_files(d).is_some()).unwrap_or(&efi).to_path_buf()
 }
 
 /// `dir`'s boot files become `uki` as [`UKI`], then `shim` as [`SHIM`], which starts it. A file that holds the
