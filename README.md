@@ -116,7 +116,8 @@ entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every en
 CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
 Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/bundle.sh`: `platform/cmdline`, the firmware
 uncompressed, `platform/run` with the module options, and `ps5-install` as the updater) beside psboot-ps5 as the
-artifact `ghcr.io/psboot-dev/psboot-ps5-platform` (`latest` from main, `pr-N`). `ps5-install kernel [ROOT]` puts it
+artifact `ghcr.io/psboot-dev/psboot-ps5-platform` (`latest` from main, `pr-N`). `latest` is signed (cosign, without a
+key), and an install or an update takes it only as `boot.yml` on main signed it. `ps5-install kernel [ROOT]` puts it
 in the /var of ROOT (a root, mounted) or of the running system; the installer does that for an image without a PS5
 kernel, and keeps the FAT's psboot for an image without psboot.
 
