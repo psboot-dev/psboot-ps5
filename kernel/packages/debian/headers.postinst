@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && [ -d /etc/kernel/header_postinst.d ]; then
+    run-parts --report --exit-on-error --arg=@KVER@ /etc/kernel/header_postinst.d
+fi
+#DEBHELPER#
+exit 0

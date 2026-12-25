@@ -1,0 +1,5 @@
+@NAME@ (@VERSION@) unstable; urgency=medium
+
+  * https://github.com/psboot-dev/psboot-ps5/commits/main/kernel
+
+ -- psboot-ps5 <psboot-ps5@users.noreply.github.com>  @DATE@

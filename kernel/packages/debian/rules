@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+KVER := @KVER@
+IMAGE := linux-image-$(KVER)
+HEADERS := linux-headers-$(KVER)
+GCC := gcc-$(shell gcc -dumpversion)
+
+%:
+	dh $@
+
+override_dh_auto_configure override_dh_auto_test override_dh_auto_clean override_dh_strip override_dh_dwz override_dh_makeshlibs:
+
+override_dh_auto_build:
+	bash ps5/build.sh compile $(KVER)
+
+override_dh_auto_install:
+	DEPMOD=depmod bash ps5/build.sh image debian/$(IMAGE)
+	mkdir -p debian/$(IMAGE)/boot
+	for f in vmlinuz config System.map; do \
+		mv debian/$(IMAGE)/usr/lib/modules/$(KVER)/$$f debian/$(IMAGE)/boot/$$f-$(KVER) || exit 1; \
+	done
+	bash ps5/build.sh headers $(CURDIR)/debian/$(HEADERS) /usr/src/$(HEADERS)
+# The compiler of the kernel, also where another one is the default.
+	sed -i 's/^\(CC[[:space:]]*= $$(CROSS_COMPILE)\)gcc$$/\1$(GCC)/' debian/$(HEADERS)/usr/src/$(HEADERS)/Makefile
+	grep -q ')$(GCC)$$' debian/$(HEADERS)/usr/src/$(HEADERS)/Makefile
+
+override_dh_shlibdeps:
+	dh_shlibdeps -p$(HEADERS)
+
+override_dh_gencontrol:
+	dh_gencontrol -- -Vgcc=$(GCC)
