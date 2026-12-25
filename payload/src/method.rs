@@ -98,9 +98,6 @@ pub struct Linux {
     from: Source,
 }
 
-/// [`arg::MENU`] for a menu that waits for a pick.
-const MENU_WAITS: u64 = u64::MAX;
-
 impl Linux {
     /// The stage-1 option for this start: [`arg::ROLLBACK`], for which stage-1 shows the menu when there is no
     /// previous deployment; or the menu; or none.
@@ -108,7 +105,7 @@ impl Linux {
         if self.rollback {
             format!("{}=1", arg::ROLLBACK)
         } else if self.menu {
-            format!("{}={MENU_WAITS}", arg::MENU)
+            format!("{}={}", arg::MENU, arg::MENU_WAITS)
         } else {
             String::new()
         }

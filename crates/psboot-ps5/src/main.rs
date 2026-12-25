@@ -216,7 +216,7 @@ impl Plugin for Ps5 {
                 }
                 None => {
                     log!("psboot.ps5.rollback: no previous deployment to boot (none, or it failed): the menu");
-                    format!("{}={}", ps5_platform::arg::MENU, opt::MENU_WAITS)
+                    format!("{}={}", ps5_platform::arg::MENU, ps5_platform::arg::MENU_WAITS)
                 }
             };
             psboot::config::once(&word);

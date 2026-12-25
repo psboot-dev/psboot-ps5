@@ -31,6 +31,16 @@ pub fn installer(settings: &[u8], uki: &[u8], img: &[u8]) -> io::Result<Vec<u8>>
     Ok([&settings, uki, img, &pad[..img.len().next_multiple_of(4) - img.len()]].concat())
 }
 
+/// What [`has_settings`] reads: the first entry's header and name.
+pub const HEAD: usize = cpio::HEADER + INSTALL.len() + 1;
+
+/// Whether a file whose first [`HEAD`] bytes are `head` has the installer's settings in front.
+pub fn has_settings(head: &[u8]) -> bool {
+    head.len() >= HEAD
+        && cpio::header(head).is_ok_and(|h| h.namesize as usize == INSTALL.len() + 1)
+        && head[cpio::HEADER..].starts_with(INSTALL.as_bytes())
+}
+
 /// The installer's settings in front of the UKI, and what follows them.
 pub fn split_settings(b: &[u8]) -> Option<(&[u8], &[u8])> {
     let (entries, rest) = cpio::first(b).ok()?;
@@ -62,5 +72,6 @@ mod tests {
         assert_eq!(pe::end(rest), Some(uki.len()));
         assert_eq!(rest[uki.len()..], [7, 7, 7, 7, 7, 0, 0, 0]);
         assert!(split_settings(&uki).is_none());
+        assert!(has_settings(&file[..HEAD]) && !has_settings(&uki[..HEAD]) && !has_settings(&file[..HEAD - 1]));
     }
 }

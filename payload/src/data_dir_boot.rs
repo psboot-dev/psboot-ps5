@@ -2,9 +2,9 @@
 use crate::config::{ART_INSTALL, ART_SHIM, ART_UKI, CONF};
 use crate::settings::{self, InstallTarget, conf, data_dir, data_dir_str, install_conf, with_label, with_root};
 use crate::{disk, log, registry};
-use ps5_platform::conf::{INSTALL, settings_cpio, split_settings};
+use ps5_platform::conf::{HEAD, INSTALL, has_settings, settings_cpio, split_settings};
 use ps5_platform::{BZIMAGE, CMDLINE_TXT, DEFAULT_CMDLINE, INSTALL_IMG, SHIM, UKI, write_boot_files};
-use psboot_formats::{cpio, pe};
+use psboot_formats::pe;
 use psboot_images::settings::get;
 use std::collections::HashMap;
 use std::fs::File;
@@ -224,14 +224,12 @@ pub fn has_boot_files(dir: &Path) -> bool {
     [SHIM, BZIMAGE].iter().any(|f| dir.join(f).is_file())
 }
 
-/// Whether an installer waits in `dir`: its settings are the first entry in front of the UKI. Only that entry's
-/// header and name are read, not the kernel, stage-1 and installer after them.
+/// Whether an installer waits in `dir`: its settings are in front of the UKI. Only their entry's header and name
+/// are read, not the kernel, stage-1 and installer after them.
 pub fn has_installer(dir: &Path) -> bool {
-    let mut head = [0; cpio::HEADER + INSTALL.len() + 1];
+    let mut head = [0; HEAD];
     let read = File::open(dir.join(UKI)).and_then(|mut f| f.read_exact(&mut head));
-    read.is_ok()
-        && cpio::header(&head).is_ok_and(|h| h.namesize as usize == INSTALL.len() + 1)
-        && head[cpio::HEADER..].starts_with(INSTALL.as_bytes())
+    read.is_ok() && has_settings(&head)
 }
 
 /// What the boot files in /data start on the M.2 SSD.
@@ -303,7 +301,7 @@ mod tests {
         // Its head alone says it, for the file and for the UKI by itself.
         let dir = std::env::temp_dir().join(format!("psboot-installer-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("EFI/BOOT")).unwrap();
-        for (b, waits) in [(&file[..], true), (&uki[..], false), (&file[..cpio::HEADER], false)] {
+        for (b, waits) in [(&file[..], true), (&uki[..], false), (&file[..HEAD - 1], false)] {
             std::fs::write(dir.join(UKI), b).unwrap();
             assert_eq!(has_installer(&dir), waits);
         }

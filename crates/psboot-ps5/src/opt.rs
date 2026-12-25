@@ -16,9 +16,6 @@ pub const TRACE_DISPLAY: &str = "ps5.trace_display";
 #[cfg(feature = "display-debug")]
 pub const TRACE_MODES: &str = "ps5.trace_modes";
 
-/// psboot.menu= for a menu that waits for a pick, however long.
-pub const MENU_WAITS: u64 = u64::MAX;
-
 /// `psboot.<key>`, as a command line has it.
 pub fn arg(key: &str) -> String {
     format!("psboot.{key}")
