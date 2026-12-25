@@ -3,7 +3,8 @@
 # psboot's PS5 kernel: the PS5 kernel source (kernel/source.sh) with kernel/psboot.config, compiled in
 # ps5-linux-image's kernel-builder (with the onboard Wi-Fi's moal). <out>/lib/modules/<kver>/: vmlinuz, config,
 # modules; <out>/lib/modprobe.d. KERNEL_CONFIG=kernel/os.config: the platform kernel, an OS's (README); with OGC=1 too, on
-# Bazzite's kernel (kernel/ogc). A config's line `# KCFLAGS=<flags>` is the compiler's too.
+# Bazzite's kernel (kernel/ogc). HEADERS=1: its headers too, a Debian package in <out>/headers (kernel/headers.sh). A
+# config's line `# KCFLAGS=<flags>` is the compiler's too.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -40,7 +41,7 @@ missing="$(grep '^CONFIG_.*=' "$CONFIG" | grep -vxFf "$S/.config" || true)"
 [ -z "$missing" ] || { echo "dropped by olddefconfig:" >&2; echo "$missing" >&2; exit 1; }
 
 KVER="$(ls "$S/lib/modules")"
-rm -rf "$OUT/lib/modules"
+rm -rf "$OUT/lib/modules" "$OUT/headers"
 mkdir -p "$OUT/lib"
 cp -a "$S/lib/modules" "$OUT/lib/"
 cp "$S/boot/bzImage" "$OUT/lib/modules/$KVER/vmlinuz"
@@ -49,4 +50,10 @@ echo "${PATCHES_REF:-$PATCHES_TAG}" > "$OUT/lib/modules/$KVER/patches-ref"
 # moal's options, which stage-1 takes from beside the modules.
 rm -rf "$OUT/lib/modprobe.d"
 [ ! -d "$S/etc/modprobe.d" ] || cp -a "$S/etc/modprobe.d" "$OUT/lib/"
+if [ -n "${HEADERS:-}" ]; then
+    mkdir -p "$OUT/headers"
+    "$PODMAN" run --rm --entrypoint /bin/bash -v "$W/linux:/src" -v "$OUT/headers:/headers" \
+        -v "$HERE/headers.sh:/headers.sh:ro" localhost/ps5-kernel-builder /headers.sh /src /headers
+    [ -s "$OUT/headers/linux-headers-$KVER.deb" ] || { echo "no headers of $KVER" >&2; exit 1; }
+fi
 ls -l "$OUT/lib/modules/$KVER/vmlinuz"
