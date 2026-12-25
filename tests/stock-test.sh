@@ -66,6 +66,9 @@ mkdir -p "$run/systemd/system/multi-user.target.wants"
 printf '%s\n' '[Unit]' After=multi-user.target '[Service]' Type=oneshot 'ExecStart=/bin/bash /run/psboot-test.sh' \
     > "$run/systemd/system/psboot-test.service"
 ln -s ../psboot-test.service "$run/systemd/system/multi-user.target.wants/"
+# Bazzite's, for the bundle's drop-in.
+printf '%s\n' '[Service]' Type=oneshot "ExecStart=/bin/bash -c 'rpm-ostree kargs > /run/psboot-test.kargs'" \
+    > "$run/systemd/system/bazzite-hardware-setup.service"
 cat > "$run/psboot-test.sh" <<'CHECKS'
 exec >/dev/ttyS0 2>&1
 echo "PSBOOT-TEST uname $(uname -r)"
@@ -75,6 +78,8 @@ echo "PSBOOT-TEST gpt_auto $(grep -o 'systemd.gpt_auto=[^ ]*' /proc/cmdline)"
 echo "PSBOOT-TEST suspend $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend)"
 echo "PSBOOT-TEST kexec $(systemctl show -P SuccessAction systemd-reboot.service)"
 modprobe bluetooth && udevadm settle && echo "PSBOOT-TEST ertm_off $(cat /sys/module/bluetooth/parameters/disable_ertm)"
+systemctl start bazzite-hardware-setup.service
+echo "PSBOOT-TEST bazzite $(grep -o 'bluetooth.disable_ertm=' /run/psboot-test.kargs)"
 /run/psboot-kernel/bin/ps5-install --help | grep -q '^  ps5-install switch' && echo "PSBOOT-TEST ps5-install"
 systemctl start psboot-ps5-pairings.service
 echo "PSBOOT-TEST pairings $(systemctl show -P LoadState psboot-ps5-pairings.service) $(systemctl show -P ConditionResult psboot-ps5-pairings.service)"
@@ -127,6 +132,7 @@ check "gpt_auto systemd.gpt_auto=no" "the bundle's arguments are not on the comm
 check 'suspend s "(no|na)"' "suspend is offered"
 check "kexec kexec-force" "a restart does not kexec"
 check "ertm_off N" "bluetooth.disable_ertm=1 stays"
+check "bazzite bluetooth.disable_ertm=" "Bazzite's hardware setup does not see the kernel's arguments"
 check ps5-install "no ps5-install switch"
 check "pairings loaded no" "the pairings' unit is not there, or runs with none handed on"
 check "blessed active .+" "the deployment is not noted as good"

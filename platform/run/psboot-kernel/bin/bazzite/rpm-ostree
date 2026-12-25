@@ -1,0 +1,5 @@
+#!/bin/sh
+# For Bazzite's hardware setup alone (bazzite-hardware-setup.service.d): the kernel arguments it goes by are the running
+# kernel's, the bundle's among them. rpm-ostree gives the boot entry's, and none on composefs.
+[ "$*" != kargs ] || exec cat /proc/cmdline
+exec /usr/bin/rpm-ostree "$@"
