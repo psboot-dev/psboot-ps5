@@ -4,9 +4,9 @@
 # (platform/cmdline), its Cyan Skillfish firmware uncompressed (amdgpu writes into it) from <firmware>, a
 # linux-firmware tree, platform/run with the modprobe.d beside <modules> (kernel/build.sh's,
 # moal's options), and from <boot>, stage1/build.sh's output, psboot.efi with uboot-shim, psbootctl, ps5-install, which
-# is the updater, and psboot-ps5 with the units an image takes from rootfs/. IMAGE=<reference> and
-# SIGNER=<workflow> are psboot-build's: what the bundle's list is signed as, and by whom. Its LICENSES: this kernel's
-# and the firmware's lines before <boot>'s.
+# is the updater, and psboot-ps5 with the units an image takes from rootfs/. PSBOOT_BUNDLE_IMAGE=<reference> and
+# PSBOOT_BUNDLE_SIGNER=<workflow> are psboot-build's: what the bundle's list is signed as, and by whom. Its LICENSES:
+# this kernel's and the firmware's lines before <boot>'s.
 # Usage: kernel/bundle.sh <modules, with <version>/vmlinuz> <out> <firmware> <boot>
 set -euo pipefail
 
@@ -62,6 +62,8 @@ case "$(ls "$MODULES")" in *-ogc*) export OGC=1 ;; esac
     cat "$BOOT/LICENSES"
 } > "$W/LICENSES"
 
-NATIVE=CONFIG_X86_PS5 CMDLINE="$ROOT/platform/cmdline" FIRMWARE="$W/firmware" RUN="$W/run" \
-    UPDATER="$BOOT/ps5-install" PSBOOTCTL="$BOOT/psbootctl" EFI="$BOOT/psboot.efi" FILES="$W/LICENSES" \
+PSBOOT_BUNDLE_NATIVE=CONFIG_X86_PS5 PSBOOT_BUNDLE_CMDLINE="$ROOT/platform/cmdline" \
+    PSBOOT_BUNDLE_FIRMWARE="$W/firmware" PSBOOT_BUNDLE_RUN="$W/run" PSBOOT_BUNDLE_UPDATER="$BOOT/ps5-install" \
+    PSBOOT_BUNDLE_PSBOOTCTL="$BOOT/psbootctl" PSBOOT_BUNDLE_EFI="$BOOT/psboot.efi" \
+    PSBOOT_BUNDLE_FILES="$W/LICENSES" \
     "${PSBOOT_BUILD:?psboot-build-x86_64 of the pinned psboot artifact}" bundle "$MODULES" "$OUT"

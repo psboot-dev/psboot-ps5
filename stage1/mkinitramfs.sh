@@ -75,7 +75,8 @@ pack() { # <root> <out>
     mkdir -p "$sets/base"
     : > "$sets/base/set"
     cp -a "$1" "$sets/base/files"
-    SETS="$sets" INITRD_ONLY=1 WITH=uefi,keymap,https,live PLUGINS=uefi NAME=stage1 BUSYBOX=/bin/busybox.static \
+    PSBOOT_SETS_DIR="$sets" PSBOOT_INITRD_ONLY=1 PSBOOT_WITH=uefi,keymap,https,live PSBOOT_PLUGINS=uefi \
+        PSBOOT_NAME=stage1 PSBOOT_BUSYBOX=/bin/busybox.static \
         UBOOT_SHIM=/shim/uboot-shim PSBOOT_HTTPS=/shim/psboot-https.so PSBOOT_LIVE=/shim/psboot-live \
         "$PSBOOT_BUILD" "$PSBOOT_PS5" "$tree" "$o" | sed '/^base/d; /: 0 modules/d'
     mv "$o/stage1.initrd" "$2"
