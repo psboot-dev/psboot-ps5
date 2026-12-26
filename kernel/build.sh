@@ -15,6 +15,7 @@ PODMAN="${PODMAN:-podman}"
 CONFIG="$(realpath "${KERNEL_CONFIG:-$HERE/psboot.config}")"
 
 "$HERE/source.sh" "$W"
+"$HERE/mwifiex.sh" "$W"
 read -r PATCHES_TAG _ < "$HERE/ps5-linux-patches.rev"
 if [ -n "${OGC:-}" ]; then
     "$HERE/ogc/merge.sh" "$W/linux"
@@ -32,7 +33,12 @@ echo "=== compile ==="
 "$PODMAN" build -q -t localhost/ps5-kernel-builder \
     -f "$W/ps5-linux-image/docker/kernel-builder/Dockerfile" "$W/ps5-linux-image"
 mkdir -p "$W/out" "$W/ccache"
-"$PODMAN" run --rm -e KCFLAGS="$(sed -n 's/^# KCFLAGS=//p' "$CONFIG")" -v "$W/linux:/src" -v "$W/out:/out" -v "$W/ccache:/ccache" -v "$W/patches:/ps5-linux-patches" \
+# It clones the Wi-Fi's two repositories, NXP's from a URL of its own: no network, so mwifiex.sh's commits or none.
+"$PODMAN" run --rm --network none -e KCFLAGS="$(sed -n 's/^# KCFLAGS=//p' "$CONFIG")" -v "$W/linux:/src" -v "$W/out:/out" -v "$W/ccache:/ccache" -v "$W/patches:/ps5-linux-patches" \
+    -v "$W/nxp-mwifiex:/nxp-mwifiex:ro" -v "$W/ps5-linux-mwifiex:/ps5-linux-mwifiex:ro" \
+    -e MWIFIEX_REPO=file:///ps5-linux-mwifiex -e MWIFIEX_REF="$(cat "$HERE/ps5-linux-mwifiex.rev")" \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=url.file:///nxp-mwifiex.insteadOf \
+    -e GIT_CONFIG_VALUE_0=https://github.com/nxp-imx/mwifiex.git \
     localhost/ps5-kernel-builder
 S="$W/out/staging"
 # olddefconfig drops options whose dependencies are missing.

@@ -15,7 +15,7 @@ W="$(mkdir -p "${KERNEL_WORK:-$K/../work/packages${OGC:+-ogc}}" && cd "${KERNEL_
 L="$W/linux"
 rm -rf "${OUT:?}"/*
 
-inputs=("$HERE" ":(exclude)$HERE/obs" "$K"/{linux,ps5-linux-patches,ps5-linux-image}.rev "$K/source.sh" "$K/patches" "$K/os.config" ${OGC:+"$K/ogc"})
+inputs=("$HERE" ":(exclude)$HERE/obs" "$K"/{linux,ps5-linux-patches,ps5-linux-image,nxp-mwifiex,ps5-linux-mwifiex}.rev "$K/source.sh" "$K/mwifiex.sh" "$K/patches" "$K/os.config" ${OGC:+"$K/ogc"})
 [ "$(git -C "$K" rev-parse --is-shallow-repository)" = false ] || { echo "a shallow clone cannot count commits" >&2; exit 1; }
 N="$(git -C "$K" rev-list --count HEAD -- "${inputs[@]}")"
 DATE="$(git -C "$K" log -1 --format=%ct -- "${inputs[@]}")"
@@ -34,21 +34,14 @@ name="linux-ps5$flavour"
 orig="${name}_$V.orig.tar.xz"
 
 # moal and mlan, as the kernel-builder has them, in the tree.
-git -C "$W" -c init.defaultBranch=main init -q mwifiex
-read -r nxp commit < "$HERE/nxp-mwifiex.rev"
-git -C "$W/mwifiex" fetch -q --depth 1 https://github.com/nxp-imx/mwifiex.git "$commit"
-git -C "$W/mwifiex" -c advice.detachedHead=false checkout -qf FETCH_HEAD
-git -C "$W" -c init.defaultBranch=main init -q ps5-linux-mwifiex
-git -C "$W/ps5-linux-mwifiex" fetch -q --depth 1 https://github.com/ps5-linux/ps5-linux-mwifiex.git "$(cat "$HERE/ps5-linux-mwifiex.rev")"
-git -C "$W/ps5-linux-mwifiex" -c advice.detachedHead=false checkout -qf FETCH_HEAD
+"$K/mwifiex.sh" "$W"
 builder="$W/ps5-linux-image/docker/kernel-builder/build.sh"
-grep -q "^MWIFIEX_NXP_REF=$nxp$" "$builder" || { echo "the kernel-builder has another mwifiex than $nxp" >&2; exit 1; }
 sed -n 's,.* apply "$PS5_MW/\(.*\)"$,\1,p' "$builder" > "$W/mwifiex.series"
 [ -s "$W/mwifiex.series" ]
-while read -r p; do git -C "$W/mwifiex" apply "$W/ps5-linux-mwifiex/$p"; done < "$W/mwifiex.series"
+while read -r p; do git -C "$W/nxp-mwifiex" apply "$W/ps5-linux-mwifiex/$p"; done < "$W/mwifiex.series"
 wifi="$L/drivers/net/wireless/ps5-iw620"
 mkdir -p "$wifi" "$L/ps5"
-cp -r "$W/mwifiex"/{LICENSE,Makefile,mlan,mlinux} "$wifi/"
+cp -r "$W/nxp-mwifiex"/{LICENSE,Makefile,mlan,mlinux} "$wifi/"
 # shellcheck disable=SC2016
 sed -i 's,-I$(PWD)/mlan,-I$(src)/mlan,' "$wifi/Makefile"
 echo 'obj-m += ps5-iw620/' >> "$L/drivers/net/wireless/Makefile"
