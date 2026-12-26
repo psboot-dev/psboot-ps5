@@ -1,5 +1,6 @@
 //! psboot-ps5's options, `psboot.<key>=`, by key, and the one rule for the values that turn one on.
 use psboot::{boolean, kernel_option, option};
+use std::path::Path;
 
 pub const BOOT_LOGS: &str = "ps5.boot_logs";
 pub const BOOT_TRIES: &str = "ps5.boot_tries";
@@ -35,7 +36,18 @@ pub fn kernel_on(key: &str) -> bool {
 
 /// Whether the GPU was started since the PS5 OS, by this kernel's amdgpu or one before.
 pub fn gpu_on() -> bool {
-    std::path::Path::new(KEEP_DISPLAY_PARAM).exists() || kernel_on(GPU_ON)
+    Path::new(KEEP_DISPLAY_PARAM).exists() && drives_gpu() || kernel_on(GPU_ON)
+}
+
+/// Whether amdgpu has the GPU: the module stays loaded when its start of it failed.
+pub fn drives_gpu() -> bool {
+    bound(Path::new("/sys/bus/pci/drivers/amdgpu"))
+}
+
+/// Whether a PCI driver's directory in sysfs has a device, a link by its address (0000:30:00.0).
+fn bound(driver: &Path) -> bool {
+    let device = |e: std::fs::DirEntry| e.file_name().to_string_lossy().contains(':');
+    std::fs::read_dir(driver).is_ok_and(|d| d.flatten().any(device))
 }
 
 /// `args` for the next psboot, with [`GPU_ON`] when `on`.
@@ -62,6 +74,17 @@ mod tests {
     fn the_gpu_is_on() {
         assert_eq!(with_gpu_on("quiet psboot.menu=0", true), "quiet psboot.menu=0 psboot.ps5.gpu_on=1");
         assert_eq!(with_gpu_on("quiet", false), "quiet");
+    }
+
+    #[test]
+    fn a_driver_with_a_device() {
+        let d = std::env::temp_dir().join(format!("psboot-ps5-driver-{}", std::process::id()));
+        assert!(!bound(&d), "not loaded");
+        ["bind", "module", "new_id", "uevent"].iter().for_each(|f| std::fs::create_dir_all(d.join(f)).unwrap());
+        assert!(!bound(&d), "its start failed");
+        std::fs::create_dir(d.join("0000:30:00.0")).unwrap();
+        assert!(bound(&d));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

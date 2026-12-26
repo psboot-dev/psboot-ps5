@@ -8,9 +8,10 @@ use psboot_bootc_layout::next::{Listed, previous};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, Once, OnceLock};
-use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 mod boot_logs;
 mod count;
@@ -63,13 +64,16 @@ fn plugins() -> &'static [&'static dyn Plugin] {
     PLUGINS.get().map_or(&[], Vec::as_slice)
 }
 
-/// amdgpu, loading while the root is looked for ([`Ps5::early`]).
-static GPU: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// amdgpu, loading while the root is looked for ([`Ps5::early`]): closed once that is done.
+static GPU: Mutex<Option<Receiver<()>>> = Mutex::new(None);
 
-/// Waits until amdgpu, if it is loading, is there.
+/// Waits until amdgpu, if it is loading, is there: no kexec gets past a driver that hangs as it starts.
 fn gpu_loaded() {
-    if let Some(t) = GPU.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = t.join();
+    if let Some(done) = GPU.lock().unwrap_or_else(|e| e.into_inner()).take()
+        && done.recv_timeout(Duration::from_secs(10)) == Err(RecvTimeoutError::Timeout)
+    {
+        log!("amdgpu is still starting after 10 s; waiting for it");
+        let _ = done.recv();
     }
 }
 
@@ -79,9 +83,11 @@ fn keep_picture(entry: impl FnOnce() -> Option<String>) {
     let start = Instant::now();
     gpu_loaded();
     let p = Path::new(opt::KEEP_DISPLAY_PARAM);
-    // No amdgpu: no picture to keep.
     if !p.exists() {
         return;
+    }
+    if !opt::drives_gpu() {
+        return log!("amdgpu is loaded but drives no GPU: no picture to keep");
     }
     let n = psboot::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
     // The picture is on amdgpu's framebuffer, no more on the firmware's, before that is handed on.
@@ -205,8 +211,12 @@ impl Plugin for Ps5 {
     /// With no menu too: at a cold boot the picture can be lost when the OS's amdgpu is the first to start the GPU.
     fn early(&self, _: &Opts) {
         if !opt::kernel_on(opt::GPU_ON) {
-            let load = || PS5.load_modules("gpu").iter().for_each(|m| log!("could not load {m}"));
-            *GPU.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread::spawn(load));
+            let (loading, done) = mpsc::channel();
+            *GPU.lock().unwrap_or_else(|e| e.into_inner()) = Some(done);
+            thread::spawn(move || {
+                let _loading = loading;
+                PS5.load_modules("gpu").iter().for_each(|m| log!("could not load {m}"));
+            });
         }
     }
 
