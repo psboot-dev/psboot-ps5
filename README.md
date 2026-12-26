@@ -11,9 +11,9 @@ platform kernel below.
 | `crates/ps5-platform` | what stage-1, an installer and a payload agree on: the M.2 SSD's GPT, roots, `cmdline.txt` |
 | `crates/ps5-install` | the installer: psboot's psboot-install (the runtime that makes every root, stage-1's `auto`, image stores and `store`) with the PS5's targets, the M.2 SSD's partitions and a USB drive's (a blank one's by its size), and its boot files |
 | `shim/` | the PS5's part of psboot's uboot-shim: display, EDID and modes; it draws psboot's boot logo and adds uboot-shim's BGRT, the word psboot |
-| `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, with `kernel/patches` in the order of `patches/series`), which an image's own PS5 kernel can start from too; psboot's kernel is it with `kernel/psboot.config` |
+| `kernel/` | the PS5 kernel source (`source.sh`: Linux, ps5-linux-patches and ps5-linux-image at the `*.rev` pins, as the onboard Wi-Fi's driver is, with `kernel/patches` in the order of `patches/series`), which an image's own PS5 kernel can start from too; psboot's kernel is it with `kernel/psboot.config` |
 | `payload/` | the psboot payload: a web UI in the PS5 browser that installs and starts Linux with ps5-linux-loader (`loader.yml`: Pages, a ps5-payload-manager repository) |
-| `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.installer`) |
+| `stage1/` | stage-1: `build.sh`, and the kernel modules it loads (`modules`, `modules.bt`, `modules.net`, `modules.partition`, `modules.installer`) |
 | `rootfs/` | the units and udev rules an OS image needs for stage-1, `psboot-ps5` and `ps5-install`, in `rootfs.tar` |
 | `kernel/packages/` | the platform kernels as packages of Debian, Ubuntu, Arch, Fedora and EL (Packages, below) |
 | `platform/` | what the platform kernel's bundle gives an OS: kernel arguments (`cmdline`) and files for `/run` |
@@ -30,7 +30,8 @@ CI (`boot.yml`) publishes them as `ghcr.io/<owner>/psboot-ps5` (`latest`, the co
 a pull request writes neither `latest` nor the tag of a commit on `main`, nor the kernel `main` reuses):
 `bzImage`, `initrd.img` (psboot's kernel and stage-1, as the upstream PS5 loader starts them), `install.img` (the
 installer after stage-1), `uboot-shim`, `psboot.efi` (a UKI of both), `psboot-ps5`, `ps5-install`, `psbootctl`,
-`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them), `rootfs.tar` and `psboot.tar`.
+`ps5-modprobe.conf` (the module options the PS5 needs, as stage-1 loads them), `rootfs.tar`, `psboot.tar` and
+`LICENSES`.
 Under `test-<tag>` there: `ps5-install` built with `test-hooks` and `psboot-ps5-tests`, for install tests elsewhere.
 
 An image unpacks `rootfs.tar`, the PS5's, at its `/`: `psboot.efi` and `uboot-shim` in `/usr/lib/psboot/`,
@@ -73,12 +74,15 @@ the menu or given one-shot arguments boots without it, as does any when locked d
 psboot's directory (`psboot/config`, the boot logs, the remote keys) is the first FAT with the boot files, a USB
 drive's before the M.2 SSD's, for both.
 
-Beside `initrd.img`: `psboot-ps5`, `psboot-build`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
+Beside `initrd.img`: `psboot-ps5`, `psboot-build`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim`, `LICENSES` and,
+with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` and `psboot.tar` beside them.
-psboot-build, psboot-stub, `psbootctl`, the https plugin's program, the live /init and `psboot-rootfs.tar` come from
-psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin (`podman artifact pull`);
-`PSBOOT_BUILD=`, `PSBOOT_STUB=`, `PSBOOTCTL=`, `PSBOOT_HTTPS=`, `PSBOOT_LIVE=` and `PSBOOT_ROOTFS=<file>` take others,
-such as a local psboot's. `uboot-shim` is built from psboot's source at that commit with `shim/`.
+psboot-build, psboot-stub, `psbootctl`, the https plugin's program, the live /init, the files plugin, `LICENSES` and
+`psboot-rootfs.tar` come from psboot's CI, `ghcr.io/<owner>/psboot:<commit>` for the commit the lock files pin
+(`podman artifact pull`);
+`PSBOOT_BUILD=`, `PSBOOT_STUB=`, `PSBOOTCTL=`, `PSBOOT_HTTPS=`, `PSBOOT_LIVE=`, `PSBOOT_FILES_PSB=`,
+`PSBOOT_LICENSES=` and `PSBOOT_ROOTFS=<file>` take others, such as a local psboot's. `uboot-shim` is built
+from psboot's source at that commit with `shim/`.
 
 The psboot-ps5 command's `display-debug` feature, off by default, adds the display register dump and traces:
 `psboot.ps5.dump_display=1`, `psboot.ps5.trace_display=1`, `psboot.ps5.trace_modes=1` and `psboot-ps5 dump-display <file>`.
@@ -150,7 +154,8 @@ user on the console, which takes a USB keyboard.
 `dev.psboot.images.base` (`switch IMAGE`: onto that one): it asks, fetches the bundle, and has `bootc switch` prepare
 it for the next start. /etc, /var and the users stay, and the system from before is the rollback. An image with OGC's
 kernel (by its label `ostree.linux`; an install goes by the kernel's configuration) gets the bundle on OGC's;
-`PSBOOT_KERNEL_BUNDLE=REF` names another.
+`PSBOOT_KERNEL_BUNDLE=REF` names another. Only `latest` and `latest-ogc` have their signature checked: one you name
+yourself, such as `pr-N`, is taken as it is.
 
 CI compiles the platform kernel (the PS5 kernel source with `kernel/os.config`) as `psboot-ps5-os-kernel`, with
 Fedora's Cyan Skillfish firmware, and pushes its bundle (`kernel/bundle.sh`: `platform/cmdline`, the firmware
@@ -172,8 +177,9 @@ HDR with. A bundle is updated from the reference it came from, so a system stays
 `kernel/packages/source.sh <out>` (`OGC=1` for Bazzite's kernel) makes source packages of the platform kernel for
 Debian 13, Ubuntu 24.04 and 26.04, Arch, Fedora and EL 10: the kernel, and headers to build modules with, by DKMS
 too. Each distribution compiles its own, and the kernel is named as that distribution's are, such as
-`7.3.3+deb13+9-ps5` or `7.3.3-9.ps5.fc45.x86_64`. The sources are kernel.org's tarball and one patch, and the build
-needs no network. CI (`packages.yml`) pushes them to the branch `obs`, from which `home:psboot:ps5` on the Open Build
+`7.3.3+deb13+9-ps5` or `7.3.3-9.ps5.fc45.x86_64`. Debian's and Ubuntu's have AppArmor on, the
+others SELinux. The sources are kernel.org's tarball and one patch, and the build needs no network. CI
+(`packages.yml`) pushes them to the branch `obs`, from which `home:psboot:ps5` on the Open Build
 Service, made by `kernel/packages/obs/setup.sh`, builds them; with the secret `OBS_TOKEN` (`osc token --create
 --operation runservice`) CI tells it of new ones. The bundles do not come from them yet.
 
