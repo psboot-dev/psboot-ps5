@@ -136,7 +136,7 @@
     </section>
     <section>
       <h2>Boot files</h2>
-      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>. No tag: those this psboot was built with; latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> follow them whenever the payload starts; the USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
+      <div class="dim note">Kernel, stage-1 and installer from <span id="boot-repo"></span>. No tag: those this psboot was built with; latest is from main, pr-N from a pull request. The ones in <span class="data-dir"></span> stay unless the box below is ticked: they start the psboot on the M.2 SSD, which its Linux updates. Ones too old for that are replaced once, when the payload starts. The USB drive's follow the Linux on it. Updating now writes them to both; cmdline.txt and vram.txt stay.</div>
       <label>Tag <input id="boot-ref" placeholder="this psboot's"></label>
       <label><input type="checkbox" id="boot-follow" onchange="saveBootFollow()">Replace the ones in <span class="data-dir"></span> when the payload starts</label>
       <button id="boot-files" onclick="bootFiles()">Update boot files</button>
@@ -439,7 +439,7 @@
     $('lan-token').checked = s.lan_token;
     $('boot-follow').checked = i.boot_follow;
     $('boot-replaced').hidden = !s.boot_replaced;
-    $('boot-replaced').textContent = s.boot_replaced ? 'When it started, psboot ' + s.boot_replaced + '. Advanced → Boot files turns this off.' : '';
+    $('boot-replaced').textContent = s.boot_replaced ? 'When it started, psboot ' + s.boot_replaced + (i.boot_follow ? '. Advanced → Boot files turns this off.' : '. This is done once: they stay from now on.') : '';
     $('next').textContent = p.text;
     $('o-usb').className = p.from == 'usb' ? 'on' : '';
     $('o-data-dir').className = p.from == 'data_dir' ? 'on' : '';
