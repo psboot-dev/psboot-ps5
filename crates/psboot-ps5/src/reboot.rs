@@ -1,14 +1,15 @@
 //! `psboot-ps5 load`, before a reboot: the kernel it kexecs into.
 use crate::count::COUNTER;
 use crate::firmware::{HANDED_ON, KEPT_PAIRINGS, bt_sync, in_front};
-use crate::opt;
+use crate::{fat, opt};
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
-use ps5_platform::{CMDLINE_TXT, boot_files};
+use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, boot_files};
 use psboot::cpio::{DIR, Entry, FILE};
 use psboot::{cmdline, kexec, log};
 use psboot_bootc_layout::next;
 use psboot_bootc_layout::reboot::{self as warm, PARAM};
 use psboot_formats::kernel_bundle;
+use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,9 @@ const FIRMWARE: &str = "ps5";
 /// `reboot psboot-shim`: the FAT's uboot-shim, U-Boot and psboot.efi as at a cold boot, the display off first: tests
 /// the shim without the PS5 OS.
 const SHIM: &str = "psboot-shim";
+
+/// Where [`load`] mounts a FAT the system does not.
+const OTHER_FAT: &CStr = c"/run/psboot-ps5-fat";
 
 /// This command where an image has it: its psboot is the PS5's.
 const COMMAND: &str = "usr/libexec/ps5/psboot-ps5";
@@ -60,10 +64,10 @@ fn next_files(next: Option<&Path>, running: &Path) -> Option<(PathBuf, PathBuf)>
 /// Reboots kexec into stage-1, so they stay in Linux; `--firmware-setup` and `reboot ps5` are a firmware reboot,
 /// back to the PS5 OS. A poweroff loads nothing. Either way a deployment not booted yet gets its tries.
 pub fn load() -> Result<(), String> {
-    let b = ps5_platform::fat_dir();
+    let mut b = ps5_platform::fat_dir();
     COUNTER.forget_inherited();
     // next keeps the next deployment mounted until the kernel is loaded.
-    let (next_files, next) = next_boot();
+    let (mut next_files, next) = next_boot();
     if let Some(n) = &next {
         COUNTER.add_tries(n);
     }
@@ -76,18 +80,34 @@ pub fn load() -> Result<(), String> {
         log!("{why}: firmware reboot");
         return warm::unload().map_err(|e| format!("kexec unload: {e}"));
     }
-    let fat = boot_files(&b);
+    let mut fat = boot_files(&b);
+    let cmdline = cmdline();
+    let txt = |fat: &Option<_>, b: &Path| fat.as_ref().and_then(|_| fs::read_to_string(b.join(CMDLINE_TXT)).ok());
+    let mut txt_there = txt(&fat, &b);
+    // A live image, or a system that its own installer just put there, has no psboot and mounts no FAT of ours.
+    if fat.is_none()
+        && next_files.is_none()
+        && let Some(dir) = fat::mount_any(OTHER_FAT)
+    {
+        log!("no psboot in this system: the one on a FAT");
+        match root(&cmdline) {
+            Some(_) => next_files = boot_files(&dir),
+            // As a cold boot of that FAT.
+            None => {
+                (fat, b) = (boot_files(&dir), dir);
+                txt_there = txt(&fat, &b).or_else(|| Some(DEFAULT_CMDLINE.into()));
+            }
+        }
+    }
     if param.split_whitespace().any(|w| w == SHIM) {
         cold_display(fat.is_some(), &b);
     }
-    let txt = fat.as_ref().and_then(|_| fs::read_to_string(b.join(CMDLINE_TXT)).ok());
-    let cmdline = cmdline();
-    let missing = match (fat.is_some(), txt.is_some()) {
+    let missing = match (fat.is_some(), txt_there.is_some()) {
         (true, true) => None,
         (true, false) => Some(CMDLINE_TXT),
         (false, _) => Some("boot files"),
     };
-    let found = Found { fat, txt, next: next_files, cmdline: &cmdline, param: &param };
+    let found = Found { fat, txt: txt_there, next: next_files, cmdline: &cmdline, param: &param };
     let Some(Load { kernel, initrd, args }) = plan(found, |a| started_from(a, &b), psboot::ui::key_down) else {
         let m = missing.unwrap_or_default();
         log!("no {m} in {}, and no psboot shipped or no root=; the reboot will not use kexec", b.display());
@@ -113,6 +133,11 @@ fn firmware(setup: bool, param: &str) -> Option<&'static str> {
     } else {
         param.split_whitespace().any(|w| w == FIRMWARE).then_some("reboot ps5")
     }
+}
+
+/// The root on this kernel's command line, None for a live image's.
+fn root(cmdline: &str) -> Option<&str> {
+    cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back().filter(|r| !r.starts_with("live:"))
 }
 
 /// What [`load`] found for [`plan`].
@@ -144,8 +169,7 @@ fn plan(f: Found, started_from: impl FnOnce(&str) -> String, held: impl FnOnce()
         (Some(files), Some(txt)) => (files, started_from(ps5_platform::cmdline::line(&txt))),
         (fat, _) => {
             let files = if shim && fat.is_some() { fat } else { f.next }?;
-            let root = f.cmdline.split_whitespace().filter_map(|a| a.strip_prefix("root=")).next_back()?;
-            (files, format!("psboot.root={root}"))
+            (files, format!("psboot.root={}", root(f.cmdline)?))
         }
     };
     let mut args = with_param(&args, f.param).unwrap_or(args);
@@ -249,6 +273,7 @@ mod tests {
         assert_eq!(plan("", None, "next", root, "psboot-shim", false), load("next", "psboot.root=UUID=r"));
         assert_eq!(plan("fat", None, "next", "rw", "", false), None, "no root=");
         assert_eq!(plan("fat", None, "", root, "", false), None, "no psboot shipped");
+        assert_eq!(super::root("root=UUID=a rd.live.image root=live:CDLABEL=Fedora-WS-Live-45"), None);
         let menu = format!("{fat_args} psboot.menu={}", u64::MAX);
         assert_eq!(plan("fat", Some(with_txt), "", "", "menu=3", true), load("fat", &menu), "a key held");
     }

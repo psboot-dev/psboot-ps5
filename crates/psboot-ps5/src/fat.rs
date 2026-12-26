@@ -22,7 +22,9 @@ fn mount_with(dev: &Path, at: &CStr, find: fn(&Path) -> Option<&'static str>) ->
     }
     let path = at.to_str().ok()?;
     fs::create_dir_all(path).ok();
-    mount_at(dev, path, libc::MS_RDONLY).ok()?;
+    // Writable where it is already mounted so: a file system is either everywhere.
+    let busy = |e: &std::io::Error| e.raw_os_error() == Some(libc::EBUSY);
+    mount_at(dev, path, libc::MS_RDONLY).or_else(|e| if busy(&e) { mount_at(dev, path, 0) } else { Err(e) }).ok()?;
     let dir = find(Path::new(path));
     if dir.is_none() {
         umount(at);
@@ -42,14 +44,21 @@ fn with_kernel(fat: &Path) -> Option<&'static str> {
 
 /// The first FAT with the boot files that `with` takes, mounted on /fat: its node, and their folder on it.
 fn mount_fat(with: impl Fn(&Path) -> bool) -> Option<(PathBuf, &'static str)> {
-    mount_fat_in(Sysfs.devices().iter().filter(|d| with(d)), with_boot_files)
+    mount_fat_in(Sysfs.devices().iter().filter(|d| with(d)), FAT, with_boot_files)
+}
+
+/// For a system that has no FAT of its own mounted: the first with the boot files, mounted on `at`; their folder there.
+pub fn mount_any(at: &CStr) -> Option<PathBuf> {
+    let (_, dir) = mount_fat_in(&Sysfs.devices(), at, with_boot_files)?;
+    Some(Path::new(at.to_str().ok()?).join(dir))
 }
 
 fn mount_fat_in<'a>(
     devices: impl IntoIterator<Item = &'a PathBuf>,
+    at: &CStr,
     find: fn(&Path) -> Option<&'static str>,
 ) -> Option<(PathBuf, &'static str)> {
-    devices.into_iter().find_map(|d| Some((d.clone(), mount_with(d, FAT, find)?)))
+    devices.into_iter().find_map(|d| Some((d.clone(), mount_with(d, at, find)?)))
 }
 
 /// `text` as `name` next to the boot files.
@@ -75,7 +84,7 @@ pub fn home() -> Option<(PathBuf, PathBuf)> {
         if *missed == devices {
             return None;
         }
-        let found = [with_boot_files, with_kernel].into_iter().find_map(|find| mount_fat_in(&devices, find));
+        let found = [with_boot_files, with_kernel].into_iter().find_map(|find| mount_fat_in(&devices, FAT, find));
         let Some((dev, dir)) = found else {
             *missed = devices;
             return None;
