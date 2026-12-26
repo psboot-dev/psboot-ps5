@@ -39,7 +39,8 @@ An image unpacks `rootfs.tar`, the PS5's, at its `/`: `psboot.efi` and `uboot-sh
 its units, comes from psboot's package where the image's distribution has one, else from `psboot.tar`: `psbootctl` in
 `/usr/bin/` and the units (`psboot-rootfs.tar` of `ghcr.io/<owner>/psboot`), at the psboot commit the lock files pin. The installer writes the boot files from there, and
 psboot-update.service, which takes `/usr/lib/psboot/psboot.efi`, puts a newer one on the ESP of the OS's disk (a USB
-drive's FAT) at every boot, never an older one, as systemd-boot-update.service does. A warm reboot (`psboot-ps5 load`)
+drive's FAT) at every boot, never an older one, as systemd-boot-update.service does (`sudo systemctl mask psboot-update`
+stops that). A warm reboot (`psboot-ps5 load`)
 starts the uboot-shim and `psboot.efi` on that FAT with its `cmdline.txt`, as a cold boot does, not the next
 deployment's: a new deployment's newer psboot gets onto the FAT at the deployment's first boot and runs from the
 warm reboot after it. `ps5-install` leaves a `cmdline.txt` on every FAT it writes the boot files to, with the
@@ -266,7 +267,8 @@ network:
   erased) before the image and the runtime are found. The log and the progress page say where the image comes from:
   from the image store on `/dev/sdb1`, or from `ghcr.io`.
 
-A store is trusted as much as the drive it is on: the digests are checked, there are no signatures to check.
+A store is trusted as much as the drive it is on: the digests are checked, and a stored kernel bundle's
+signature as one from the registry; the images have no signatures to check.
 
 Four ways to fill one, each storing the image as its tag is then, with the runtime:
 
