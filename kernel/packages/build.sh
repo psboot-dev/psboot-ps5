@@ -12,6 +12,11 @@ export LOCALVERSION=
 
 case "$1" in
 compile)
+    # Debian's and Ubuntu's security module, which ps5-linux-patches' .config has too.
+    # shellcheck disable=SC1091
+    case "$(. /etc/os-release && echo "$ID")" in
+    debian | ubuntu) sed -i '/^CONFIG_LSM=/s/selinux/apparmor/' ps5/config ps5/os.config ;;
+    esac
     cp ps5/config .config
     scripts/config --set-str LOCALVERSION "${2#"$(make -s kernelversion)"}"
     find ps5/firmware -name '*.base64' | while read -r f; do base64 -d "$f" > "${f%.base64}"; done
