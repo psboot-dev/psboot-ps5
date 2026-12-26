@@ -140,7 +140,9 @@ SSD**, and so can an installer started from an installed system: run `ps5-instal
 the kernel shows it without PS5 OS's areas (`kernel/patches/ps5-m2-plain.patch`), its partition table where every
 program looks. Only the numbers in the table change, not what is on the SSD, and `--undo` puts them back. A kernel
 without that patch finds no partitions on it then: psboot on every drive that starts the PS5, and each system on the
-SSD, has to have it before.
+SSD, has to have it before. It goes by that table: on an SSD wiped later, or given whole to LUKS, LVM or a file system
+without a GPT, the next start shows PS5 OS's areas again and finds nothing of what was put there. An installer has to
+make a GPT.
 
 The bundle has the rest of what psboot-dev/images' PS5 images have: warm reboots and boot counting (`psboot-ps5`,
 `ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
