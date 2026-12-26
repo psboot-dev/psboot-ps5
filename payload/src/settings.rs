@@ -109,6 +109,11 @@ pub fn boot_follow(conf: &str) -> bool {
     conf::on(conf, "boot_follow")
 }
 
+/// [`boot_follow`] for the files there now: `old` ones are replaced too, unless boot_follow=0 keeps them.
+pub fn replaces_boot_files(conf: &str, old: bool) -> bool {
+    boot_follow(conf) || old && conf::get(conf, "boot_follow").is_none()
+}
+
 /// The passphrase typed on the page: in memory only, never in the settings file.
 static TYPED_PSK: Mutex<Option<String>> = Mutex::new(None);
 
@@ -167,7 +172,7 @@ impl Settings {
             ("usb_data_gib", trim(&self.usb_data_gib)),
             // On unless turned off.
             ("lan_token", self.lan_token.map(|on| if on { "" } else { "0" }.to_string())),
-            ("boot_follow", self.boot_follow.map(|on| if on { "1" } else { "" }.to_string())),
+            ("boot_follow", self.boot_follow.map(|on| if on { "1" } else { "0" }.to_string())),
         ]
     }
 }
@@ -220,6 +225,15 @@ mod tests {
         assert_eq!(conf, "image=a\nwifi_ssid= my net \nlabel=my root\n");
         assert_eq!(conf::get(&conf, "wifi_ssid"), Some(" my net "));
         assert_eq!(conf::get(&conf, "label"), Some("my root"), "only a Wi-Fi name keeps its spaces");
+    }
+
+    #[test]
+    fn old_boot_files_are_replaced_unless_turned_off() {
+        let replaced = |conf| [true, false].map(|old| replaces_boot_files(conf, old));
+        assert_eq!(replaced("image=a\n"), [true, false]);
+        assert_eq!(replaced("boot_follow=\n"), [true, false]);
+        assert_eq!(replaced("boot_follow=0\n"), [false, false]);
+        assert_eq!(replaced("boot_follow=1\n"), [true, true]);
     }
 
     #[test]
