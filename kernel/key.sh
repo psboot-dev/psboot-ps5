@@ -5,7 +5,7 @@ set -eu
 CONFIG="$(realpath "$1")"
 cd "$(dirname "$0")"
 {
-    cat linux.rev ps5-linux-patches.rev ps5-linux-image.rev source.sh build.sh "$CONFIG"
+    cat linux.rev ps5-linux-patches.rev ps5-linux-image.rev nxp-mwifiex.rev ps5-linux-mwifiex.rev source.sh mwifiex.sh build.sh "$CONFIG"
     # shellcheck disable=SC2086 # none or one
     find patches ${OGC:+ogc} -type f | LC_ALL=C sort | while read -r f; do cat "$f"; done
 } | sha256sum | cut -c1-12

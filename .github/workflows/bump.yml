@@ -1,8 +1,9 @@
 name: bump
 
 # The three lock files follow psboot's main, and with them tests/image, which the installer's test looks up, Bazzite's
-# stable; kernel/ogc/ogc.rev follows Bazzite's kernel, and kernel/ps5-linux-*.rev and linux.rev ps5-linux-image's: a new
-# one becomes the psboot-bump, ogc-bump or patches-bump pull request, which tests and boot then check.
+# stable; kernel/ogc/ogc.rev follows Bazzite's kernel, and kernel/ps5-linux-*.rev, nxp-mwifiex.rev and linux.rev
+# ps5-linux-image's: a new one becomes the psboot-bump, ogc-bump or patches-bump pull request, which tests and boot then
+# check.
 
 on:
   schedule:
@@ -112,8 +113,9 @@ jobs:
             "Bazzite's kernel is $linux: the platform kernel on OGC's follows it. boot compiles it on this branch." \
             kernel/ogc/ogc.rev -- boot.yml
 
-  # The patches ps5-linux-image builds, and the Linux they are for. One that kernel/patches or kernel/ogc does not fit
-  # fails boot, and is fixed by hand on the branch.
+  # The patches ps5-linux-image builds, the Linux they are for, and the onboard Wi-Fi's driver with its patches, which
+  # move with them. Patches that kernel/patches or kernel/ogc does not fit fail boot, and are fixed by hand on the
+  # branch.
   patches:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -127,9 +129,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rev() { # <repository URL> <tag>
+          rev() { # <repository URL> <tag, or with heads a branch> [heads]
             local refs commit
-            refs="$(git ls-remote "$1" "refs/tags/$2" "refs/tags/$2^{}")"
+            refs="$(git ls-remote "$1" "refs/${3:-tags}/$2" "refs/${3:-tags}/$2^{}")"
             commit="$(tail -n1 <<<"$refs" | cut -f1)"
             [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$1 has no $2" >&2; exit 1; }
             echo "$2 $commit"
@@ -144,11 +146,18 @@ jobs:
           read -r _ commit < patches.rev
           linux="$(curl -fsSL "$raw/ps5-linux-patches/$commit/.config" | sed -nE 's/^# Linux\/[^ ]+ ([0-9.]+) .*/v\1/p' | head -n1)"
           rev https://github.com/gregkh/linux "$linux" > linux.rev
+          nxp="$(curl -fsSL "$raw/ps5-linux-image/$image/docker/kernel-builder/build.sh" | sed -n 's/^MWIFIEX_NXP_REF=//p')"
+          [ -n "$nxp" ] || { echo "::error::no MWIFIEX_NXP_REF in ps5-linux-image $image"; exit 1; }
+          rev https://github.com/nxp-imx/mwifiex "$nxp" heads > nxp.rev
+          mwifiex="$(bash .github/bump-pr.sh head https://github.com/ps5-linux/ps5-linux-mwifiex)"
+          read -r oldmwifiex < kernel/ps5-linux-mwifiex.rev
           echo "$image" > kernel/ps5-linux-image.rev
+          echo "$mwifiex" > kernel/ps5-linux-mwifiex.rev
+          mv nxp.rev kernel/nxp-mwifiex.rev
           mv patches.rev kernel/ps5-linux-patches.rev
           mv linux.rev kernel/linux.rev
           git diff --stat
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then exit 0; fi
           bash .github/bump-pr.sh pr --hand-commits leave patches-bump "ps5-linux-patches ${tag##*-}" \
-            "https://github.com/ps5-linux/ps5-linux-patches/compare/${old##*-}...${tag##*-}, for Linux ${linux#v}. boot compiles the kernels on this branch." \
-            kernel/linux.rev kernel/ps5-linux-image.rev kernel/ps5-linux-patches.rev -- boot.yml
+            "https://github.com/ps5-linux/ps5-linux-patches/compare/${old##*-}...${tag##*-}, for Linux ${linux#v}; the Wi-Fi's: https://github.com/ps5-linux/ps5-linux-mwifiex/compare/${oldmwifiex::12}...${mwifiex::12}, on NXP's $nxp. boot compiles the kernels on this branch." \
+            kernel/linux.rev kernel/ps5-linux-image.rev kernel/ps5-linux-patches.rev kernel/ps5-linux-mwifiex.rev kernel/nxp-mwifiex.rev -- boot.yml

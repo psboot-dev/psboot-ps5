@@ -16,4 +16,4 @@ fi
 image="ps5-linux-image/blob/$(rev ps5-linux-image.rev 1)"
 echo "Linux $tree"
 echo "ps5-linux-patches $(rev ps5-linux-patches.rev 1): GPL-2.0-only, as Linux; https://github.com/ps5-linux/ps5-linux-patches/tree/$(rev ps5-linux-patches.rev 2), then the patches of $self, configured by its $CONFIG"
-echo "mwifiex (moal and mlan): GPL-2.0-only; https://github.com/nxp-imx/mwifiex with the patches of https://github.com/ps5-linux/ps5-linux-mwifiex, as https://github.com/ps5-linux/$image/docker/kernel-builder/build.sh has them"
+echo "mwifiex (moal and mlan): GPL-2.0-only; https://github.com/nxp-imx/mwifiex/tree/$(rev nxp-mwifiex.rev 2) with the patches of https://github.com/ps5-linux/ps5-linux-mwifiex/tree/$(rev ps5-linux-mwifiex.rev 1), as https://github.com/ps5-linux/$image/docker/kernel-builder/build.sh has them"
