@@ -313,7 +313,7 @@ jobs:
       - name: Stock fedora-bootc in QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 cpio kmod zstd xz-utils >/dev/null
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 dosfstools cpio kmod zstd xz-utils >/dev/null
           chmod 0755 out/psboot-build out/psboot-ps5 out/psbootctl out/ps5-install
           sudo env PSBOOT_BUILD=out/psboot-build bash tests/stock-test.sh \
             quay.io/fedora/fedora-bootc:45 quay.io/fedora/fedora-bootc:44 out
