@@ -284,6 +284,9 @@ psboot's CI has published that commit's `ghcr.io/<owner>/psboot`, which stage-1'
 the installer's test looks up (`tests/image`). It writes the digest that artifact's manifest has into `psboot.digest`
 (`<url> <commit>`, then `sha256:<hex>`), and stage-1's build takes no other.
 
+`psboot.efi`'s version, by which `psbootctl update` takes only a newer one, is that psboot's with this repository's
+commit after it: `<psboot's version>+<time>g<hash>`.
+
 ## Credits
 
 The boot logo and the BGRT's word psboot are [psboot](https://github.com/psboot-dev/psboot)'s (`crates/lib/psboot-logo`
