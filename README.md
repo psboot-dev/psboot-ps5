@@ -126,7 +126,11 @@ any drive, on the bundle in `psboot/kernel/` on the FAT, and so does the system 
 bundle in its own `/var`, which it fetches minutes after its first start. Every install puts that one there; an earlier
 one gets it by `sudo ps5-install kernel --to /boot/efi/psboot` (`/boot/psboot` on composefs). It takes 45 MB. A FAT
 holds no file over 4 GiB: larger images go on exFAT or ext4. An installer finds none of the M.2 SSD's partitions, which
-are not where it looks, and would erase it for an empty one: the bundle makes it read-only in a live image.
+are not where it looks, and would erase it for an empty one: the bundle makes the whole SSD read-only in a live image,
+from a file or written to a drive, which it knows by the kernel's arguments: `rd.live.image`, `root=live:`,
+`inst.stage2=` (Fedora, EL), `boot=casper`, `iso-scan/filename=`, `---` (Ubuntu), `boot=live`, `findiso=` (Debian),
+`archisobasedir=`, `img_loop=` (Arch). **An image with none of them, or started with them edited out, can erase the
+SSD**, and so can an installer started from an installed system: run `ps5-install plain` first.
 
 `sudo ps5-install plain` makes the M.2 SSD a disk like any other, for those installers too: from the next start on
 the kernel shows it without PS5 OS's areas (`kernel/patches/ps5-m2-plain.patch`), its partition table where every
