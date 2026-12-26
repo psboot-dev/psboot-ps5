@@ -71,6 +71,8 @@ printf '%s\n' '[Service]' Type=oneshot "ExecStart=/bin/bash -c 'rpm-ostree kargs
     > "$run/systemd/system/bazzite-hardware-setup.service"
 cat > "$run/psboot-test.sh" <<'CHECKS'
 exec >/dev/ttyS0 2>&1
+# The kernel's messages stay out of the lines checked.
+dmesg -n 1
 echo "PSBOOT-TEST uname $(uname -r)"
 echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C /run/psboot-kernel/bin/psboot-ps5)"
