@@ -23,7 +23,7 @@ The page and its API are on port 8085 on every address; from another address the
 
 Settings: `image=`, `boot=`, `dryrun=1`, `wifi_ssid=` (the passphrase stays in memory), `filesystem=`, `backend=`,
 `label=`, `data_dir=` (under `/data/`), `usb_data_gib=` (a data partition, exFAT, at the end of a USB drive the
-installer erases whole; none by default), `boot_follow=0`, `lan_token=0`.
+installer erases whole; none by default), `boot_follow=1`, `lan_token=0`.
 
 Starting Linux: the payload finds the boot files (`psboot/uboot-shim` and `EFI/BOOT/BOOTX64.EFI`, else `bzImage` with
 `initrd.img`; on a USB drive, else in `data_dir`, or as the page's From picks), reads them with `cmdline.txt` and
@@ -37,9 +37,9 @@ The page names psboot's own list of images (`crates/lib/psboot-images/src/known`
 
 The boot files are those `boot=` names (a tag of `ghcr.io/<owner>/psboot-ps5`, or a reference); with none, those the
 payload was built with (`PSBOOT_BOOT_FILES`, by their digest: `loader.yml` names what `boot.yml` pushed and tested for
-the same commit), checked against that digest as they download. Whenever the payload
-starts, those in `data_dir` are replaced when they are not those any more (only without a USB drive with boot files):
-the log and the page say from what to what; `boot_follow=0` keeps them, and the log says what it kept.
+the same commit), checked against that digest as they download. Those in `data_dir` stay: they only start the psboot on
+the M.2 SSD, which its Linux updates. With `boot_follow=1` the payload replaces them as it starts when they are not
+those any more (only without a USB drive with boot files), and the log and the page say from what to what.
 
 An image store on a USB drive is `psboot/images/` (the repository's README, Offline installs, also for the other ways to
 fill one): the image, the installer runtime psboot pins and the platform kernel's bundle. PS5 OS does not say whether

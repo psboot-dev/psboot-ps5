@@ -104,9 +104,9 @@ pub fn lan_token(conf: &str) -> bool {
     conf::get(conf, "lan_token") != Some("0")
 }
 
-/// Whether /data's boot files are replaced when they are not those `boot=` names: boot_follow=0 turns it off.
+/// Whether /data's boot files are replaced when they are not those `boot=` names: boot_follow=1 turns it on.
 pub fn boot_follow(conf: &str) -> bool {
-    conf::get(conf, "boot_follow") != Some("0")
+    conf::on(conf, "boot_follow")
 }
 
 /// The passphrase typed on the page: in memory only, never in the settings file.
@@ -167,7 +167,7 @@ impl Settings {
             ("usb_data_gib", trim(&self.usb_data_gib)),
             // On unless turned off.
             ("lan_token", self.lan_token.map(|on| if on { "" } else { "0" }.to_string())),
-            ("boot_follow", self.boot_follow.map(|on| if on { "" } else { "0" }.to_string())),
+            ("boot_follow", self.boot_follow.map(|on| if on { "1" } else { "" }.to_string())),
         ]
     }
 }
