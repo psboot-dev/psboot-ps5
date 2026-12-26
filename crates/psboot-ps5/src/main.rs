@@ -59,6 +59,10 @@ static PS5: Ps5 = Ps5 { root: OnceLock::new(), listed: OnceLock::new() };
 /// The plugins psboot runs, for the trampoline's kexec.
 static PLUGINS: OnceLock<Vec<&'static dyn Plugin>> = OnceLock::new();
 
+fn plugins() -> &'static [&'static dyn Plugin] {
+    PLUGINS.get().map_or(&[], Vec::as_slice)
+}
+
 /// amdgpu, loading while the root is looked for ([`Ps5::early`]).
 static GPU: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
@@ -66,6 +70,25 @@ static GPU: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 fn gpu_loaded() {
     if let Some(t) = GPU.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = t.join();
+    }
+}
+
+/// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on, as
+/// psboot.ps5.keep_display=<n> says: psboot's, else `entry`'s, else 1.
+fn keep_picture(entry: impl FnOnce() -> Option<String>) {
+    let start = Instant::now();
+    gpu_loaded();
+    let p = Path::new(opt::KEEP_DISPLAY_PARAM);
+    // No amdgpu: no picture to keep.
+    if !p.exists() {
+        return;
+    }
+    let n = psboot::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
+    // The picture is on amdgpu's framebuffer, no more on the firmware's, before that is handed on.
+    ui::logo_log_now();
+    log!("waited {} ms for the GPU", start.elapsed().as_millis());
+    if let Err(e) = fs::write(p, &n) {
+        log!("keep_display={n}: {}: {e}", p.display());
     }
 }
 
@@ -210,8 +233,11 @@ impl Plugin for Ps5 {
         Some(is_m2(name) as u8)
     }
 
+    /// The first root found, before the menu: from /data, its disk's psboot takes over.
     fn found(&self, dev: &Path) {
-        let _ = self.root.set(dev.into());
+        if self.root.set(dev.into()).is_ok() {
+            trampoline::hand_over(dev, plugins(), || keep_picture(|| None));
+        }
     }
 
     fn scanning(&self, dev: &Path, root: &Path) {
@@ -246,29 +272,13 @@ impl Plugin for Ps5 {
         });
     }
 
-    /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
-    /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
-        let start = Instant::now();
-        gpu_loaded();
-        let p = Path::new(opt::KEEP_DISPLAY_PARAM);
-        // No amdgpu: no picture to keep.
-        if !p.exists() {
-            return;
-        }
-        let entry = || cmdline::get(&b.options.join(" "), &opt::arg(opt::KEEP_DISPLAY)).map(str::to_string);
-        let n = psboot::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
-        // The picture is on amdgpu's framebuffer, no more on the firmware's, before that is handed on.
-        ui::logo_log_now();
-        log!("waited {} ms for the GPU", start.elapsed().as_millis());
-        if let Err(e) = fs::write(p, &n) {
-            log!("keep_display={n}: {}: {e}", p.display());
-        }
+        keep_picture(|| cmdline::get(&b.options.join(" "), &opt::arg(opt::KEEP_DISPLAY)).map(str::to_string));
     }
 
     /// The root's disk has an ESP with psboot on it, not the one this psboot started from: that one boots it.
     fn boot(&self, b: &Boot) {
-        trampoline::boot(b, PLUGINS.get().map_or(&[], Vec::as_slice));
+        trampoline::boot(b, plugins());
     }
 }
 

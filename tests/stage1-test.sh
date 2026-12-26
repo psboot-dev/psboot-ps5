@@ -402,6 +402,16 @@ else
 fi
 mv "$B/loader/entries/ostree-2+3.conf" "$B/loader/entries/ostree-2.conf" 2>/dev/null || true
 umount "$W/mnt"
+# From /data: that psboot takes over before the menu, with the options of this one.
+rm -f "$W/initrd.tail"
+run "$tramp psboot.ps5.rollback=1 psboot.ps5.started_from=none" --tmpfs /sys/firmware
+expect "from /data: the ESP's shim, its UKI behind what the loader handed over" \
+    "^-l /run/psboot-ps5-trampoline/shim --initrd=/run/psboot-ps5-trampoline/initrd.img "
+expect "from /data: the ESP's cmdline.txt under this psboot's options" \
+    "--command-line=console=tty0 psboot.quiet=0 $tramp psboot.ps5.rollback=1 psboot.count=always psboot.ps5.started_from=UUID=$esp\$"
+[ "$(cat "$W/initrd.tail" 2>&1)" = "$(tail -c 11 "$W/uki.efi")" ] || { echo "FAIL from /data: no UKI after the archive"; fail=1; }
+run "$tramp psboot.ps5.started_from=none psboot.ps5.chained=1"
+expect "from /data, chained: boots the entry" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "$tramp psboot.ps5.started_from=UUID=$from psboot.ps5.chained=1"
 expect "chained: boots the entry" "/mnt/boot/ostree/default-new/vmlinuz-7.3.3"
 run "$tramp psboot.ps5.started_from=UUID=$from psboot.entry=ostree-1 psboot.ps5.chained=1"

@@ -58,15 +58,20 @@ line, else the entry's, 1 without either) is what stage-1's amdgpu gets as `keep
 the picture on for the next kernel. amdgpu loads with no menu too, while the root is looked for; not after a warm
 reboot, which passes `psboot.ps5.gpu_on=1`. An option written `=1` here is on with `yes`, `true` or `on` as well.
 
-Each disk's ESP has its own OS's psboot. When the entry picked is on a disk whose ESP has psboot's boot files, and
-that ESP is not the FAT psboot was started from (the one `psboot.ps5.started_from=` names, a warm reboot's
-`UUID=`, or `none`, which the payload passes for boot files from `/data`; else the first with the boot files off the
-M.2 SSD, which the loader never reads), psboot kexecs that ESP's uboot-shim and psboot, with what the loader handed
-over in front of its UKI and that ESP's `cmdline.txt`, to boot the same entry directly (`psboot.root=`,
-`psboot.entry=`, `psboot.ps5.chained=1`): one more kexec on such a boot, and that psboot counts it. An entry
-edited in the menu or given one-shot arguments boots without it, as does any when locked down or under
-`psboot.ps5.chained=1`. psboot's directory (`psboot/config`, the boot logs, the remote keys) is the first FAT with
-the boot files, a USB drive's before the M.2 SSD's, for both.
+Each disk's ESP has its own OS's psboot. Started from `/data` (`psboot.ps5.started_from=none`, which the payload
+passes), psboot hands over before the menu, as soon as the root is found, to the psboot on that root's disk's ESP: its
+uboot-shim and psboot with its `cmdline.txt`, and over that the `psboot.*` options this one was started with. The
+psboot in `/data` goes on itself where there is none, where that one does not load, and under `psboot.ps5.chained=1`
+(in `/data`'s `cmdline.txt`: the way in when the one on the ESP does not come up).
+
+When the entry picked is on a disk whose ESP has psboot's boot files, and that ESP is not the FAT psboot was started
+from (the one `psboot.ps5.started_from=` names, a warm reboot's `UUID=`, or `none`; else the first with the boot files
+off the M.2 SSD, which the loader never reads), psboot kexecs that ESP's uboot-shim and psboot, with what the loader
+handed over in front of its UKI and that ESP's `cmdline.txt`, to boot the same entry directly (`psboot.root=`,
+`psboot.entry=`, `psboot.ps5.chained=1`): one more kexec on such a boot, and that psboot counts it. An entry edited in
+the menu or given one-shot arguments boots without it, as does any when locked down or under `psboot.ps5.chained=1`.
+psboot's directory (`psboot/config`, the boot logs, the remote keys) is the first FAT with the boot files, a USB
+drive's before the M.2 SSD's, for both.
 
 Beside `initrd.img`: `psboot-ps5`, `psboot-build`, `psbootctl`, `ps5-modprobe.conf`, `uboot-shim` and, with modules, `psboot.efi`. With the installer too:
 `stage1/build.sh out/initrd.img out/install.img <modules>`, and `ps5-install` and, with modules, `rootfs.tar` and `psboot.tar` beside them.
