@@ -1,7 +1,10 @@
-//! The trampoline: an entry whose root's disk has an ESP with psboot's boot files, other than the FAT this psboot
-//! was started from, boots through that ESP's psboot, which the OS on that disk keeps. It is kexec'd as the loader
-//! starts one (its uboot-shim, what the loader handed over in front of its UKI, its cmdline.txt) and boots the same
-//! entry directly: psboot.root=, psboot.entry= and psboot.ps5.chained=1, under which it goes nowhere further.
+//! The trampoline to the psboot on an ESP, which the OS on that disk keeps. It is kexec'd as the loader starts one:
+//! its uboot-shim, what the loader handed over in front of its UKI, its cmdline.txt.
+//!
+//! From /data, the psboot on the disk of the root found takes over before the menu, with this one's options
+//! ([`hand_over`]). An entry on a disk with an ESP other than the FAT this psboot was started from boots through that
+//! ESP's ([`boot`]), directly: psboot.root=, psboot.entry= and psboot.ps5.chained=1, under which it goes nowhere
+//! further.
 use crate::firmware::{IW620, in_front};
 use crate::{fat, opt};
 use ps5_platform::gpt::ESP;
@@ -21,6 +24,45 @@ const MOUNT_C: &CStr = c"/run/psboot-ps5-esp";
 const MOUNT: &str = crate::text(MOUNT_C);
 const WORK: &str = "/run/psboot-ps5-trampoline";
 
+/// Goes on in the psboot on the ESP of the disk of `dev`, the root found, when this one is /data's; returns when it
+/// does not. `picture` readies the screen for the kexec.
+pub fn hand_over(dev: &Path, plugins: &[&'static dyn Plugin], picture: impl FnOnce()) {
+    let from_data = psboot::kernel_option(opt::STARTED_FROM).as_deref() == Some(ps5_platform::arg::NO_FAT);
+    if !from_data || opt::kernel_on(opt::CHAINED) || psboot::kexec::locked_down() {
+        return;
+    }
+    let Some(esp) = esp_of(dev) else { return };
+    let Some(uuid) = probe(&esp).map(|f| f.uuid).filter(|u| !u.is_empty()) else { return };
+    let Some(dir) = fat::mount_with_boot_files(&esp, MOUNT_C) else { return };
+    log!("started from /data: on in {}'s psboot", esp.display());
+    let held = psboot::ui::key_down();
+    let staged = stage(&Path::new(MOUNT).join(dir), |line| handed_over(line, &psboot::kernel_cmdline(), &uuid, held));
+    umount(MOUNT_C);
+    match staged {
+        Ok(s) => {
+            picture();
+            start(s, &esp, plugins, &|| Ok(()), "going on here")
+        }
+        Err(e) => gone(format!("{}: its psboot not staged ({e}): going on here", esp.display())),
+    }
+}
+
+/// The command line of the psboot that takes over: `line`, its cmdline.txt's, with the psboot options of `own` over
+/// it, started from the ESP `uuid`; its menu when a key is `held`, as it sees only keyboards up by then.
+fn handed_over(line: &str, own: &str, uuid: &str, held: bool) -> String {
+    let own = own.split_whitespace().filter(|w| w.starts_with("psboot."));
+    let line = own.fold(line.to_string(), |l, w| match w.split_once('=') {
+        Some((k, v)) => cmdline::set(&l, k, v),
+        None => format!("{l} {w}"),
+    });
+    let line = if held {
+        cmdline::set(&line, ps5_platform::arg::MENU, &ps5_platform::arg::MENU_WAITS.to_string())
+    } else {
+        line
+    };
+    cmdline::set(&line, ps5_platform::arg::STARTED_FROM, &format!("UUID={uuid}"))
+}
+
 /// Boots `b` through its disk's ESP's psboot; returns when it does not. `plugins`: psboot's, whose kexec hooks run.
 pub fn boot(b: &Boot, plugins: &[&'static dyn Plugin]) {
     if opt::kernel_on(opt::CHAINED) || psboot::kexec::locked_down() {
@@ -31,21 +73,35 @@ pub fn boot(b: &Boot, plugins: &[&'static dyn Plugin]) {
         return;
     }
     let Some(dir) = fat::mount_with_boot_files(&esp, MOUNT_C) else { return };
-    let staged = stage(b, &Path::new(MOUNT).join(dir));
+    let staged = as_on_disk(b).then(|| stage(&Path::new(MOUNT).join(dir), |line| args(line, &b.spec, &b.id)));
     umount(MOUNT_C);
-    let (shim, initrd, args) = match staged {
-        Some(Ok(s)) => s,
-        Some(Err(e)) => return gone(format!("{}: its psboot not staged ({e}): booting {} here", esp.display(), b.id)),
-        None => {
-            return gone(format!("{} is edited for this boot: booted here, not by {}'s psboot", b.id, esp.display()));
+    match staged {
+        Some(Ok(s)) => {
+            log!("{} is on {}'s disk: booting it by that ESP's psboot", b.id, esp.display());
+            start(s, &esp, plugins, &|| uncount(&b.file), &format!("booting {} here", b.id))
         }
-    };
-    log!("{} is on {}'s disk: booting it by that ESP's psboot", b.id, esp.display());
+        Some(Err(e)) => gone(format!("{}: its psboot not staged ({e}): booting {} here", esp.display(), b.id)),
+        None => gone(format!("{} is edited for this boot: booted here, not by {}'s psboot", b.id, esp.display())),
+    }
+}
+
+/// The shim, the initrd and the command line of [`stage`].
+type Staged = (PathBuf, PathBuf, String);
+
+/// Starts `esp`'s psboot, `ready` run once it is loaded; returns when it does not start, to go on as `instead` says.
+fn start(
+    (shim, initrd, args): Staged,
+    esp: &Path,
+    plugins: &[&'static dyn Plugin],
+    ready: &dyn Fn() -> io::Result<()>,
+    instead: &str,
+) {
+    let args = opt::with_gpu_on(&args, opt::gpu_on());
     let let_go = Cell::new(false);
     let loaded = || {
         // The kernel has its copy of what the loader handed over.
         let _ = fs::remove_dir_all(WORK);
-        uncount(&b.file)
+        ready()
     };
     let last = || {
         let_go.set(true);
@@ -56,7 +112,7 @@ pub fn boot(b: &Boot, plugins: &[&'static dyn Plugin]) {
     if let_go.get() {
         psboot::fail(format!("kexec of {}'s psboot failed: {err}", esp.display()));
     }
-    gone(format!("{}'s psboot not started ({err}): booting {} here", esp.display(), b.id));
+    gone(format!("{}'s psboot not started ({err}): {instead}", esp.display()));
 }
 
 fn gone(why: String) {
@@ -73,23 +129,23 @@ fn esp_of(dev: &Path) -> Option<PathBuf> {
     esps.into_iter().map(|p| p.dev).find(|d| probe(d).is_some_and(|f| f.kind == "vfat"))
 }
 
-/// In [`WORK`]: the shim of the boot files in `dir`, their UKI behind what the loader handed over, and the
-/// command line. None when `b` is not its entry as on its disk, which the next psboot would boot instead.
-fn stage(b: &Boot, dir: &Path) -> Option<io::Result<(PathBuf, PathBuf, String)>> {
+/// Whether `b` is its entry as on its disk, which the next psboot would boot.
+fn as_on_disk(b: &Boot) -> bool {
     let own = bls::mounted().entries().into_iter().find(|(conf, e)| bls::mounted().entry_id(conf, e) == b.id);
-    if !own.is_some_and(|(_, e)| unedited(&bls::options(&e), &b.options, &b.extra)) {
-        return None;
-    }
-    let Some((shim, uki)) = boot_files(dir) else { return Some(Err(io::ErrorKind::NotFound.into())) };
+    own.is_some_and(|(_, e)| unedited(&bls::options(&e), &b.options, &b.extra))
+}
+
+/// In [`WORK`]: the shim of the boot files in `dir`, their UKI behind what the loader handed over, and the
+/// command line, `args` of their cmdline.txt's.
+fn stage(dir: &Path, args: impl FnOnce(&str) -> String) -> io::Result<Staged> {
+    let (shim, uki) = boot_files(dir).ok_or(io::ErrorKind::NotFound)?;
     let work = Path::new(WORK);
-    let staged = fs::create_dir_all(work).and_then(|()| {
-        fs::copy(&shim, work.join("shim"))?;
-        with_handed(Path::new("/"), &uki, &work.join("initrd.img"))
-    });
+    fs::create_dir_all(work)?;
+    fs::copy(&shim, work.join("shim"))?;
+    with_handed(Path::new("/"), &uki, &work.join("initrd.img"))?;
     let text = fs::read(dir.join(CMDLINE_TXT)).map(|t| String::from_utf8_lossy(&t).into_owned());
-    let args = args(text.as_deref().map_or(DEFAULT_CMDLINE, cmdline::line), &b.spec, &b.id);
-    let args = opt::with_gpu_on(&args, opt::gpu_on());
-    Some(staged.map(|()| (work.join("shim"), work.join("initrd.img"), args)))
+    let args = args(text.as_deref().map_or(DEFAULT_CMDLINE, cmdline::line));
+    Ok((work.join("shim"), work.join("initrd.img"), args))
 }
 
 /// Whether `options` are the entry's `own` with only `extra` added: not edited, no one-shot arguments.
@@ -187,6 +243,18 @@ mod tests {
         assert_eq!(a, "console=tty0 idle=halt psboot.root=LABEL=ps5root-m2 psboot.entry=c0ffee.0 psboot.ps5.chained=1");
         let a = args(DEFAULT_CMDLINE, "/dev/nvme0n1p3", "ostree-1");
         assert!(a.starts_with(DEFAULT_CMDLINE) && a.contains(" psboot.root=/dev/nvme0n1p3 "), "{a}");
+    }
+
+    #[test]
+    fn the_command_line_handed_over() {
+        let own = "console=tty0 mitigations=off psboot.root=LABEL=a psboot.menu=0 psboot.ps5.rollback=1 \
+                   psboot.ps5.started_from=none quiet";
+        let a = handed_over("console=tty0 psboot.root=LABEL=b psboot.uefi=0", own, "AB-CD", false);
+        let want = "console=tty0 psboot.uefi=0 psboot.root=LABEL=a psboot.menu=0 psboot.ps5.rollback=1 \
+                    psboot.ps5.started_from=UUID=AB-CD";
+        assert_eq!(a, want);
+        let a = handed_over("quiet", "psboot.menu=0", "AB-CD", true);
+        assert_eq!(a, format!("quiet psboot.menu={} psboot.ps5.started_from=UUID=AB-CD", u64::MAX));
     }
 
     #[test]
