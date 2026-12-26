@@ -169,12 +169,12 @@ ln -s ../../bin/ps5-install "$R/usr/lib/psboot/psboot-install"
 pack "$R" "$1"
 
 # psboot.efi, which U-Boot starts, so the OS gets UEFI: the kernel and stage-1 on psboot-stub, with the version
-# psbootctl update orders builds by. As psboot_core::uki::version makes it, the version is <ps5-platform's
-# version>+<PSBOOT_PS5_BUILD>, which sorts after that release and before the next; without a build id the release alone,
+# psbootctl update orders builds by. As psboot_core::version::version makes it, the version is <the pinned psboot's,
+# a - as ~>+<PSBOOT_BUILD_ID>, which sorts after that release and before the next; without a build id the release alone,
 # older than any build of it. .psbmach: psbootctl puts no psboot.efi for another machine over it.
 if [ -n "${M:-}" ] && [ -e "$M/vmlinuz" ]; then
-    id="$(cargo pkgid --quiet --locked --manifest-path /src/Cargo.toml -p ps5-platform)"
-    v=".psbver:${id##*[#@]}${PSBOOT_PS5_BUILD:++$PSBOOT_PS5_BUILD}"
+    id="$(cargo pkgid --quiet --locked --manifest-path /src/Cargo.toml -p psboot-core)"
+    v=".psbver:$(echo "${id##*[#@]}" | sed 's/-/~/')${PSBOOT_BUILD_ID:++$PSBOOT_BUILD_ID}"
     "$PSBOOT_BUILD" uki /shim/psboot-stub.efi "$(dirname "$1")/psboot.efi" "$v" .psbmach:ps5 \
         ".initrd:@$1" ".linux:@$M/vmlinuz"
 fi
