@@ -3,9 +3,16 @@ use std::time::Duration;
 
 /// The page and its API, on every address.
 pub const PORT: u16 = 8085;
-/// HTTP workers: the PS5 browser can leave a response unsent for a minute.
-pub const WORKERS: usize = 4;
+/// What is read of a request, and for how long: its request line with the headers, and its body.
+pub const MAX_HEAD: usize = 16 << 10;
 pub const MAX_BODY: usize = 64 << 10;
+pub const READ_WAIT: Duration = Duration::from_secs(10);
+/// What is still taken of a refused request, for its sender to read the answer.
+pub const MAX_REFUSED: u64 = 1 << 20;
+/// The PS5 browser can leave a response unread for a minute.
+pub const WRITE_WAIT: Duration = Duration::from_secs(120);
+/// Connections of other devices at a time.
+pub const MAX_CONNECTIONS: usize = 32;
 /// After a wrong token, how long every request with one from its address is refused: guessing it takes long.
 pub const WRONG_TOKEN_WAIT: Duration = Duration::from_secs(1);
 /// How long the status keeps what it read of the USB drives; the page asks every 3 s.

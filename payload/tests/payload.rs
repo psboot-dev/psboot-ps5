@@ -419,6 +419,27 @@ fn only_the_pages_own_requests() {
     assert!(!no_store(&p.answer("GET", "/", &host, "")), "the page");
 }
 
+/// Bodies announced and not sent, however long, take neither the page nor the payload down.
+#[test]
+fn requests_that_do_not_end() {
+    let ps5 = Ps5::new("psboot-stalled");
+    let mut p = ps5.serve(&[]);
+    let open = |len: &str| {
+        let mut s = TcpStream::connect(("127.0.0.1", p.port)).unwrap();
+        write!(s, "POST /api/cancel HTTP/1.1\r\nContent-Length: {len}\r\n\r\n").unwrap();
+        s
+    };
+    let mut huge = open("18446744073709551615");
+    let _stalled: Vec<_> = (0..40).map(|_| open("2000")).collect();
+    let mut head = [0; 12];
+    huge.read_exact(&mut head).unwrap();
+    assert_eq!(&head, b"HTTP/1.1 413");
+    let t = std::time::Instant::now();
+    assert_eq!(p.code("GET", "status", &p.host()), 200);
+    assert!(t.elapsed() < Duration::from_secs(5), "the page waits for none of them");
+    assert!(!p.exited());
+}
+
 /// The status reads the USB drives when their nodes are other ones, not each time it is asked.
 #[test]
 fn the_status_keeps_what_it_read_of_the_drives() {

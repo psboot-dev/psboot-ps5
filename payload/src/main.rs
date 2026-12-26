@@ -8,6 +8,7 @@ mod data_dir_boot;
 mod disk;
 mod ext4;
 mod handoff;
+mod http;
 mod images;
 mod installed;
 mod loader;
@@ -21,16 +22,15 @@ mod qr;
 mod settings;
 mod store;
 
-use config::{LOG_BYTES, PORT, RETRY_WAIT, ROUTE_PROBE, TRIES, WORKERS};
+use config::{LOG_BYTES, PORT, RETRY_WAIT, ROUTE_PROBE, TRIES};
 use psboot_registry as registry;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::net::{TcpStream, UdpSocket};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use tiny_http::Server;
 
 const VERSION: &str = match option_env!("PSBOOT_VERSION") {
     Some(v) => v,
@@ -177,7 +177,7 @@ fn main() {
     std::panic::set_hook(Box::new(|info| toast(&format!("panic: {info}"))));
     uptime();
     registry::set_hooks(registry::Hooks { log, progress, tick: power_tick });
-    let Some(server) = listen() else {
+    let Some(listener) = listen() else {
         ps5os::open_browser();
         return;
     };
@@ -196,14 +196,7 @@ fn main() {
             api::start(Job::BootFiles, data_dir_boot::follow);
         }
     });
-    let server = std::sync::Arc::new(server);
-    let workers: Vec<_> = (0..WORKERS)
-        .map(|_| {
-            let server = server.clone();
-            std::thread::spawn(move || server.incoming_requests().for_each(api::handle))
-        })
-        .collect();
-    workers.into_iter().for_each(|w| drop(w.join()));
+    http::serve(&listener, api::handle)
 }
 
 static PORT_IN_USE: OnceLock<u16> = OnceLock::new();
@@ -214,13 +207,13 @@ pub fn port() -> u16 {
     PORT_IN_USE.get().copied().unwrap_or_else(want)
 }
 
-/// The server on port(). A payload already there is asked to quit; None if it has a job running.
-fn listen() -> Option<Server> {
+/// The listener on port(). A payload already there is asked to quit; None if it has a job running.
+fn listen() -> Option<TcpListener> {
     let want = port();
     for _ in 0..TRIES {
-        if let Ok(s) = Server::http(("0.0.0.0", want)) {
-            let _ = PORT_IN_USE.set(s.server_addr().to_ip().map_or(want, |a| a.port()));
-            return Some(s);
+        if let Ok(l) = TcpListener::bind(("0.0.0.0", want)) {
+            let _ = PORT_IN_USE.set(l.local_addr().map_or(want, |a| a.port()));
+            return Some(l);
         }
         let quit = TcpStream::connect(("127.0.0.1", want)).and_then(|mut c| {
             c.write_all(b"POST /api/quit HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n")?;

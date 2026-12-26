@@ -1,5 +1,6 @@
 //! The page and its JSON API.
-use crate::config::{DATA_DIR, DRIVES_KEPT, MAX_BODY, STACK, WRONG_TOKEN_WAIT};
+use crate::config::{DATA_DIR, DRIVES_KEPT, STACK, WRONG_TOKEN_WAIT};
+use crate::http::{Request, Response};
 use crate::method::{self, InstallMethod};
 use crate::{Job, SSID, STATE, VERSION, data_dir_boot, disk, images, local_ip, log, port, settings, toast, uptime};
 use ps5_platform::cmdline;
@@ -10,29 +11,20 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use tiny_http::{Header, Method, Request, Response};
 
-type Resp = Response<std::io::Cursor<Vec<u8>>>;
-
-fn reply(code: u16, kind: &str, body: Vec<u8>) -> Resp {
-    Response::from_data(body).with_status_code(code).with_header(Header::from_bytes("Content-Type", kind).unwrap())
-}
-
-fn json_reply(code: u16, v: Value) -> Resp {
-    reply(code, "application/json", v.to_string().into_bytes())
+fn json_reply(code: u16, v: Value) -> Response {
+    Response::new(code, "application/json", v.to_string().into_bytes())
 }
 
 /// Why a request another site's page could make is refused: a POST without JSON or from another
 /// Origin (cross-site request forgery), or a Host that is a name, not an address (DNS rebinding).
 fn refused(req: &Request) -> Option<&'static str> {
-    let header = |n: &'static str| req.headers().iter().find(|h| h.field.equiv(n)).map(|h| h.value.as_str());
-    let host = header("Host").unwrap_or("");
+    let host = req.header("Host").unwrap_or("");
     let name = match host.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),
         None => host.rsplit_once(':').map_or(host, |(h, _)| h),
@@ -40,9 +32,9 @@ fn refused(req: &Request) -> Option<&'static str> {
     if name != "localhost" && name.parse::<IpAddr>().is_err() {
         return Some("open psboot by the PS5's IP address, not by a name");
     }
-    let json = header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
-    let own = header("Origin").is_none_or(|o| o.strip_prefix("http://") == Some(host));
-    (*req.method() == Method::Post && !(json && own)).then_some("not a request of the psboot page")
+    let json = req.header("Content-Type").is_some_and(|c| c.starts_with("application/json"));
+    let own = req.header("Origin").is_none_or(|o| o.strip_prefix("http://") == Some(host));
+    (req.method == "POST" && !(json && own)).then_some("not a request of the psboot page")
 }
 
 /// What a request from another address needs as `Authorization: Bearer`: made at start, shown on the PS5's own page.
@@ -57,7 +49,7 @@ fn token() -> &'static str {
 }
 
 fn from_ps5(req: &Request) -> bool {
-    req.remote_addr().is_some_and(|a| a.ip().is_loopback())
+    req.from.is_loopback()
 }
 
 enum Auth {
@@ -70,8 +62,8 @@ enum Auth {
 
 /// The token given from the address `from` against [`token`], unless a wrong one came from there too recently; a
 /// wrong one locks that address alone for WRONG_TOKEN_WAIT, so that no device keeps the others out.
-fn check_token(given: &str, from: Option<IpAddr>) -> Auth {
-    static LOCKED_UNTIL: Mutex<BTreeMap<Option<IpAddr>, Instant>> = Mutex::new(BTreeMap::new());
+fn check_token(given: &str, from: IpAddr) -> Auth {
+    static LOCKED_UNTIL: Mutex<BTreeMap<IpAddr, Instant>> = Mutex::new(BTreeMap::new());
     let mut locked = LOCKED_UNTIL.lock().unwrap();
     let now = Instant::now();
     locked.retain(|_, until| now < *until);
@@ -94,39 +86,30 @@ fn auth(req: &Request, path: &str) -> Auth {
     if from_ps5(req) && (crate::registry::test_hook("PSBOOT_TOKEN_ALL").is_none() || path == "/api/status") {
         return Auth::Ok;
     }
-    let given = req.headers().iter().find(|h| h.field.equiv("Authorization")).map(|h| h.value.as_str());
-    let from = req.remote_addr().map(|a| a.ip());
-    given.and_then(|a| a.strip_prefix("Bearer ")).map_or(Auth::NoToken, |t| check_token(t, from))
+    let given = req.header("Authorization");
+    given.and_then(|a| a.strip_prefix("Bearer ")).map_or(Auth::NoToken, |t| check_token(t, req.from))
 }
 
 /// `f` with the POST's JSON arguments; T's defaults when it has none.
-fn with<T: DeserializeOwned + Default>(req: &mut Request, f: impl FnOnce(T) -> Resp) -> Resp {
+fn with<T: DeserializeOwned + Default>(req: &Request, f: impl FnOnce(T) -> Response) -> Response {
     match body(req) {
         Ok(args) => f(args),
         Err(res) => res,
     }
 }
 
-fn body<T: DeserializeOwned + Default>(req: &mut Request) -> Result<T, Resp> {
-    let mut body = Vec::new();
-    let read = req.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut body);
-    if read.is_err() {
-        return Err(json_reply(400, json!({ "error": "could not read the request" })));
-    }
-    if body.len() > MAX_BODY {
-        return Err(json_reply(413, json!({ "error": format!("more than {MAX_BODY} bytes") })));
-    }
-    if body.iter().all(u8::is_ascii_whitespace) {
+fn body<T: DeserializeOwned + Default>(req: &Request) -> Result<T, Response> {
+    if req.body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
-    serde_json::from_slice(&body).map_err(|e| json_reply(400, json!({ "error": e.to_string() })))
+    serde_json::from_slice(&req.body).map_err(|e| json_reply(400, json!({ "error": e.to_string() })))
 }
 
 /// The page, which no other site may frame.
-fn page() -> Resp {
-    reply(200, "text/html; charset=utf-8", include_bytes!("index.html").to_vec())
-        .with_header(Header::from_bytes("X-Frame-Options", "DENY").unwrap())
-        .with_header(Header::from_bytes("Content-Security-Policy", "frame-ancestors 'none'").unwrap())
+fn page() -> Response {
+    Response::new(200, "text/html; charset=utf-8", include_bytes!("index.html").to_vec())
+        .with("X-Frame-Options", "DENY")
+        .with("Content-Security-Policy", "frame-ancestors 'none'")
 }
 
 #[derive(Deserialize, Default)]
@@ -141,13 +124,12 @@ fn query_arg<'a>(query: &'a str, key: &str) -> &'a str {
 }
 
 /// `res` to `req`; an API answer, which can hold the token, kept by no browser.
-fn respond(req: Request, api: bool, res: Resp) {
-    let res = if api { res.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()) } else { res };
-    let _ = req.respond(res);
+fn respond(req: Request, api: bool, res: Response) {
+    req.respond(&if api { res.with("Cache-Control", "no-store") } else { res });
 }
 
-pub fn handle(mut req: Request) {
-    let url = req.url().to_string();
+pub fn handle(req: Request) {
+    let url = req.url.clone();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     let api = path.starts_with("/api/");
     if let Some(why) = refused(&req) {
@@ -162,20 +144,20 @@ pub fn handle(mut req: Request) {
     if let Some((code, why)) = refusal {
         return respond(req, api, json_reply(code, json!({ "error": why })));
     }
-    let res = match (req.method().clone(), path) {
-        (Method::Get, "/") => page(),
-        (Method::Get, "/logo.bmp") => reply(200, "image/bmp", psboot_logo::LOGO.to_vec()),
-        (Method::Get, "/api/status") => json_reply(200, status(from_ps5(&req))),
-        (Method::Get, "/api/images") => json_reply(200, images::list()),
-        (Method::Get, "/api/log") => log_since(query_arg(query, "from").parse().unwrap_or(0)),
-        (Method::Get, "/api/file") => match file_path(query_arg(query, "name")) {
+    let res = match (req.method.as_str(), path) {
+        ("GET", "/") => page(),
+        ("GET", "/logo.bmp") => Response::new(200, "image/bmp", psboot_logo::LOGO.to_vec()),
+        ("GET", "/api/status") => json_reply(200, status(from_ps5(&req))),
+        ("GET", "/api/images") => json_reply(200, images::list()),
+        ("GET", "/api/log") => log_since(query_arg(query, "from").parse().unwrap_or(0)),
+        ("GET", "/api/file") => match file_path(query_arg(query, "name")) {
             Some(p) => json_reply(200, json!({ "text": std::fs::read_to_string(p).ok() })),
             None => json_reply(404, json!({ "error": "no such file" })),
         },
-        (Method::Post, "/api/file") => with(&mut req, |t: Text| save_file(query_arg(query, "name"), &t.text)),
-        (Method::Post, "/api/settings") => {
+        ("POST", "/api/file") => with(&req, |t: Text| save_file(query_arg(query, "name"), &t.text)),
+        ("POST", "/api/settings") => {
             let local = from_ps5(&req);
-            with(&mut req, |s: settings::Settings| {
+            with(&req, |s: settings::Settings| {
                 if s.sets_lan_token() && !local {
                     return json_reply(403, json!({ "error": "the code is turned on or off on the PS5 only" }));
                 }
@@ -185,13 +167,13 @@ pub fn handle(mut req: Request) {
                 }
             })
         }
-        (Method::Post, "/api/reinstall") => install::<method::Reinstall>(&mut req),
-        (Method::Post, "/api/data-dir-boot") => install::<method::DataDirBoot>(&mut req),
-        (Method::Post, "/api/boot-files") => install::<method::BootFiles>(&mut req),
-        (Method::Post, "/api/linux") => install::<method::Linux>(&mut req),
-        (Method::Post, "/api/store") => install::<method::Store>(&mut req),
-        (Method::Post, "/api/cancel") => cancel(),
-        (Method::Post, "/api/quit") => match quit() {
+        ("POST", "/api/reinstall") => install::<method::Reinstall>(&req),
+        ("POST", "/api/data-dir-boot") => install::<method::DataDirBoot>(&req),
+        ("POST", "/api/boot-files") => install::<method::BootFiles>(&req),
+        ("POST", "/api/linux") => install::<method::Linux>(&req),
+        ("POST", "/api/store") => install::<method::Store>(&req),
+        ("POST", "/api/cancel") => cancel(),
+        ("POST", "/api/quit") => match quit() {
             Some(j) => json_reply(409, json!({ "error": format!("{j} is running") })),
             None => {
                 log("a new psboot takes over");
@@ -215,12 +197,12 @@ fn quit() -> Option<Job> {
     s.job
 }
 
-fn log_since(from: usize) -> Resp {
+fn log_since(from: usize) -> Response {
     let s = STATE.lock().unwrap();
     json_reply(200, json!({ "next": s.log.next(), "lines": s.log.from(from), "job": s.job, "progress": s.progress }))
 }
 
-fn cancel() -> Resp {
+fn cancel() -> Response {
     if let Some(j) = running() {
         CANCEL.store(true, Ordering::Relaxed);
         log(&format!("{j}: cancelling"));
@@ -236,7 +218,7 @@ fn file_path(name: &str) -> Option<PathBuf> {
     }
 }
 
-fn save_file(name: &str, text: &str) -> Resp {
+fn save_file(name: &str, text: &str) -> Response {
     let Some(path) = file_path(name) else {
         return json_reply(404, json!({ "error": "no such file" }));
     };
@@ -367,14 +349,14 @@ fn status(from_ps5: bool) -> Value {
 }
 
 /// The page's request for `M`, started as its job unless refused.
-fn install<M: InstallMethod>(req: &mut Request) -> Resp {
+fn install<M: InstallMethod>(req: &Request) -> Response {
     with(req, |m: M| match m.check() {
         Ok(()) => start(M::JOB, move || m.run()),
         Err(e) => json_reply(400, json!({ "error": e })),
     })
 }
 
-pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Resp {
+pub fn start(job: Job, f: impl FnOnce() -> Result<(), String> + Send + 'static) -> Response {
     {
         let mut s = STATE.lock().unwrap();
         if let Some(j) = s.job {
@@ -417,14 +399,14 @@ mod tests {
     #[test]
     fn no_job_starts_once_quitting() {
         assert!(quit().is_none());
-        assert_eq!(start(Job::Store, || Ok(())).status_code().0, 409);
+        assert_eq!(start(Job::Store, || Ok(())).code, 409);
         assert!(running().is_none());
     }
 
     /// A wrong token keeps its sender out for a moment, and nobody else.
     #[test]
     fn a_wrong_token_locks_its_address_alone() {
-        let from = |n: u8| Some(IpAddr::from([192, 168, 1, n]));
+        let from = |n: u8| IpAddr::from([192, 168, 1, n]);
         assert!(matches!(check_token("wrong", from(2)), Auth::WrongToken));
         assert!(matches!(check_token(token(), from(2)), Auth::Locked));
         assert!(matches!(check_token(token(), from(3)), Auth::Ok));
