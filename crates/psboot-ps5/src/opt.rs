@@ -4,6 +4,8 @@ use psboot::{boolean, kernel_option, option};
 pub const BOOT_LOGS: &str = "ps5.boot_logs";
 pub const BOOT_TRIES: &str = "ps5.boot_tries";
 pub const CHAINED: &str = "ps5.chained";
+/// `=1`, by the kernel that kexecs psboot: its amdgpu has started the GPU ([`gpu_on`]).
+pub const GPU_ON: &str = "ps5.gpu_on";
 pub const KEEP_DISPLAY: &str = "ps5.keep_display";
 /// amdgpu's own parameter for [`KEEP_DISPLAY`].
 pub const KEEP_DISPLAY_PARAM: &str = "/sys/module/amdgpu/parameters/keep_display";
@@ -31,6 +33,16 @@ pub fn kernel_on(key: &str) -> bool {
     is_on(kernel_option(key))
 }
 
+/// Whether the GPU was started since the PS5 OS, by this kernel's amdgpu or one before.
+pub fn gpu_on() -> bool {
+    std::path::Path::new(KEEP_DISPLAY_PARAM).exists() || kernel_on(GPU_ON)
+}
+
+/// `args` for the next psboot, with [`GPU_ON`] when `on`.
+pub fn with_gpu_on(args: &str, on: bool) -> String {
+    if on { ps5_platform::cmdline::set(args, &arg(GPU_ON), "1") } else { args.into() }
+}
+
 fn is_on(value: Option<String>) -> bool {
     value.as_deref().and_then(boolean) == Some(true)
 }
@@ -44,6 +56,12 @@ mod tests {
         let on = |v: Option<&str>| is_on(v.map(String::from));
         assert!(["1", "yes", "true", "on", "ON"].iter().all(|v| on(Some(v))));
         assert!(!["0", "no", "off", "", "2"].iter().any(|v| on(Some(v))) && !on(None));
+    }
+
+    #[test]
+    fn the_gpu_is_on() {
+        assert_eq!(with_gpu_on("quiet psboot.menu=0", true), "quiet psboot.menu=0 psboot.ps5.gpu_on=1");
+        assert_eq!(with_gpu_on("quiet", false), "quiet");
     }
 
     #[test]

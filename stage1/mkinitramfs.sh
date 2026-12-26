@@ -131,6 +131,7 @@ add_modules() { # <list> <name in /modules>
     echo "$2: $(tr '\n' ' ' < "$R/modules/$2")"
 }
 add_modules /src/stage1/modules stage1.list "${3:-none}"
+sed '/^amdgpu$/q' "$R/modules/stage1.list" > "$R/modules/gpu.list"
 add_modules /src/stage1/modules.bt bt.list "${3:-none}"
 add_modules /src/stage1/modules.net net.list "${3:-none}"
 add_modules /src/stage1/modules.partition partition.list "${3:-none}"
