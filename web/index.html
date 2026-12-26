@@ -186,9 +186,9 @@
     <li><strong>In Linux</strong>, with the network, for a drive whose partition is <code>/dev/sdb1</code>:
       <pre><code>sudo ps5-install store ghcr.io/ublue-os/bazzite:stable --to /dev/sdb1</code></pre></li>
   </ul>
-  <p class="dim">The image store is trusted as much as the USB drive: the digests are checked, there are no
-    signatures. An install to a USB drive can leave room for one: <strong>Data partition</strong> under Advanced adds
-    an exFAT partition at the end of a drive it erases.</p>
+  <p class="dim">The image store is trusted as much as the USB drive: the digests are checked; of
+    signatures only the kernel's is, when it is installed. An install to a USB drive can leave room for one:
+    <strong>Data partition</strong> under Advanced adds an exFAT partition at the end of a drive it erases.</p>
 
   <h2>Day to day</h2>
   <ul>

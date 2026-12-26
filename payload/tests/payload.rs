@@ -502,6 +502,7 @@ fn a_usb_drive_without_linux() {
     pipe(&ps5.w.0, "sfdisk", &["--quiet", "fs/dev/da1"], b"label: gpt\nstart=2048, size=4096, name=ps5root\n");
     sized(&p("fs/dev/da1p1"), 2 << 20);
     let payload = ps5.serve(&[("PSBOOT_LOADER_SHA256", &sum(&elf)), ("PSBOOT_ELF_LOADER", &at)]);
+    payload.post("settings", r#"{"usb_data_gib":"64"}"#);
 
     eprintln!("=== the page lists the USB drives, with their sizes and whether they have Linux ===");
     let s = payload.json("status");
@@ -542,8 +543,8 @@ fn a_usb_drive_without_linux() {
     });
     let installer = &got.initrd[archive(&got.initrd).len()..];
     let conf = ps5.installer_conf_of(installer);
-    let want =
-        "image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\ntarget=usb\nusb_size=100663296\n";
+    let want = "image=ghcr.io/someone/ps5-bazzite:latest\nfilesystem=ext4\nbackend=ostree\nusb_data_gib=64\ntarget=usb\n\
+                usb_size=100663296\n";
     assert!(conf.starts_with(want), "{conf}");
     assert!(!conf.contains("runtime="), "its own: {conf}");
     assert!(got.kernel == read(&p("boot/uboot-shim")), "U-Boot");
@@ -964,6 +965,11 @@ fn start_linux() {
     eprintln!("=== the menu: stage-1 shows none by itself ===");
     let once = format!("psboot.menu={}", u64::MAX);
     assert!(sent(r#"{"menu":true}"#).cmdline.ends_with(&format!(" {once}")));
+
+    eprintln!("=== the menu of the psboot in /data, not of the one on the M.2 SSD's ESP ===");
+    assert_eq!(payload.send("linux", br#"{"data_dir_menu":true}"#), 400, "a start from /data only");
+    let got = sent(r#"{"data_dir_menu":true,"from":"data_dir"}"#).cmdline;
+    assert!(got.ends_with(&format!(" psboot.ps5.chained=1 {once} psboot.ps5.started_from=none")), "{got}");
 
     eprintln!("=== kernel arguments that do not fit, and a USB drive asked for without one ===");
     fs::write(p("fs/mnt/usb0/cmdline.txt"), "x".repeat(2040)).unwrap();
@@ -1389,10 +1395,8 @@ fn the_data_partition_setting() {
     for bad in ["6.5", "0", "-1", "lots"] {
         assert_eq!(payload.send("settings", json!({"usb_data_gib": bad}).to_string().as_bytes()), 400, "{bad}");
     }
-    payload.post("settings", r#"{"image":"bazzite","usb_data_gib":" 64 "}"#);
+    payload.post("settings", r#"{"usb_data_gib":" 64 "}"#);
     assert_eq!(payload.json("status")["install"]["usb_data_gib"], "64");
-    assert!(payload.job("data-dir-boot", INSTALL));
-    assert!(has(&ps5.installer_conf(DATA), "usb_data_gib=64"));
     payload.post("settings", r#"{"usb_data_gib":""}"#);
     assert!(payload.json("status")["install"]["usb_data_gib"].is_null());
 }

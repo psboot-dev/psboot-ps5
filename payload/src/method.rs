@@ -88,13 +88,18 @@ impl InstallMethod for BootFiles {
     }
 }
 
+/// `=1`: a psboot started from /data goes on itself, not in the one on the ESP of the root's disk.
+const CHAINED: &str = "psboot.ps5.chained";
+
 /// Start Linux, with the page's choice for this start: with `rollback` the deployment stage-1 finds before the
-/// default one, or with `menu` stage-1's menu, which has none by itself. `from` picks the boot files.
+/// default one, or with `menu` stage-1's menu, which has none by itself, or with `data_dir_menu` that of the psboot in
+/// /data, for when the one on the M.2 SSD's ESP does not come up. `from` picks the boot files.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Linux {
     rollback: bool,
     menu: bool,
+    data_dir_menu: bool,
     from: Source,
 }
 
@@ -104,6 +109,8 @@ impl Linux {
     fn args(&self) -> String {
         if self.rollback {
             format!("{}=1", arg::ROLLBACK)
+        } else if self.data_dir_menu {
+            format!("{CHAINED}=1 {}={}", arg::MENU, arg::MENU_WAITS)
         } else if self.menu {
             format!("{}={}", arg::MENU, arg::MENU_WAITS)
         } else {
@@ -114,6 +121,13 @@ impl Linux {
 
 impl InstallMethod for Linux {
     const JOB: Job = Job::Linux;
+
+    fn check(&self) -> Result<(), String> {
+        match self.data_dir_menu && self.from != Source::DataDir {
+            true => Err("the menu of the psboot in /data needs a start from there".into()),
+            false => Ok(()),
+        }
+    }
 
     fn run(self) -> Result<(), String> {
         loader::start(&self.args(), self.from)
@@ -138,5 +152,16 @@ impl InstallMethod for Store {
 
     fn run(self) -> Result<(), String> {
         store::run(&images::normalize(&self.image), &self.to)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chained_as_psboot_ps5_reads_it() {
+        let opt = include_str!("../../crates/psboot-ps5/src/opt.rs");
+        assert!(opt.contains(&format!("CHAINED: &str = \"{}\"", CHAINED.strip_prefix("psboot.").unwrap())));
     }
 }

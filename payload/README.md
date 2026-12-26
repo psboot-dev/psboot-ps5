@@ -10,7 +10,9 @@ Installs Linux on a USB drive or on the PS5's M.2 SSD, and starts it with psboot
   the M.2 SSD, the next start of Linux installs; an M.2 SSD without Linux is ERASED, games too, after a countdown. To
   divide the SSD yourself: "Keep the Linux on the M.2 SSD", then Start Linux with the boot menu on the TV, and "Install
   from bootc" there.
-- Start Linux: from the boot files on a USB drive, else from those in `/data/ps5-linux/`.
+- Start Linux: from the boot files on a USB drive, else from those in `/data/ps5-linux/`, which go on in the psboot on
+  the M.2 SSD. When that one does not come up: Boot, "The boot menu of the psboot in /data/ps5-linux/"
+  (`psboot.ps5.chained=1`).
 - Offline installs: "Download to the USB drive for an offline install" stores an image on another USB drive, which
   the installer takes instead of the network
   ([Offline installs](https://github.com/psboot-dev/psboot-ps5#offline-installs)).
