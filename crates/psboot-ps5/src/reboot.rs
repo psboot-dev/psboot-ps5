@@ -1,10 +1,10 @@
 //! `psboot-ps5 load`, before a reboot: the kernel it kexecs into.
 use crate::count::COUNTER;
-use crate::firmware::{HANDED_ON, KEPT_PAIRINGS, bt_sync, in_front};
+use crate::firmware::{BUNDLE_FIRMWARE, HANDED_ON, IW620, KEPT_PAIRINGS, bt_sync, in_front};
 use crate::{fat, opt};
 use ps5_platform::root::{CONNECTION, PSBOOT_EFI};
 use ps5_platform::{CMDLINE_TXT, DEFAULT_CMDLINE, boot_files};
-use psboot::cpio::{DIR, Entry, FILE};
+use psboot::cpio::{Entry, FILE, with_dirs};
 use psboot::{cmdline, kexec, log};
 use psboot_bootc_layout::next;
 use psboot_bootc_layout::reboot::{self as warm, PARAM};
@@ -122,7 +122,7 @@ pub fn load() -> Result<(), String> {
     let handed = Path::new("/run").join(HANDED_ON);
     let kept = if handed.is_file() { handed } else { Path::new("/var").join(KEPT_PAIRINGS) };
     let joined = Path::new("/run/psboot-ps5-initrd.img");
-    let loaded = kexec::load(&kernel, &with_pairings(&initrd, &kept, joined), &args);
+    let loaded = kexec::load(&kernel, &with_handed(&initrd, &kept, Path::new(BUNDLE_FIRMWARE), joined), &args);
     // The kernel has its copy: the link keys stay in no other file.
     let _ = fs::remove_file(joined);
     loaded.map_err(|e| format!("kexec: {e}"))?;
@@ -219,15 +219,22 @@ fn cold_display(on_fat: bool, b: &Path) {
     log!("reboot psboot-shim: {}'s shim, the display off first", b.display());
 }
 
-/// The initrd with the pairings stage-1 kept or handed on in front, as the connection.json the loader hands over: psboot
-/// knows them after a warm reboot too. Wi-Fi networks only from a psboot/connection.json the user put next to psboot.
-fn with_pairings(initrd: &Path, kept: &Path, out: &Path) -> PathBuf {
-    let Some(json) = fs::read(kept).ok().and_then(|k| bt_sync(&k)) else { return initrd.into() };
-    let entries = [Entry::new("psboot", DIR | 0o755, &[]), Entry::new(CONNECTION, FILE | 0o600, &json)];
-    match in_front(entries, initrd, out, 0o600) {
+/// The initrd with what the loader hands over in front, as it does: psboot knows it after a warm reboot too. The
+/// pairings stage-1 kept or handed on, Wi-Fi networks only from a psboot/connection.json the user put next to psboot;
+/// and the IW620 firmware in `firmware`, which a system on the bundle may have in memory only.
+fn with_handed(initrd: &Path, kept: &Path, firmware: &Path, out: &Path) -> PathBuf {
+    let json = fs::read(kept).ok().and_then(|k| bt_sync(&k));
+    let fw = fs::read(firmware.join(IW620)).ok().filter(|d| !d.is_empty());
+    let name = format!("lib/firmware/{IW620}");
+    let json = json.iter().map(|d| Entry::new(CONNECTION, FILE | 0o600, d));
+    let entries: Vec<_> = json.chain(fw.iter().map(|d| Entry::new(&name, FILE | 0o644, d))).collect();
+    if entries.is_empty() {
+        return initrd.into();
+    }
+    match in_front(with_dirs(entries), initrd, out, 0o600) {
         Ok(_) => out.into(),
         Err(e) => {
-            log!("{}: {e}; the pairings are not handed over", out.display());
+            log!("{}: {e}; the pairings and the Wi-Fi firmware are not handed over", out.display());
             initrd.into()
         }
     }
@@ -310,14 +317,15 @@ mod tests {
         let d = std::env::temp_dir().join(format!("psboot-ps5-reboot-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let (initrd, kept, out) = (d.join("initrd.img"), d.join("ps5-bt-sync.json"), d.join("out.img"));
+        let fw = d.join("firmware");
         fs::write(&initrd, b"MZ rest").unwrap();
-        assert_eq!(with_pairings(&initrd, &kept, &out), initrd, "nothing kept");
+        assert_eq!(with_handed(&initrd, &kept, &fw, &out), initrd, "nothing kept");
         fs::write(&kept, br#"{"version":2,"devices":[]}"#).unwrap();
-        assert_eq!(with_pairings(&initrd, &kept, &out), initrd, "no pairings");
+        assert_eq!(with_handed(&initrd, &kept, &fw, &out), initrd, "no pairings");
         let pad = r#"{"peer":"A0:5A:5E:01:02:03","type":4,"key":"00112233445566778899AABBCCDDEEFF"}"#;
         let edited = format!(r#"{{"version":2,"devices":[{pad}],"networks":[{{"ssid":"Home","psk":"secret"}}]}}"#);
         fs::write(&kept, &edited).unwrap();
-        let got = fs::read(with_pairings(&initrd, &kept, &out)).unwrap();
+        let got = fs::read(with_handed(&initrd, &kept, &fw, &out)).unwrap();
         // The shim finds the UKI right after the archive's end, as after the loader's.
         let (archive, rest) = got.split_at(got.len() - 7);
         assert!(rest == b"MZ rest" && archive.len() % 4 == 0);
@@ -327,6 +335,12 @@ mod tests {
         let j: serde_json::Value = serde_json::from_slice(entries[1].data).unwrap();
         assert_eq!(j["devices"], serde_json::from_str::<serde_json::Value>(&format!("[{pad}]")).unwrap());
         assert!(j.get("networks").is_none(), "never Wi-Fi networks: {j}");
+        fs::create_dir_all(fw.join("nxp")).unwrap();
+        fs::write(fw.join(IW620), "firmware").unwrap();
+        let got = fs::read(with_handed(&initrd, &d.join("none"), &fw, &out)).unwrap();
+        let entries = psboot::cpio::read(got.strip_suffix(b"MZ rest").unwrap()).unwrap();
+        let names: Vec<_> = entries.iter().map(|e| e.name).collect();
+        assert_eq!(names, ["lib", "lib/firmware", "lib/firmware/nxp", &format!("lib/firmware/{IW620}")]);
         fs::remove_dir_all(&d).unwrap();
     }
 }

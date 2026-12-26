@@ -242,13 +242,20 @@ pub fn keep_wifi(var: Option<&Path>) {
 /// for the OS's /run.
 const BUNDLE_FILES: &str = "usr/lib/psboot-kernel";
 
-/// For an OS on the platform kernel's bundle, the initrd with the kept IW620 firmware and the handed pairings in front:
-/// the bundle has what an image's units do with them. The pairings are in memory only, never in the OS's /var.
-fn for_bundle(var: &Path, handed: Option<&[u8]>, initrd: &Path, out: &Path) -> Option<PathBuf> {
-    if !has_bundle(var) {
-        return None;
-    }
-    let fw = fs::read(var.join("lib/psboot-ps5/firmware").join(IW620)).ok().filter(|d| !d.is_empty());
+/// Where the bundle's firmware is in an OS on it.
+pub const BUNDLE_FIRMWARE: &str = "/run/psboot-kernel/firmware";
+
+/// Whether `kernel` is a bundle's, which psboot put in place of the entry's: also a system's without a /var that stage-1
+/// knows (a distribution's live image, its package-based install).
+fn of_bundle(kernel: &Path) -> bool {
+    kernel.starts_with("/tmp/psboot/bundle")
+}
+
+/// For an OS on the platform kernel's bundle, the initrd with the IW620 firmware, the first of `firmware` there is, and
+/// the handed pairings in front: the bundle has what an image's units do with them. The pairings are in memory only,
+/// never in the OS's /var.
+fn for_bundle(firmware: &[PathBuf], handed: Option<&[u8]>, initrd: &Path, out: &Path) -> Option<PathBuf> {
+    let fw = firmware.iter().find_map(|d| fs::read(d.join(IW620)).ok().filter(|d| !d.is_empty()));
     let fw = fw.map(|d| (format!("{BUNDLE_FILES}/firmware/{IW620}"), 0o644, d));
     let pairings = handed.and_then(bt_sync).map(|d| (format!("{BUNDLE_FILES}/run/{HANDED_ON}"), 0o600, d));
     let files: Vec<_> = fw.into_iter().chain(pairings).collect();
@@ -323,9 +330,12 @@ impl Plugin for Handed {
             b.initrd = i;
         }
         keep_wifi(var);
-        if let Some(i) = var.and_then(|v| for_bundle(v, handed.as_deref(), &b.initrd, Path::new("/initrd-bundle.img")))
-        {
-            b.initrd = i;
+        if of_bundle(&b.kernel) || var.is_some_and(has_bundle) {
+            let kept = var.map(|v| v.join("lib/psboot-ps5/firmware"));
+            let firmware: Vec<_> = [PathBuf::from("/lib/firmware")].into_iter().chain(kept).collect();
+            if let Some(i) = for_bundle(&firmware, handed.as_deref(), &b.initrd, Path::new("/initrd-bundle.img")) {
+                b.initrd = i;
+            }
         }
         if var.is_some_and(|v| v.starts_with(ROOT)) {
             umount(ROOT_C);
@@ -474,13 +484,16 @@ mod tests {
         fs::write(&kept, "iw620").unwrap();
         fs::write(&initrd, "rest").unwrap();
         let handed = Some(HANDED.as_bytes());
-        assert_eq!(for_bundle(&var, handed, &initrd, &out), None, "an image's own units take them");
+        assert!(!has_bundle(&var), "an image's own units take them");
         let units = var.join(kernel_bundle::DIR).join(kernel_bundle::UNITS);
         fs::create_dir_all(units.parent().unwrap()).unwrap();
         fs::write(&units, "psboot-kernel.service\n").unwrap();
         assert!(!has_bundle(&var), "a bundle without the PS5's units");
         fs::write(&units, format!("psboot-kernel.service\n{BUNDLE_UNIT}\n")).unwrap();
-        assert_eq!(for_bundle(&var, handed, &initrd, &out), Some(out.clone()));
+        assert!(has_bundle(&var) && of_bundle(Path::new("/tmp/psboot/bundle/vmlinuz")));
+        // Stage-1's own first, which this one has not.
+        let firmware = [t.join("own"), var.join("lib/psboot-ps5/firmware")];
+        assert_eq!(for_bundle(&firmware, handed, &initrd, &out), Some(out.clone()));
         let got = fs::read(&out).unwrap();
         let entries = cpio::read(got.strip_suffix(b"rest").unwrap()).unwrap();
         let got: Vec<_> = entries.iter().map(|e| (e.name, e.mode)).collect();
@@ -494,7 +507,7 @@ mod tests {
         assert_eq!((entries[5].data, entries[8].data), (&b"iw620"[..], &bt_sync(HANDED.as_bytes()).unwrap()[..]));
         assert_eq!(files(&var).len(), 2, "no pairings in /var");
         fs::remove_file(&kept).unwrap();
-        assert_eq!(for_bundle(&var, None, &initrd, &out), None, "nothing to pass on");
+        assert_eq!(for_bundle(&firmware, None, &initrd, &out), None, "nothing to pass on");
         fs::remove_dir_all(&t).unwrap();
     }
 
