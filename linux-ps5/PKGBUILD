@@ -1,0 +1,45 @@
+# Maintainer: psboot-ps5 <https://github.com/psboot-dev/psboot-ps5>
+pkgbase=linux-ps5
+pkgname=("$pkgbase" "$pkgbase-headers")
+pkgver=7.3.3
+pkgrel=16
+pkgdesc='Linux for the PS5'
+arch=(x86_64)
+url=https://github.com/psboot-dev/psboot-ps5
+license=(GPL-2.0-only LicenseRef-AMD-firmware)
+makedepends=(bc bison cpio flex gettext kmod libelf openssl pahole perl python rsync tar xz zstd)
+options=(!strip !debug !buildflags !makeflags)
+source=("linux-ps5_7.3.3.orig.tar.xz::https://cdn.kernel.org/pub/linux/kernel/v${pkgver%%.*}.x/linux-$pkgver.tar.xz" ps5.patch)
+sha256sums=(79c66dde66cd96877fcde8f7d36aec946b1f423d2b97b5a7b1751b75c764f3d1 ce5ea0a29085e03c2f84f0d7e8d14b0cde428501f9c0a458c68121fd822703de)
+_kver=7.3.3-16-ps5
+
+prepare() {
+    cd "linux-$pkgver"
+    patch -Np1 -i ../ps5.patch
+}
+
+build() {
+    cd "linux-$pkgver"
+    bash ps5/build.sh compile "$_kver"
+}
+
+_package() {
+    pkgdesc+=': the kernel and its modules'
+    depends=(coreutils initramfs kmod)
+    cd "linux-$pkgver"
+    bash ps5/build.sh image "$pkgdir"
+    install -D -m 0644 ps5/firmware/LICENSE.amdgpu "$pkgdir/usr/share/licenses/$pkgbase/LICENSE.amdgpu"
+    # mkinitcpio names the kernel by it.
+    echo "$pkgbase" > "$pkgdir/usr/lib/modules/$_kver/pkgbase"
+}
+
+_package-headers() {
+    pkgdesc+=': headers to build modules with'
+    depends=(gcc libelf make openssl pahole xxhash)
+    cd "linux-$pkgver"
+    bash ps5/build.sh headers "$pkgdir" "/usr/lib/modules/$_kver/build"
+}
+
+for _p in "${pkgname[@]}"; do
+    eval "package_$_p() { $(declare -f "_package${_p#"$pkgbase"}"); _package${_p#"$pkgbase"}; }"
+done
