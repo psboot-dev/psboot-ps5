@@ -6,7 +6,7 @@ use crate::{log, sys};
 use ps5_platform::cmdline;
 use ps5_platform::probe::{PROBE, fs_in, probe};
 use ps5_platform::root::{Disks, PENDING, USB_ROOT};
-use psboot_images::settings::{Backend, EXT4, Filesystem};
+use psboot_images::settings::{Backend, EXT4, Filesystem, USB_DATA_GIB, usb_data_gib};
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::os::unix::fs::FileExt;
@@ -214,11 +214,15 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
     if image.is_empty() {
         return Err("no image named for the USB drive".into());
     }
+    let (data, and) = match usb_data_gib(&crate::settings::conf())? {
+        0 => (String::new(), String::new()),
+        n => (format!("{USB_DATA_GIB}={n}\n"), format!(" beside a data partition of {n} GiB")),
+    };
     log(&format!("looking up {image}"));
     crate::registry::find_layer(image)?;
     let mut files = crate::data_dir_boot::boot_files("")?;
     let settings = crate::settings::installer(
-        &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n"),
+        &format!("image={image}\nfilesystem={fs}\nbackend={backend}\n{data}"),
         crate::settings::InstallTarget::Usb(Some(d.size)),
     );
     let installer = crate::data_dir_boot::installer(&files, settings.as_bytes())?;
@@ -227,7 +231,7 @@ fn erase(drive: &Path, image: &str, fs: &str, backend: &str) -> Result<(), Strin
     let net = crate::settings::first_wifi().map_or(String::new(), |s| format!(" or in reach of the Wi-Fi {s}"));
     log(&format!(
         "Linux starts the installer: with the ethernet cable in{net}, it ERASES {dev} ({} MiB), installs {image} on \
-         it as {fs} on {backend}, then boots it.",
+         it as {fs} on {backend}{and}, then boots it.",
         d.size >> 20
     ));
     crate::toast(&format!("Starting Linux to erase the USB drive and install {image}."));

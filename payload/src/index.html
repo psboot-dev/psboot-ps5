@@ -63,8 +63,8 @@
     <li id="o-data-dir"><b class="data-dir"></b> <span class="dim"></span></li>
   </ol>
   <label>From <select id="from" onchange="show()"><option value="">The boot order</option><option value="usb">The USB drive</option><option value="data_dir"></option></select></label>
-  <label>Boot <select id="entry"><option value="">Default: what cmdline.txt boots</option><option value="rollback">Its previous deployment (rollback)</option><option value="menu">The boot menu on the TV</option></select></label>
-  <div class="dim note">For this start only.</div>
+  <label>Boot <select id="entry" onchange="show()"><option value="">Default: what cmdline.txt boots</option><option value="rollback">Its previous deployment (rollback)</option><option value="menu">The boot menu on the TV</option><option value="data_dir_menu"></option></select></label>
+  <div class="dim note">For this start only.<span id="entry-info" hidden> For when the psboot on the M.2 SSD, which a start from <span class="data-dir"></span> goes on in, does not come up.</span></div>
   <button id="linux" onclick="startLinux()">Start Linux</button>
 </section>
 
@@ -85,7 +85,7 @@
 
   <label id="image-box">Image
     <select id="image" onchange="chosen[target] = imageValue(); otherBox()"></select>
-    <input id="image-other" placeholder="ghcr.io/owner/ps5-name:tag" oninput="chosen[target] = imageValue()">
+    <input id="image-other" placeholder="ghcr.io/owner/name:tag" oninput="chosen[target] = imageValue()">
   </label>
   <label id="fs-box">File system
     <select id="filesystem" onchange="texts()"></select>
@@ -156,6 +156,7 @@
         <option value="usb/cmdline.txt">cmdline.txt on the USB drive</option>
       </select>
       <textarea id="cmdline"></textarea>
+      <div class="dim note">Of the one in <span class="data-dir"></span>, the psboot on the M.2 SSD, where there is one, takes the <code>psboot.*</code> options only; the other arguments are those of the cmdline.txt beside it, on the SSD's ESP.</div>
       <div class="dim note" id="cmdline-info"></div>
       <button id="cmdline-save" onclick="save(v('which'), v('cmdline')).then(loadCmdline)">Save</button>
     </section>
@@ -261,6 +262,7 @@
     var c = v('entry');
     if (c == 'rollback') return { rollback: true };
     if (c == 'menu') return { menu: true };
+    if (c == 'data_dir_menu') return { data_dir_menu: true };
     return {};
   }
   function startLinux() {
@@ -353,8 +355,9 @@
     var image = imageValue() || (s.usb && s.usb.image);
     var fs = v('filesystem'), backend = v('backend'), drive = v('drive');
     var d = drives().filter(function (d) { return d.dev == drive; })[0];
+    var data = s.install.usb_data_gib;
     var ask = d
-      ? 'ERASE ALL of ' + d.dev + ' (' + gib(d.bytes) + ')? Everything on this USB drive is lost.\n\nLinux starts now and installs ' + image + ' as ' + fs + ' on ' + backend + ' on it.'
+      ? 'ERASE ALL of ' + d.dev + ' (' + gib(d.bytes) + ')? Everything on this USB drive is lost.\n\nLinux starts now and installs ' + image + ' as ' + fs + ' on ' + backend + ' on it' + (data ? ', beside a data partition of ' + data + ' GiB' : '') + '.'
       : 'ERASE Linux on ' + s.usb.dev + ' and install ' + image + ' as ' + fs + ' on ' + backend + '?';
     if (!image) return alert('Pick an image.');
     if (confirm(ask)) run('reinstall', { image: imageValue(), filesystem: fs, backend: backend, drive: drive, erase_ok: true });
@@ -364,7 +367,7 @@
   function fillStores() {
     fill($('store-to'), storeFolders().map(function (f) { return [f.dir + (f.store ? ': has an image store' : ''), f.dir]; }));
     $('store-info').textContent = storeFolders().length
-      ? 'Stores the image, the installer runtime and the PS5 kernel in psboot/images, checked by their digests; files up to 4 GiB, as on FAT (exFAT cannot be told apart here). Downloading an image again replaces its earlier copy and fetches only what changed. Plugged in when Linux starts, it needs no network. Trusted as much as the USB drive: digests are checked, there are no signatures.'
+      ? 'Stores the image, the installer runtime and the PS5 kernel in psboot/images, checked by their digests; files up to 4 GiB, as on FAT (exFAT cannot be told apart here). Downloading an image again replaces its earlier copy and fetches only what changed. Plugged in when Linux starts, it needs no network. Trusted as much as the USB drive: digests are checked; of signatures only the kernel\'s is, when it is installed.'
       : 'No USB drive for an offline install: plug in a FAT or exFAT USB drive other than the one with Linux.';
   }
   function storeImage() {
@@ -452,6 +455,11 @@
     $('from').options[2].disabled = !s.data_dir_boot;
     $('from').options[2].textContent = s.data_dir;
     if ($('from').selectedOptions[0].disabled) $('from').value = '';
+    var own = $('entry').options[3];
+    own.disabled = p.from != 'data_dir';
+    own.textContent = 'The boot menu of the psboot in ' + s.data_dir;
+    if (own.disabled && own.selected) $('entry').value = '';
+    $('entry-info').hidden = !own.selected;
     $('which').options[0].textContent = s.data_dir + 'cmdline.txt';
     $('cmdline').placeholder = 'None: ' + s.default_cmdline;
     document.querySelectorAll('.data-dir').forEach(function (e) { e.textContent = s.data_dir; });
