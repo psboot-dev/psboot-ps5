@@ -15,6 +15,7 @@ publish = false
 # Not handoff: that is for psboot in a browser.
 psboot = { git = "https://github.com/psboot-dev/psboot", default-features = false, features = ["bootc", "bt", "commands", "install", "live", "luks", "lvm", "net", "plugins", "remote", "svg", "uefi", "wifi"] }
 psboot-blk = { git = "https://github.com/psboot-dev/psboot" }
+psboot-bt = { git = "https://github.com/psboot-dev/psboot" }
 psboot-bootc-layout = { git = "https://github.com/psboot-dev/psboot" }
 psboot-formats = { git = "https://github.com/psboot-dev/psboot" }
 psboot-images = { git = "https://github.com/psboot-dev/psboot" }
