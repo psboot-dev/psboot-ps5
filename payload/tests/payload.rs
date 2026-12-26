@@ -1119,6 +1119,7 @@ fn updating_the_boot_files() {
     assert!(!payload.log().contains("boot-files: start"), "not with a USB drive: the loader starts its files");
     drop(payload);
     fs::rename(p(USB), p("usb-out")).unwrap();
+    fs::write(p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\nboot_follow=1\n").unwrap();
     let payload = ps5.serve(&[]);
     assert!(until(30, || read(&p(DATA).join(SHIM)) == read(&p("boot/uboot-shim"))), "/data followed");
     assert!(until(30, || payload.json("status")["job"].is_null()));
@@ -1137,7 +1138,7 @@ fn the_boot_files_a_payload_is_built_with() {
     let ps5 = Ps5::new("psboot-boot-pin");
     let p = |rel: &str| ps5.p(rel);
     fs::create_dir_all(p("fs/data")).unwrap();
-    fs::write(p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\n").unwrap();
+    fs::write(p("fs/data/psboot.conf"), "image=ghcr.io/x/y:t\nboot_follow=1\n").unwrap();
     let payload = ps5.serve(&[]);
     assert!(payload.job("data-dir-boot", INSTALL));
     drop(payload);
@@ -1176,7 +1177,7 @@ fn the_boot_files_a_payload_is_built_with() {
     let d2 = digest();
     let payload = start(&d2);
     assert!(payload.log().contains(&format!(
-        "kept, as boot_follow=0 says, not replaced: ghcr.io/test/psboot-ps5@{d} -> ghcr.io/test/psboot-ps5@{d2}"
+        "kept, without boot_follow=1 not replaced: ghcr.io/test/psboot-ps5@{d} -> ghcr.io/test/psboot-ps5@{d2}"
     )));
     assert!(read(&p(DATA).join(SHIM)) == old);
 

@@ -139,7 +139,7 @@ pub fn replaced() -> Option<String> {
 
 /// Whether /data's boot files are not those [`boot_ref`] names (the Advanced tag) any more, or not known to be. Only
 /// /data with boot files, which only an M.2 SSD install puts there, and only for a start from there: none with a
-/// USB drive that has boot files in, as the loader starts those. With boot_follow=0, they stay, and the log says so.
+/// USB drive that has boot files in, as the loader starts those. They stay without boot_follow=1, and the log says so.
 pub fn behind() -> bool {
     has_boot_files(&data_dir()) && disk::fat_dir().is_none() && {
         let conf = conf();
@@ -149,7 +149,7 @@ pub fn behind() -> bool {
             Ok(now) if have.as_deref() == Some(&now) => false,
             Ok(now) if !settings::boot_follow(&conf) => {
                 let what = change(have.as_deref(), Some(&now));
-                log(&format!("boot files in {}: kept, as boot_follow=0 says, not replaced: {what}", data_dir_str()));
+                log(&format!("boot files in {}: kept, without boot_follow=1 not replaced: {what}", data_dir_str()));
                 false
             }
             Ok(_) => true,
@@ -161,8 +161,8 @@ pub fn behind() -> bool {
     }
 }
 
-/// When the payload starts: /data's boot files follow the Advanced tag, as the OS keeps a USB drive's, and the page
-/// and the log say what they were and are.
+/// When the payload starts, with boot_follow=1: /data's boot files follow the Advanced tag, and the page and the log
+/// say what they were and are.
 pub fn follow() -> Result<(), String> {
     let r = get(&conf(), "boot").unwrap_or("").to_string();
     let before = std::fs::read_to_string(data_dir().join(GOT)).ok();
@@ -170,7 +170,7 @@ pub fn follow() -> Result<(), String> {
     update_in(&data_dir(), &boot_files(&r)?, |_| from_conf())?;
     note(&now);
     let what = format!("replaced the boot files in {}: {}", data_dir_str(), change(before.as_deref(), Some(&now)));
-    log(&format!("{what} (boot_follow=0 in {CONF} keeps them)"));
+    log(&format!("{what} (boot_follow=1 in {CONF})"));
     *REPLACED.lock().unwrap() = Some(what);
     crate::toast(&format!("The boot files in {} were replaced: see the page", data_dir_str()));
     Ok(())
