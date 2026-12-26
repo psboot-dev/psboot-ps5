@@ -59,6 +59,35 @@ jobs:
           skopeo inspect --raw "docker://$boot" >/dev/null 2>&1 || boot=
           GHCR_BOOT="$boot" cargo test --locked --features test-hooks
 
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      paths: kernel/*.rev|kernel/source.sh|kernel/patches/*|crates/ps5-install/*|crates/ps5-platform/*|tests/m2-test.sh|.github/workflows/tests.yml
+
+  # The kernel patch for a plain M.2 SSD, on ps5-install's tables.
+  m2:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: work/m2-kernel
+          key: m2-kernel-${{ hashFiles('kernel/*.rev', 'kernel/source.sh', 'kernel/patches/*', 'tests/m2-test.sh') }}
+      - name: The M.2 patch in QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 busybox-static cpio flex bison bc \
+            libelf-dev libssl-dev >/dev/null
+          rustup toolchain install
+          cargo build --locked -p ps5-install
+          sudo bash tests/m2-test.sh target/debug/ps5-install work/m2-kernel/bzImage
+
   pins:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -79,7 +108,7 @@ jobs:
 
   tests-ok:
     if: always()
-    needs: [crates, payload, pins]
+    needs: [crates, payload, changes, m2, pins]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

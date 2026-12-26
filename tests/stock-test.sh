@@ -78,7 +78,7 @@ echo "PSBOOT-TEST selinux $(getenforce 2>/dev/null)"
 echo "PSBOOT-TEST label $(stat -c %C /run/psboot-kernel/bin/psboot-ps5)"
 echo "PSBOOT-TEST gpt_auto $(grep -o 'systemd.gpt_auto=[^ ]*' /proc/cmdline)"
 echo "PSBOOT-TEST suspend $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend)"
-echo "PSBOOT-TEST m2_ro $(cat /sys/class/block/nvme0n1/ro)"
+echo "PSBOOT-TEST m2_ro $(cat /sys/class/block/nvme0n1/ro) $(cat /sys/class/block/nvme0n1p1/ro)"
 echo "PSBOOT-TEST kexec $(systemctl show -P SuccessAction systemd-reboot.service)"
 modprobe bluetooth && udevadm settle && echo "PSBOOT-TEST ertm_off $(cat /sys/module/bluetooth/parameters/disable_ertm)"
 systemctl start bazzite-hardware-setup.service
@@ -127,6 +127,7 @@ options+=(bluetooth.disable_ertm=1 systemd.firstboot=no)
 # A live image's, as Arch's has it, which nothing in this one reads.
 options+=(archisobasedir=test)
 truncate -s 64M "$W/m2.img"
+echo 'size=32M' | sfdisk -q -X gpt "$W/m2.img"
 # psboot's boot files, as on a USB drive.
 truncate -s 128M "$W/fat.img"
 mkfs.vfat "$W/fat.img" >/dev/null
@@ -159,7 +160,7 @@ check "selinux Enforcing" "SELinux is not enforcing"
 check "label .*:bin_t:.*" "the bundle's programs are not labeled as programs"
 check "gpt_auto systemd.gpt_auto=no" "the bundle's arguments are not on the command line"
 check 'suspend s "(no|na)"' "suspend is offered"
-check "m2_ro 1" "a live image can write to the M.2 SSD"
+check "m2_ro 1 1" "a live image can write to the M.2 SSD"
 check "kexec kexec-force" "a restart does not kexec"
 check "ertm_off N" "bluetooth.disable_ertm=1 stays"
 check "bazzite bluetooth.disable_ertm=" "Bazzite's hardware setup does not see the kernel's arguments"
