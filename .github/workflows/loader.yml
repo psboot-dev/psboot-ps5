@@ -192,7 +192,10 @@ jobs:
           # icon.png: psboot's logo, as psboot.dev's logo.svg, 128x128. Its key follows the image: the PS5 refreshes
           # a cached icon only for a key it lacks.
           icon="psboot-$(sha256sum self/payload/icon.png | cut -c1-8)"
-          jq -n --arg k "$icon" --arg v "data:image/png;base64,$(base64 -w0 self/payload/icon.png)" \
+          uri="data:image/png;base64,$(base64 -w0 self/payload/icon.png)"
+          # The payload manager drops an icon above this without a word.
+          if [ ${#uri} -gt 12288 ]; then echo "::error::payload/icon.png is ${#uri} characters as a data URI, over 12288"; exit 1; fi
+          jq -n --arg k "$icon" --arg v "$uri" \
             '{icons: {($k): $v}}' > site/icons.json
 
           # https://github.com/itsPLK/ps5-payload-manager/blob/main/CUSTOM_REPOSITORIES.md
