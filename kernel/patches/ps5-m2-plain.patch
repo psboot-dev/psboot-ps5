@@ -11,7 +11,8 @@ disk that starts there and ends before PS5 OS's last sectors: the driver
 adds the start to each command and takes both off the capacity, and the
 partition table is read where any disk has it. One that says it is at
 LBA 65537, as every install so far wrote it, is read as before, on the
-whole disk; so is a drive without one. Only sectors of 512 bytes.
+whole disk; so is a drive without one. Only sectors of 512 bytes. A
+raw NVMe command (nvme-cli) still counts from the start of the SSD.
 
 A kernel without this patch finds no partitions on a drive of the new
 form. The disk's ps5_plain in sysfs, which such a kernel lacks, says

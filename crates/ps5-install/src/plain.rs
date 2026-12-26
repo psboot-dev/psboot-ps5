@@ -135,7 +135,8 @@ pub fn command(undo: bool, yes: bool) -> Res {
             &format!(
                 "{path} becomes a disk like any other for the installers of other systems. Everything on it stays. \
                  A psboot or a system on it with an older kernel no longer finds its partitions; undo it with \
-                 `ps5-install plain --undo`."
+                 `ps5-install plain --undo`. It needs a GPT from then on: what an installer puts on the whole SSD \
+                 without one is not found after a restart, and PS5 OS's areas show again."
             ),
             "yes",
         )?;
