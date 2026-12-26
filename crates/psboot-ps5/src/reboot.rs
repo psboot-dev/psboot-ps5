@@ -123,7 +123,10 @@ pub fn load() -> Result<(), String> {
     let loaded = kexec::load(&kernel, &with_pairings(&initrd, &kept, joined), &args);
     // The kernel has its copy: the link keys stay in no other file.
     let _ = fs::remove_file(joined);
-    loaded.map_err(|e| format!("kexec: {e}"))
+    loaded.map_err(|e| format!("kexec: {e}"))?;
+    // Last: a pad's held key is read above. A MediaTek chip that was left on may not come up on USB again.
+    psboot_bt::stop();
+    Ok(())
 }
 
 /// Why the reboot goes to the firmware: `--firmware-setup`, or [`FIRMWARE`] in the reboot parameter `param`.

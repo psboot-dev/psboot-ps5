@@ -1551,6 +1551,7 @@ dependencies = [
  "psboot",
  "psboot-blk",
  "psboot-bootc-layout",
+ "psboot-bt",
  "psboot-formats",
  "psboot-images",
  "psboot-install",
