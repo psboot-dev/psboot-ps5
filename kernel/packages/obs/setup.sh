@@ -11,12 +11,15 @@ trap 'rm -rf "$W"' EXIT
 osc api /distributions | tr -d '\n' | awk '{ gsub("</distribution>", "&\n") } 1' > "$W/distributions"
 field() { sed -n "s,.*<$1>\([^<]*\)</$1>.*,\1,p"; }
 repositories=
-for r in Debian_13 xUbuntu_24.04 xUbuntu_26.04 Arch Fedora_45 AlmaLinux_10; do
+for r in Debian_13 xUbuntu_26.04 Arch Fedora_45; do
     d="$(grep -m1 "<reponame>$r</reponame>" "$W/distributions" || true)"
     [ -n "$d" ] || { echo "the service has no $r; it has: $(field reponame < "$W/distributions" | sort | xargs)" >&2; continue; }
     # rebuild: only for new sources, not for each new compiler.
     repositories+="<repository name=\"$r\" rebuild=\"local\"><path project=\"$(field project <<<"$d")\" repository=\"$(field repository <<<"$d")\"/><arch>x86_64</arch></repository>"
 done
+
+# Not in that list.
+repositories+='<repository name="AlmaLinux_10" rebuild="local"><path project="AlmaLinux:10" repository="standard"/><arch>x86_64</arch></repository>'
 
 user="$(osc whois | cut -d: -f1)"
 osc meta prj "$PROJECT" -F - <<E2

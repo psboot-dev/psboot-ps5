@@ -54,13 +54,12 @@ jobs:
       matrix:
         # A pull request gets one of each package format; a run by hand all.
         kernel: ${{ fromJSON(github.event_name == 'pull_request' && '["linux-ps5"]' || '["linux-ps5", "linux-ps5-ogc"]') }}
-        repository: ${{ fromJSON(github.event_name == 'pull_request' && '["Debian_13", "Arch", "Fedora_45"]' || '["Debian_13", "xUbuntu_24.04", "xUbuntu_26.04", "Arch", "Fedora_45", "AlmaLinux_10"]') }}
+        repository: ${{ fromJSON(github.event_name == 'pull_request' && '["Debian_13", "Arch", "Fedora_45"]' || '["Debian_13", "xUbuntu_26.04", "Arch", "Fedora_45", "AlmaLinux_10"]') }}
     env:
       REPOSITORY: ${{ matrix.repository }}
       IMAGE: >-
         ${{ fromJSON('{
           "Debian_13": "docker.io/library/debian:trixie",
-          "xUbuntu_24.04": "docker.io/library/ubuntu:24.04",
           "xUbuntu_26.04": "docker.io/library/ubuntu:26.04",
           "Arch": "docker.io/library/archlinux:latest",
           "Fedora_45": "quay.io/fedora/fedora:45",
@@ -107,10 +106,14 @@ jobs:
           GIT_WORK_TREE="$PWD/source" git -C source add -A
           tree="$(git write-tree)"
           git fetch -q --depth 1 origin obs || true
-          [ "$tree" != "$(git rev-parse -q --verify 'FETCH_HEAD^{tree}' || true)" ] || { echo "obs has it"; exit 0; }
-          commit="$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit-tree -m "kernel/packages of ${GITHUB_SHA::12}" "$tree")"
-          git push -q -f origin "$commit:refs/heads/obs"
+          if [ "$tree" = "$(git rev-parse -q --verify 'FETCH_HEAD^{tree}' || true)" ]; then
+            echo "obs has it"
+          else
+            commit="$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit-tree -m "kernel/packages of ${GITHUB_SHA::12}" "$tree")"
+            git push -q -f origin "$commit:refs/heads/obs"
+          fi
+          # Also when obs has it: the service may not. It builds only what is new to it.
           [ -n "$TOKEN" ] || { echo "no OBS_TOKEN"; exit 0; }
           for package in source/*/; do
             curl -fsS -X POST -H "Authorization: Token $TOKEN" \

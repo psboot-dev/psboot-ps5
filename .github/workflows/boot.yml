@@ -1,7 +1,8 @@
 name: boot
 
 # psboot's PS5 kernel (psboot-ps5-kernel, built when kernel/ changes), the platform kernels (psboot-ps5-os-kernel)
-# and their bundles (psboot-ps5-platform:<tag> and :<tag>-ogc), and psboot-ps5: the boot files a payload puts
+# and their bundles (psboot-ps5-platform:<tag> and :<tag>-ogc, and :<tag>-<distribution> with that one's own build of
+# the kernel), and psboot-ps5: the boot files a payload puts
 # on the PS5 (bzImage, initrd.img, install.img, uboot-shim, psboot.efi) with psboot-ps5, ps5-install, psbootctl, the
 # PS5's module options (ps5-modprobe.conf), what an OS image takes from here (rootfs.tar, and psboot.tar where it does
 # not install psboot's package) and LICENSES. Under the tag
@@ -169,6 +170,8 @@ jobs:
       packages: write
       # The bundle's signature: cosign's, by this workflow, with no key.
       id-token: write
+    outputs:
+      tags: ${{ steps.push.outputs.tags }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -259,6 +262,7 @@ jobs:
           status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
           if [ "$status" = behind ] || [ "$status" = identical ]; then tags=; fi
           [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for t in $tags; do
             sudo .github/push-boot.sh out "$image" "$t"
@@ -283,6 +287,81 @@ jobs:
           path: out
           compression-level: 0
           retention-days: 1
+
+  # The bundle on a distribution's own build of the platform kernel (kernel/packages), as the Open Build Service has it
+  # now: modules built with that distribution's headers package fit it. Not in boot-ok: that service may be away.
+  distribution:
+    name: distribution (${{ matrix.tag }})
+    needs: [platform, boot, stock]
+    # Not a fork's.
+    if: needs.boot.outputs.tags || (github.event_name != 'pull_request' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        # A pull request gets one.
+        tag: ${{ fromJSON(github.event_name == 'pull_request' && '["debian-13"]' || '["debian-13", "ubuntu-26.04", "arch", "fedora-45", "fedora-45-ogc"]') }}
+    env:
+      TAG: ${{ matrix.tag }}
+      # The distribution's container, its repository at the service and the package.
+      FROM: >-
+        ${{ fromJSON('{
+          "debian-13": "docker.io/library/debian:trixie Debian_13 linux-ps5",
+          "ubuntu-26.04": "docker.io/library/ubuntu:26.04 xUbuntu_26.04 linux-ps5",
+          "arch": "docker.io/library/archlinux:latest Arch linux-ps5",
+          "fedora-45": "quay.io/fedora/fedora:45 Fedora_45 linux-ps5",
+          "fedora-45-ogc": "quay.io/fedora/fedora:45 Fedora_45 linux-ps5-ogc"
+        }')[matrix.tag] }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stock
+          path: out
+      - name: The bundle
+        env:
+          PLATFORM: ${{ needs.platform.outputs.plain }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          read -r image repository package <<<"$FROM"
+          mkdir work
+          sudo podman run --rm -v "$PWD/kernel:/kernel:ro" -v "$PWD/work:/work" "$image" \
+            bash /kernel/obs.sh "$repository" "$package" /work
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          sudo podman pull -q "$PLATFORM"
+          chmod 0755 out/psboot-build out/psboot-ps5 out/psbootctl out/ps5-install
+          sudo env PSBOOT_BUILD=out/psboot-build \
+            PSBOOT_BUNDLE_IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest-$TAG" \
+            PSBOOT_BUNDLE_SIGNER="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/boot.yml@refs/heads/main" \
+            bash kernel/bundle.sh work/lib/modules bundle "$(sudo podman image mount "$PLATFORM")/lib/firmware" out
+          ls -l bundle
+          grep -H . bundle/release
+          head -n4 bundle/LICENSES
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Its signature
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          s=SHA256SUMS.sigstore.json
+          cosign sign-blob --yes --signing-config .github/signing-config.json --bundle "$RUNNER_TEMP/$s" bundle/SHA256SUMS
+          sudo install -m 0644 "$RUNNER_TEMP/$s" "bundle/$s"
+          out/ps5-install signed bundle "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest-$TAG" \
+            "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+      - name: Push
+        env:
+          TAGS: ${{ needs.boot.outputs.tags }}
+        run: |
+          cd bundle
+          for t in ${TAGS:-"${GITHUB_SHA::12}" latest}; do
+            ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:$t-$TAG"
+            sudo podman artifact add "$ref" *
+            sudo podman artifact push "$ref"
+          done
 
   # An image as it comes on the platform kernel's bundle, with the Fedora before's kernel in it: QEMU is no PS5.
   stock:
