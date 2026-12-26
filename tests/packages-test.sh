@@ -77,6 +77,8 @@ dkms)
     rpm) install dkms "$2"/*.rpm ;;
     esac
     KVER="$(basename "$(dirname "$(find /usr/lib/modules/ -mindepth 2 -maxdepth 2 -name build -path '*ps5*')")")"
+    [ "$f" != deb ] || grep -q '^CONFIG_LSM=.*apparmor' "/boot/config-$KVER" ||
+        { echo "AppArmor is off in $KVER" >&2; exit 1; }
     dkms install psboot-probe/1 -k "$KVER" || { cat /var/lib/dkms/psboot-probe/1/build/make.log; exit 1; }
     module="$(find "/usr/lib/modules/$KVER" -name 'psboot_probe.ko*')"
     [ -n "$module" ] || { echo "DKMS built nothing for $KVER" >&2; exit 1; }
