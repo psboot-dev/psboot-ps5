@@ -1,5 +1,5 @@
 //! The M.2 SSD: its partition table (init) and an install onto it.
-use crate::{DEVICE_WAIT, keep_cmdline, own_kernel, set_root_arg, shipped_boot_files};
+use crate::{DEVICE_WAIT, keep_cmdline, own_kernel, plain, set_root_arg, shipped_boot_files};
 use ps5_platform::gpt::{self, Entry, Layout, PS5_MBR_LBA, PS5_TAIL, Place};
 use ps5_platform::root::{M2_ESP, M2_ROOT, disk_of, is_m2};
 use ps5_platform::{boot_files, cmdline, fat_dir, is_ps5};
@@ -216,7 +216,11 @@ fn has_root(path: &str) -> Res<bool> {
 }
 
 pub fn init(yes: bool) -> Res {
-    init_as(yes, false, true)
+    init_as(yes, false, true)?;
+    plain::new_table();
+    log("done: start PS5 OS once; if it asks to format the M.2 SSD, do not, the SSD cannot be used this way");
+    log("then start Linux from the USB drive again and run: sudo ps5-install install");
+    Ok(())
 }
 
 /// [`init`] without the root, on an SSD with no Linux partition, for a person to divide: the ESP is formatted.
@@ -271,11 +275,6 @@ fn init_as(yes: bool, first: bool, root: bool) -> Res {
             log("the kernel did not re-read the partition table; reboot before installing");
         }
     }
-    if !root {
-        return Ok(());
-    }
-    log("done: start PS5 OS once; if it asks to format the M.2 SSD, do not, the SSD cannot be used this way");
-    log("then start Linux from the USB drive again and run: sudo ps5-install install");
     Ok(())
 }
 
@@ -413,7 +412,7 @@ impl Target for M2 {
                 log("the M.2 SSD has no ESP after the root; partitioning it again");
                 cancel_point()?;
                 unfinished_root(&part)?;
-                init(true).map_err(|e| format!("could not partition the SSD: {e}"))?;
+                init_as(true, false, true).map_err(|e| format!("could not partition the SSD: {e}"))?;
                 wait_for(DEVICE_WAIT, || Path::new(&part).exists() && esp().is_ok_and(|e| Path::new(&e).exists()));
             }
         }
@@ -453,6 +452,10 @@ impl Target for M2 {
         }
         if config().part.is_none() {
             esp_files(&esp()?, dir, Some(&root.label))?;
+        }
+        // Last: nothing finds the partitions in the table again before the next start.
+        if self.init != Init::No && plain::known_to(dir) {
+            plain::new_table();
         }
         Ok(())
     }

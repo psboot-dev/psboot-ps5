@@ -136,13 +136,13 @@ from a file or written to a drive, which it knows by the kernel's arguments: `rd
 `archisobasedir=`, `img_loop=` (Arch). **An image with none of them, or started with them edited out, can erase the
 SSD**, and so can an installer started from an installed system: run `ps5-install plain` first.
 
-`sudo ps5-install plain` makes the M.2 SSD a disk like any other, for those installers too: from the next start on
-the kernel shows it without PS5 OS's areas (`kernel/patches/ps5-m2-plain.patch`), its partition table where every
-program looks. Only the numbers in the table change, not what is on the SSD, and `--undo` puts them back. A kernel
-without that patch finds no partitions on it then: psboot on every drive that starts the PS5, and each system on the
-SSD, has to have it before. It goes by that table: on an SSD wiped later, or given whole to LUKS, LVM or a file system
-without a GPT, the next start shows PS5 OS's areas again and finds nothing of what was put there. An installer has to
-make a GPT.
+`sudo ps5-install plain` makes the M.2 SSD a disk like any other, for those installers too: from the next start on the
+kernel shows it without PS5 OS's areas (`kernel/patches/ps5-m2-plain.patch`), its partition table where every program
+looks. Only the numbers in the table change, not what is on the SSD, and `--undo` puts them back. `ps5-install init`
+and an install that erases the SSD do it by themselves. A kernel without that patch finds no partitions on it then:
+psboot on every drive that starts the PS5, and each system on the SSD, has to have it before. It goes by that table:
+on an SSD wiped later, or given whole to LUKS, LVM or a file system without a GPT, the next start shows PS5 OS's areas
+again and finds nothing of what was put there. An installer has to make a GPT.
 
 The bundle has the rest of what psboot-dev/images' PS5 images have: warm reboots and boot counting (`psboot-ps5`,
 `ps5-install` and psbootctl, in `/run/psboot-kernel/bin`, with their units), psboot for the FAT or ESP, the original
