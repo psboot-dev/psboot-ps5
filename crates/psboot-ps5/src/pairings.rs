@@ -11,7 +11,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 const BLUEZ: &str = "/var/lib/bluetooth";
-/// The digest of what was imported last: a pairing made in the OS since is not replaced by the one before it.
+/// A digest a line of each pairing handed over last: one made in the OS since is not replaced by the one before it.
+/// An older version's is one digest, of the whole file.
 const IMPORTED: &str = "/var/lib/psboot-ps5/pairings.imported";
 
 /// A pairing as ps5-linux-loader hands it over.
@@ -21,6 +22,12 @@ struct Device {
     class: u32,
     kind: u8,
     key: String,
+}
+
+impl Device {
+    fn digest(&self) -> String {
+        psboot_images::oci::digest(format!("{} {} {}", self.peer, self.kind, self.key).as_bytes())
+    }
 }
 
 fn hex(s: &str, len: usize) -> bool {
@@ -84,21 +91,27 @@ fn info(old: &str, d: &Device) -> Option<String> {
     (new != old).then_some(new)
 }
 
-/// The pairings of `json` under the storage `bluez` for the adapter; how many were written.
-fn import(bluez: &Path, adapter: &str, json: &[u8]) -> io::Result<usize> {
+/// The pairings of `json` that `was`, the text of [`IMPORTED`], does not have, and its next text.
+fn new_ones(json: &[u8], was: Option<&str>) -> serde_json::Result<(Vec<Device>, String)> {
     let j: serde_json::Value = serde_json::from_slice(json)?;
+    let mut devices: Vec<Device> = j["devices"].as_array().into_iter().flatten().filter_map(device).collect();
+    let text = devices.iter().map(|d| d.digest() + "\n").collect();
+    let was = was.unwrap_or_default();
+    let all = was.trim() == psboot_images::oci::digest(json);
+    devices.retain(|d| !all && !was.lines().any(|l| l == d.digest()));
+    Ok((devices, text))
+}
+
+/// The pairings under the storage `bluez` for the adapter; how many were written.
+fn import(bluez: &Path, adapter: &str, devices: &[Device]) -> io::Result<usize> {
     let mut n = 0;
-    for d in j["devices"].as_array().into_iter().flatten() {
-        let Some(d) = device(d) else {
-            log!("a pairing that is not one: left out");
-            continue;
-        };
+    for d in devices {
         let file = bluez.join(adapter).join(&d.peer).join("info");
         let old = match fs::read_to_string(&file) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
             r => r?,
         };
-        if let Some(new) = info(&old, &d) {
+        if let Some(new) = info(&old, d) {
             if !old.is_empty() {
                 copy(bluez, old.as_bytes(), &file.with_file_name("info.before-ps5"), 0o600)?;
             }
@@ -172,23 +185,25 @@ fn adapter() -> Result<String, String> {
     Err(last)
 }
 
-/// Imports what stage-1 handed on, once; `psboot-ps5 load` hands it to the next psboot from there. A copy stage-1 kept in
+/// Imports what stage-1 handed on, each pairing once; `psboot-ps5 load` hands it to the next psboot from there. A copy stage-1 kept in
 /// /var, for the ps5-* image this system was before, goes.
 pub fn run() -> Result<(), String> {
     let handed = Path::new("/run").join(HANDED_ON);
     let json = fs::read(&handed).map_err(|e| format!("{}: {e}", handed.display()))?;
-    let digest = psboot_images::oci::digest(&json);
-    if fs::read_to_string(IMPORTED).is_ok_and(|d| d.trim() == digest) {
+    let was = fs::read_to_string(IMPORTED).ok();
+    let (new, imported) = new_ones(&json, was.as_deref()).map_err(|e| format!("{}: {e}", handed.display()))?;
+    if was.as_ref() == Some(&imported) {
         return Ok(());
     }
-    let n = import(Path::new(BLUEZ), &adapter()?, &json).map_err(|e| format!("{BLUEZ}: {e}"))?;
-    log!("{n} of the PS5's Bluetooth pairings imported");
+    if !new.is_empty() {
+        let n = import(Path::new(BLUEZ), &adapter()?, &new).map_err(|e| format!("{BLUEZ}: {e}"))?;
+        log!("{n} of the PS5's Bluetooth pairings imported");
+    }
     match fs::remove_file(Path::new("/var").join(KEPT_PAIRINGS)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("{KEPT_PAIRINGS}: {e}")),
         _ => {}
     }
-    copy(Path::new("/var"), format!("{digest}\n").as_bytes(), Path::new(IMPORTED), 0o600)
-        .map_err(|e| format!("{IMPORTED}: {e}"))
+    copy(Path::new("/var"), imported.as_bytes(), Path::new(IMPORTED), 0o600).map_err(|e| format!("{IMPORTED}: {e}"))
 }
 
 #[cfg(test)]
@@ -207,6 +222,7 @@ mod tests {
         let _ = fs::remove_dir_all(&t);
         fs::create_dir_all(&t).unwrap();
         let a = "00:11:22:33:44:55";
+        let import = |t: &Path, a: &str, json: &[u8]| import(t, a, &new_ones(json, None).unwrap().0);
         assert_eq!(import(&t, a, JSON.as_bytes()).unwrap(), 1);
         let dir = t.join(a).join("A0:5A:5E:01:02:03");
         let read = |n: &str| fs::read_to_string(dir.join(n)).unwrap();
@@ -231,5 +247,30 @@ mod tests {
         assert!(new.contains("[DeviceID]\nVendor=1356\n\n[LinkKey]\nKey=0011") && !new.contains("Key=FF"), "{new}");
         assert_eq!(read("info.before-ps5"), old);
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn only_new_or_changed_pairings() {
+        let json = |pads: &[(u8, u8)]| {
+            let pad = |(n, key): &(u8, u8)| {
+                format!(r#"{{"peer":"A0:5A:5E:01:02:{n:02X}","type":4,"key":"{}"}}"#, format!("{key:02X}").repeat(16))
+            };
+            format!(r#"{{"devices":[{}]}}"#, pads.iter().map(pad).collect::<Vec<_>>().join(","))
+        };
+        let new = |pads: &[(u8, u8)], was: Option<&str>| {
+            let (d, text) = new_ones(json(pads).as_bytes(), was).unwrap();
+            (d.iter().map(|d| d.peer[15..].to_string()).collect::<Vec<_>>(), text)
+        };
+        let (first, one) = new(&[(1, 1)], None);
+        assert_eq!(first, ["01"]);
+        assert_eq!(new(&[(1, 1)], Some(&one)), (vec![], one.clone()));
+        let (second, two) = new(&[(1, 1), (2, 2)], Some(&one));
+        assert_eq!(second, ["02"], "the first may be paired again in Linux");
+        assert_eq!(new(&[(1, 3), (2, 2)], Some(&two)).0, ["01"], "paired again in the PS5 OS");
+        assert!(!two.contains(&"01".repeat(16)) && two.lines().count() == 2);
+
+        let old = psboot_images::oci::digest(json(&[(1, 1)]).as_bytes()) + "\n";
+        assert_eq!(new(&[(1, 1)], Some(&old)), (vec![], one), "an older version's marker");
+        assert_eq!(new(&[(1, 1), (2, 2)], Some(&old)).0, ["01", "02"], "it does not say which");
     }
 }
