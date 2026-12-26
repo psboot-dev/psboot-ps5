@@ -177,13 +177,17 @@ HDR with. A bundle is updated from the reference it came from, so a system stays
 ## Packages
 
 `kernel/packages/source.sh <out>` (`OGC=1` for Bazzite's kernel) makes source packages of the platform kernel for
-Debian 13, Ubuntu 24.04 and 26.04, Arch, Fedora and EL 10: the kernel, and headers to build modules with, by DKMS
+Debian 13, Ubuntu 26.04, Arch, Fedora and EL 10: the kernel, and headers to build modules with, by DKMS
 too. Each distribution compiles its own, and the kernel is named as that distribution's are, such as
 `7.3.3+deb13+9-ps5` or `7.3.3-9.ps5.fc45.x86_64`. Debian's and Ubuntu's have AppArmor on, the
 others SELinux. The sources are kernel.org's tarball and one patch, and the build needs no network. CI
 (`packages.yml`) pushes them to the branch `obs`, from which `home:psboot:ps5` on the Open Build
 Service, made by `kernel/packages/obs/setup.sh`, builds them; with the secret `OBS_TOKEN` (`osc token --create
---operation runservice`) CI tells it of new ones. The bundles do not come from them yet.
+--operation runservice`) CI tells it of new ones. `boot.yml` makes
+a bundle of each distribution's (`kernel/obs.sh`): `latest-debian-13`, `latest-ubuntu-26.04`,
+`latest-arch`, `latest-fedora-45` and `latest-fedora-45-ogc` have the kernel that the headers package in that
+distribution's repository is for. No system gets one by itself yet: `sudo PSBOOT_KERNEL_BUNDLE=<reference>
+/run/psboot-kernel/update kernel` takes it, and its updates after that, whose signature is checked.
 
 ## The installer
 

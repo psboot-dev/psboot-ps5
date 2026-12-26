@@ -6,7 +6,7 @@
 # moal's options), and from <boot>, stage1/build.sh's output, psboot.efi with uboot-shim, psbootctl, ps5-install, which
 # is the updater, and psboot-ps5 with the units an image takes from rootfs/. PSBOOT_BUNDLE_IMAGE=<reference> and
 # PSBOOT_BUNDLE_SIGNER=<workflow> are psboot-build's: what the bundle's list is signed as, and by whom. Its LICENSES:
-# this kernel's and the firmware's lines before <boot>'s.
+# this kernel's (kernel/obs.sh's beside <modules>, when it is from there) and the firmware's lines before <boot>'s.
 # Usage: kernel/bundle.sh <modules, with <version>/vmlinuz> <out> <firmware> <boot>
 set -euo pipefail
 
@@ -56,7 +56,11 @@ case "$(ls "$MODULES")" in *-ogc*) export OGC=1 ;; esac
 {
     echo "The kernel, its modules and its firmware, by psboot-ps5's kernel/bundle.sh:"
     echo
-    "$ROOT/kernel/licenses.sh" kernel/os.config
+    if [ -f "$(dirname "$MODULES")/LICENSES" ]; then
+        cat "$(dirname "$MODULES")/LICENSES"
+    else
+        "$ROOT/kernel/licenses.sh" kernel/os.config
+    fi
     echo "Cyan Skillfish firmware: AMD's (the text amdgpu below); https://gitlab.com/kernel-firmware/linux-firmware, amdgpu/, from Fedora's amd-gpu-firmware"
     echo
     cat "$BOOT/LICENSES"
