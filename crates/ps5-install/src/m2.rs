@@ -72,11 +72,13 @@ pub fn kept_from_live(name: &str, cmdline: &str) -> bool {
     is_m2(name) && live(cmdline) && !plain()
 }
 
-/// Fedora's and Anaconda's own, Ubuntu's and Debian's, Arch's.
+/// Fedora's and Anaconda's own, Ubuntu's and Debian's, Arch's, and those that name the file an image is in. Ubuntu's
+/// menus have `---` alone: its installers write what follows it to the installed system's command line, not the word.
 fn live(cmdline: &str) -> bool {
+    const LIVE_KEYS: [&str; 6] =
+        ["root=live:", "inst.stage2=", "archisobasedir=", "iso-scan/filename=", "findiso=", "img_loop="];
     let is = |a: &str| {
-        matches!(a, "rd.live.image" | "boot=casper" | "boot=live")
-            || ["root=live:", "inst.stage2=", "archisobasedir="].iter().any(|k| a.starts_with(k))
+        matches!(a, "rd.live.image" | "boot=casper" | "boot=live" | "---") || LIVE_KEYS.iter().any(|k| a.starts_with(k))
     };
     cmdline.split_ascii_whitespace().any(is)
 }
@@ -478,14 +480,27 @@ mod tests {
     fn a_live_image_does_not_write_to_the_ssd() {
         for line in [
             "root=live:CDLABEL=Fedora-WS-Live-45 rd.live.image quiet",
-            "boot=casper iso-scan/filename=/isos/ubuntu.iso ---",
+            // Ubuntu's loopback.cfg and grub.cfg, desktop and server.
+            "iso-scan/filename=/isos/ubuntu-26.04.1-desktop-amd64.iso --- quiet splash",
+            "--- quiet splash",
+            "iso-scan/filename=/isos/ubuntu-24.04.5-live-server-amd64.iso --- console=tty0",
+            "---",
+            "boot=casper quiet splash --",
             "boot=live components findiso=/isos/debian.iso",
             "archisobasedir=arch img_dev=UUID=1 img_loop=/isos/arch.iso",
             "inst.stage2=hd:LABEL=AlmaLinux-10-3-x86_64-dvd",
         ] {
             assert!(live(line), "{line}");
         }
-        assert!(!live("root=UUID=1 ro rootflags=subvol=root boot=UUID=2 rhgb quiet"));
+        for line in [
+            "root=UUID=1 ro rootflags=subvol=root boot=UUID=2 rhgb quiet",
+            "BOOT_IMAGE=/boot/vmlinuz-7.0.0-14-generic root=UUID=1 ro quiet splash crashkernel=2G-4G:320M",
+            "root=LABEL=ps5root-m2 rw ostree=/ostree/boot.1/default/0/0 psboot.counted=x",
+            "root=UUID=1 rw composefs=0123",
+            include_str!("../../../platform/cmdline"),
+        ] {
+            assert!(!live(line), "{line}");
+        }
         let line = "rd.live.image";
         assert!(kept_from_live("nvme9n9p1", line) && !kept_from_live("sda", line));
     }
