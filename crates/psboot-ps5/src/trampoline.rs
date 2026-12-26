@@ -120,13 +120,23 @@ fn gone(why: String) {
     let _ = fs::remove_dir_all(WORK);
 }
 
-/// The ESP on `dev`'s disk that is a FAT: the first by its number.
+/// The FAT ESP on `dev`'s disk that has the boot files, else its first by its number. A distribution's
+/// installer may have made one of its own.
 fn esp_of(dev: &Path) -> Option<PathBuf> {
-    let disk = disk_of(&dev.file_name()?.to_string_lossy());
+    let mut fats = fats_of(dev);
+    let ours = |d: &PathBuf| fat::mount_with_boot_files(d, MOUNT_C).map(|_| umount(MOUNT_C)).is_some();
+    // Only one: whoever asks mounts it.
+    let n = if fats.len() > 1 { fats.iter().position(ours).unwrap_or(0) } else { 0 };
+    (!fats.is_empty()).then(|| fats.swap_remove(n))
+}
+
+fn fats_of(dev: &Path) -> Vec<PathBuf> {
+    let Some(name) = dev.file_name() else { return vec![] };
+    let disk = disk_of(&name.to_string_lossy());
     let on = |p: &Path| p.file_name().is_some_and(|n| disk_of(&n.to_string_lossy()) == disk);
     let mut esps: Vec<_> = Sysfs.partitions().into_iter().filter(|p| p.entry.kind == ESP && on(&p.dev)).collect();
     esps.sort_by_key(|p| p.entry.n);
-    esps.into_iter().map(|p| p.dev).find(|d| probe(d).is_some_and(|f| f.kind == "vfat"))
+    esps.into_iter().map(|p| p.dev).filter(|d| probe(d).is_some_and(|f| f.kind == "vfat")).collect()
 }
 
 /// Whether `b` is its entry as on its disk, which the next psboot would boot.
