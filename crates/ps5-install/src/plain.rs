@@ -74,6 +74,22 @@ impl Copy {
 /// The GPT of the SSD `f`, which the kernel shows as `place` says, in the plain form, else in the PS5's. False when it
 /// is already. Started again after it was cut short, it goes on from the copy that passes its checks.
 pub fn convert(f: &File, place: Place, plain: bool) -> Res<bool> {
+    let Some(writes) = converted(f, place, plain).map_err(|e| format!("{e}; nothing written"))? else {
+        return Ok(false);
+    };
+    for (lba, b) in writes {
+        f.write_all_at(&b, lba * SECTOR as u64).and_then(|()| f.sync_all()).map_err(|e| {
+            format!("{e}; the partition table may be written in part: run this command again before a restart")
+        })?;
+    }
+    Ok(true)
+}
+
+/// The two copies of the table and the LBAs [`convert`] writes them at, the primary first.
+type Writes = [(u64, Vec<u8>); 2];
+
+/// What [`convert`] writes; None when the table is so already.
+fn converted(f: &File, place: Place, plain: bool) -> Res<Option<Writes>> {
     let io = |e: std::io::Error| e.to_string();
     let (mbr, last) = (place.mbr, place.last - place.mbr);
     let to = if plain { 0 } else { PS5_MBR_LBA };
@@ -87,7 +103,7 @@ pub fn convert(f: &File, place: Place, plain: bool) -> Res<bool> {
     let primary = source.0.placed(1, last, 2);
     let backup = source.0.placed(last, 1, last - size);
     if first == Some((primary.clone(), to)) && second == Some((backup.clone(), to)) {
-        return Ok(false);
+        return Ok(None);
     }
 
     let mut start = vec![0; SECTOR];
@@ -99,13 +115,9 @@ pub fn convert(f: &File, place: Place, plain: bool) -> Res<bool> {
     put(&mut start, 454, to + 1, 4);
     let numbered = |mut c: Copy| c.moved(|lba| lba.checked_add(to)).map(|()| c).ok_or("its LBAs are out of range");
     let (primary, backup) = (numbered(primary)?, numbered(backup)?);
-    // In one write: while it is not whole, the backup is the table.
+    // In one write: cut short after its header, the kernel takes neither copy until this is run again.
     let start = [start, primary.header, primary.entries].concat();
-    for (at, b) in [(0, start), (last - size, [backup.entries, backup.header].concat())] {
-        f.write_all_at(&b, (mbr + at) * SECTOR as u64).map_err(io)?;
-        f.sync_all().map_err(io)?;
-    }
-    Ok(true)
+    Ok(Some([(mbr, start), (mbr + last - size, [backup.entries, backup.header].concat())]))
 }
 
 /// `plain [--undo]`.
@@ -128,7 +140,7 @@ pub fn command(undo: bool, yes: bool) -> Res {
             "yes",
         )?;
     }
-    match convert(&f, place, !undo).map_err(|e| format!("{path}: {e}; nothing written"))? {
+    match convert(&f, place, !undo).map_err(|e| format!("{path}: {e}"))? {
         true => log("done: restart now"),
         false => log(&format!("{path} is so already")),
     }
@@ -220,6 +232,8 @@ mod tests {
         m2::write_table(&f, whole, &parts(whole, true).unwrap(), &m2::guid().unwrap()).unwrap();
         let state = || (read(&f, PS5_MBR_LBA, 10), read(&f, whole.last - 8, 9));
         let old = state();
+        let unwritable = File::open(&img).unwrap();
+        assert!(convert(&unwritable, whole, true).unwrap_err().ends_with("run this command again before a restart"));
         convert(&f, whole, true).unwrap();
         let new = state();
         for sectors in 1..=10 {
@@ -239,7 +253,7 @@ mod tests {
         write(b"X", PS5_MBR_LBA + 2);
         write(b"X", whole.last - 8);
         let broken = state();
-        assert!(convert(&f, whole, true).unwrap_err().contains("checks") && state() == broken);
+        assert!(convert(&f, whole, true).unwrap_err().ends_with("its checks; nothing written") && state() == broken);
         let _ = std::fs::remove_file(img);
     }
 }
