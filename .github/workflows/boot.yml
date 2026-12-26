@@ -240,9 +240,12 @@ jobs:
           tests="$(cargo test --quiet --locked -p psboot-ps5 --no-run --message-format=json |
             jq -r 'select(.profile.test and .executable != null and .target.name == "psboot-ps5") | .executable')"
           sudo install -m 0755 "$tests" out/test/psboot-ps5-tests
-      - name: The artifacts, pushed here unless they are main's
+      # Before the tests: a pull request's payload takes pr-<n>. main's are pushed once every test has passed.
+      - name: The artifacts, unless they are main's
         id: push
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+          (github.event_name != 'pull_request' && github.ref != 'refs/heads/main')
         env:
           PR: ${{ github.event.number }}
           # A pull request's run is of its merge, tagged with the commit a lock file pins: its head.
@@ -252,32 +255,13 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
           tags="${COMMIT::12}"
-          main=
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            main=1
-          else
-            # Not main's run: no tag main's runs write. A commit already on main keeps main's build.
-            status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
-            if [ "$status" = behind ] || [ "$status" = identical ]; then tags=; fi
-            [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
-          fi
+          # No tag main's runs write: a commit already on main keeps main's build.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq .status)"
+          if [ "$status" = behind ] || [ "$status" = identical ]; then tags=; fi
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags+=" pr-$PR"
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          cd out
-          # main's are pushed once the tests below pass. A pull request's go first: its payload takes pr-<n>.
-          for t in $tags ${main:+latest}; do
-            sudo podman artifact add "$image:$t" bzImage initrd.img install.img uboot-shim psboot.efi \
-              psboot-ps5 ps5-install psbootctl ps5-modprobe.conf rootfs.tar psboot.tar LICENSES
-            # In psboot-ps5's package, so as public as it is.
-            sudo podman artifact add "$image:test-$t" test/ps5-install test/psboot-ps5-tests
-            # The platform kernels' bundles, which ps5-install kernel takes (latest by default).
-            for b in '' -ogc; do
-              (cd "platform$b" && sudo podman artifact add "$image-platform:$t$b" *)
-            done
-            [ -z "$main" ] || continue
-            sudo podman artifact push "$image:$t"
-            sudo podman artifact push "$image:test-$t"
-            sudo podman artifact push "$image-platform:$t"
-            sudo podman artifact push "$image-platform:$t-ogc"
+          for t in $tags; do
+            sudo .github/push-boot.sh out "$image" "$t"
             echo "bundle=$image-platform:$t" >> "$GITHUB_OUTPUT"
           done
       - name: Stage-1 with a stub kexec
@@ -289,15 +273,16 @@ jobs:
         run: |
           sudo bash tests/installer-test.sh out/install.img out/test/ps5-install "$(cat tests/image)" \
             "${BUNDLE:-ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5-platform:latest}"
-      - name: Push main's artifacts
+      - name: main's files, readable for the upload
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5"
-          for t in "${GITHUB_SHA::12}" latest; do
-            for a in "$image:$t" "$image:test-$t" "$image-platform:$t" "$image-platform:$t-ogc"; do
-              sudo podman artifact push "$a"
-            done
-          done
+        run: sudo chmod -R a+rX out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: main
+          path: out
+          compression-level: 0
+          retention-days: 1
 
   # An image as it comes on the platform kernel's bundle, with the Fedora before's kernel in it: QEMU is no PS5.
   stock:
@@ -318,9 +303,33 @@ jobs:
           sudo env PSBOOT_BUILD=out/psboot-build bash tests/stock-test.sh \
             quay.io/fedora/fedora-bootc:45 quay.io/fedora/fedora-bootc:44 out
 
+  # main's artifacts, signed and tested above: consoles take latest by themselves.
+  publish:
+    needs: [boot, stock]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: main
+          path: out
+      - name: Push main's artifacts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for t in "${GITHUB_SHA::12}" latest; do
+            sudo .github/push-boot.sh out "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5" "$t"
+          done
+
   boot-ok:
     if: always()
-    needs: [kernel, platform, boot, stock]
+    needs: [kernel, platform, boot, stock, publish]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
