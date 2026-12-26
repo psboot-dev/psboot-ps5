@@ -116,11 +116,11 @@ the bundle does not roll back with it, but an update keeps the one that ran befo
 entry's versions in psboot's menu). `psboot.kernel=bundle` boots it for every entry, `entry` never.
 
 A distribution's own installer image boots on it too: psboot's "Boot from file" (in Advanced) starts an ISO file from
-any drive, on the bundle in `psboot/kernel/` on the FAT, and so does the system that puts on a USB drive until it has
-a bundle in its own `/var`, which it fetches minutes after its first start. Every install puts that one there; an
-earlier one gets it by `sudo ps5-install kernel --to /boot/efi/psboot`. It takes 45 MB. A FAT holds no file over 4
-GiB: larger images go on exFAT or ext4. An installer finds none of the M.2 SSD's partitions, which are not where it
-looks, and would erase it for an empty one: the bundle makes it read-only in a live image.
+any drive, on the bundle in `psboot/kernel/` on the FAT, and so does the system that puts on a USB drive until it has a
+bundle in its own `/var`, which it fetches minutes after its first start. Every install puts that one there; an earlier
+one gets it by `sudo ps5-install kernel --to /boot/efi/psboot` (`/boot/psboot` on composefs). It takes 45 MB. A FAT
+holds no file over 4 GiB: larger images go on exFAT or ext4. An installer finds none of the M.2 SSD's partitions, which
+are not where it looks, and would erase it for an empty one: the bundle makes it read-only in a live image.
 
 `sudo ps5-install plain` makes the M.2 SSD a disk like any other, for those installers too: from the next start on
 the kernel shows it without PS5 OS's areas (`kernel/patches/ps5-m2-plain.patch`), its partition table where every
