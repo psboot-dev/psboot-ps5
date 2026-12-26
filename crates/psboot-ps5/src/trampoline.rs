@@ -88,6 +88,7 @@ fn stage(b: &Boot, dir: &Path) -> Option<io::Result<(PathBuf, PathBuf, String)>>
     });
     let text = fs::read(dir.join(CMDLINE_TXT)).map(|t| String::from_utf8_lossy(&t).into_owned());
     let args = args(text.as_deref().map_or(DEFAULT_CMDLINE, cmdline::line), &b.spec, &b.id);
+    let args = opt::with_gpu_on(&args, opt::gpu_on());
     Some(staged.map(|()| (work.join("shim"), work.join("initrd.img"), args)))
 }
 

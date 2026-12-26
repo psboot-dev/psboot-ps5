@@ -99,7 +99,8 @@ pub fn load() -> Result<(), String> {
             }
         }
     }
-    if param.split_whitespace().any(|w| w == SHIM) {
+    let shim = param.split_whitespace().any(|w| w == SHIM);
+    if shim {
         cold_display(fat.is_some(), &b);
     }
     let missing = match (fat.is_some(), txt_there.is_some()) {
@@ -116,6 +117,7 @@ pub fn load() -> Result<(), String> {
     if let Some(m) = missing {
         log!("no {m} in {}, using {}", b.display(), kernel.display());
     }
+    let args = opt::with_gpu_on(&args, !shim && opt::gpu_on());
     // On the platform kernel's bundle they are in memory only.
     let handed = Path::new("/run").join(HANDED_ON);
     let kept = if handed.is_file() { handed } else { Path::new("/var").join(KEPT_PAIRINGS) };

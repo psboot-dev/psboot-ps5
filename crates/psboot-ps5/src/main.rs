@@ -3,12 +3,14 @@
 use ps5_platform::cmdline;
 use ps5_platform::root::is_m2;
 use psboot::disk::Root;
-use psboot::{Boot, Plugin, bls, fail, log, ui};
+use psboot::{Boot, Opts, Plugin, bls, fail, log, ui};
 use psboot_bootc_layout::next::{Listed, previous};
 use std::ffi::CStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Once, OnceLock};
+use std::sync::{Mutex, Once, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 mod boot_logs;
 mod count;
@@ -56,6 +58,16 @@ struct Ps5 {
 static PS5: Ps5 = Ps5 { root: OnceLock::new(), listed: OnceLock::new() };
 /// The plugins psboot runs, for the trampoline's kexec.
 static PLUGINS: OnceLock<Vec<&'static dyn Plugin>> = OnceLock::new();
+
+/// amdgpu, loading while the root is looked for ([`Ps5::early`]).
+static GPU: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+/// Waits until amdgpu, if it is loading, is there.
+fn gpu_loaded() {
+    if let Some(t) = GPU.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = t.join();
+    }
+}
 
 /// psboot.ps5.rollback=1 on the kernel's command line, which no config saves: for this boot.
 fn rollback() -> bool {
@@ -126,7 +138,7 @@ fn main() {
     psboot::run("psboot", plugins)
 }
 
-/// The driver list for a group: the menu's is stage-1's, Wi-Fi's is the network's.
+/// The driver list for a group: the menu's is stage-1's, Wi-Fi's is the network's. `gpu` is the menu's up to amdgpu.
 fn list(group: &str) -> String {
     let name = match group {
         "menu" => "stage1",
@@ -161,7 +173,18 @@ impl Plugin for Ps5 {
     }
 
     fn load_modules(&self, group: &str) -> Vec<String> {
+        if group == "menu" {
+            gpu_loaded();
+        }
         if self.has_modules(group) { psboot_install::load_modules(&list(group)) } else { vec![] }
+    }
+
+    /// With no menu too: at a cold boot the picture can be lost when the OS's amdgpu is the first to start the GPU.
+    fn early(&self, _: &Opts) {
+        if !opt::kernel_on(opt::GPU_ON) {
+            let load = || PS5.load_modules("gpu").iter().for_each(|m| log!("could not load {m}"));
+            *GPU.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread::spawn(load));
+        }
     }
 
     fn home(&self) -> Option<(PathBuf, PathBuf)> {
@@ -226,13 +249,19 @@ impl Plugin for Ps5 {
     /// psboot.ps5.keep_display=<n>, from psboot's command line or else the entry's, 1 when neither names it:
     /// amdgpu leaves the picture on for the next kernel, in the screen_info that kexec_file_load passes on.
     fn prepare(&self, b: &mut Boot) {
+        let start = Instant::now();
+        gpu_loaded();
         let p = Path::new(opt::KEEP_DISPLAY_PARAM);
+        // No amdgpu: no picture to keep.
+        if !p.exists() {
+            return;
+        }
         let entry = || cmdline::get(&b.options.join(" "), &opt::arg(opt::KEEP_DISPLAY)).map(str::to_string);
         let n = psboot::option(opt::KEEP_DISPLAY).or_else(entry).unwrap_or_else(|| "1".into());
-        // No amdgpu: no picture to keep.
-        if p.exists()
-            && let Err(e) = fs::write(p, &n)
-        {
+        // The picture is on amdgpu's framebuffer, no more on the firmware's, before that is handed on.
+        ui::logo_log_now();
+        log!("waited {} ms for the GPU", start.elapsed().as_millis());
+        if let Err(e) = fs::write(p, &n) {
             log!("keep_display={n}: {}: {e}", p.display());
         }
     }
